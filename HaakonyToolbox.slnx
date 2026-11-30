@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/HaakonyToolbox/HaakonyToolbox.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/HaakonyToolbox.Tests/HaakonyToolbox.Tests.csproj" />
+  </Folder>
+</Solution>

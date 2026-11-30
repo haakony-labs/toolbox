@@ -1,6 +1,6 @@
-# Regenerates src/UnshitWindows/app.ico (tray + exe icon).
+# Regenerates src/HaakonyToolbox/app.ico (tray + exe icon).
 # Sizes below 256 are stored as 32-bit DIBs, 256 as PNG, which every Windows icon loader accepts.
-param([string]$OutFile = (Join-Path $PSScriptRoot '..\src\UnshitWindows\app.ico'))
+param([string]$OutFile = (Join-Path $PSScriptRoot '..\src\HaakonyToolbox\app.ico'))
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing

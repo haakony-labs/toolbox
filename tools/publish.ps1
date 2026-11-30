@@ -1,18 +1,19 @@
-# Publishes a Release build to a fixed per-user folder (default: %LOCALAPPDATA%\Programs\UnshitWindows).
+# Publishes a Release build to a fixed per-user folder (default: %LOCALAPPDATA%\Programs\Haakony Toolbox).
 # Stops a running copy first (its exe would be locked) and starts the new one afterwards if it was running.
 #
 # Default: framework-dependent single file (~0.4 MB), needs the .NET 10 Desktop Runtime installed.
 # -SelfContained: bundles .NET into the exe (~50 MB, compressed), runs without any .NET install.
 param(
-    [string]$OutDir = (Join-Path $env:LOCALAPPDATA 'Programs\UnshitWindows'),
+    [string]$OutDir = (Join-Path $env:LOCALAPPDATA 'Programs\Haakony Toolbox'),
     [switch]$SelfContained,
     [switch]$Start
 )
 
 $ErrorActionPreference = 'Stop'
-$project = Join-Path $PSScriptRoot '..\src\UnshitWindows\UnshitWindows.csproj'
+$project = Join-Path $PSScriptRoot '..\src\HaakonyToolbox\HaakonyToolbox.csproj'
 
-$running = Get-Process UnshitWindows -ErrorAction SilentlyContinue
+# Also stop a copy still running under the app's old name (UnshitWindows): it would grab the same shortcuts.
+$running = Get-Process HaakonyToolbox, UnshitWindows -ErrorAction SilentlyContinue
 if ($running) {
     $running | Stop-Process
     $running | Wait-Process -Timeout 10
@@ -28,7 +29,7 @@ else {
 dotnet publish @publishArgs
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed ($LASTEXITCODE)" }
 
-$exe = Join-Path $OutDir 'UnshitWindows.exe'
+$exe = Join-Path $OutDir 'HaakonyToolbox.exe'
 "Published $exe ($([math]::Round((Get-Item $exe).Length / 1MB, 1)) MB)"
 if ($Start -or $running) {
     Start-Process $exe

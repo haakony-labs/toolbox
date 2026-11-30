@@ -1,4 +1,4 @@
-# UnshitWindows
+# Haakony Toolbox
 
 A small Windows tray app that adds two things Windows should have had all along:
 
@@ -18,19 +18,19 @@ It lives in the system tray. There is no main window, and everything is configur
 Clone the repository and run the publish script from PowerShell:
 
 ```powershell
-git clone https://github.com/haakony-labs/unshitwin.git
-cd unshitwin
+git clone https://github.com/haakony-labs/toolbox.git
+cd toolbox
 .\tools\publish.ps1 -Start
 ```
 
-This builds a Release version and puts a single `UnshitWindows.exe` in
-`%LOCALAPPDATA%\Programs\UnshitWindows`. `-Start` launches it, and the blue icon appears in the tray (it may be
+This builds a Release version and puts a single `HaakonyToolbox.exe` in
+`%LOCALAPPDATA%\Programs\Haakony Toolbox`. `-Start` launches it, and the blue icon appears in the tray (it may be
 hidden under the **^** arrow; drag it onto the taskbar to keep it visible).
 
 To install somewhere else, pass `-OutDir`:
 
 ```powershell
-.\tools\publish.ps1 -OutDir 'D:\Tools\UnshitWindows' -Start
+.\tools\publish.ps1 -OutDir 'D:\Tools\Haakony Toolbox' -Start
 ```
 
 **Start with Windows:** right-click the tray icon and tick **Start with Windows**. This adds an entry under
@@ -109,7 +109,7 @@ actions share the same shortcut, the box is flagged with the reason and nothing 
 
 ### Config file
 
-Settings are stored in `%APPDATA%\UnshitWindows\config.json`. You can also edit it by hand while the app is closed:
+Settings are stored in `%APPDATA%\Haakony Toolbox\config.json`. You can also edit it by hand while the app is closed:
 
 ```json
 {
@@ -137,7 +137,7 @@ If the file can't be read, the app starts with defaults, shows a notification, a
 
 - Windows doesn't let a normal app control windows running as administrator (elevated terminals, Task Manager). It
   can't paste into them or restore them when they're minimized. Switching to a non-minimized elevated window still
-  works. Run UnshitWindows as administrator if you need more.
+  works. Run Haakony Toolbox as administrator if you need more.
 - With the default shortcut, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> no longer reaches apps that use it for
   "paste as plain text" (Chrome, Teams). Pick another shortcut in Settings if that matters to you.
 - Win-key combinations Windows reserves for itself (<kbd>Win</kbd>+<kbd>V</kbd>, <kbd>Win</kbd>+<kbd>L</kbd>, …) can't
@@ -149,26 +149,26 @@ If the file can't be read, the app starts with defaults, shows a notification, a
 ## Uninstall
 
 1. Right-click the tray icon, untick **Start with Windows**, then choose **Exit**.
-2. Delete the install folder: `%LOCALAPPDATA%\Programs\UnshitWindows`
-3. Optionally delete your settings: `%APPDATA%\UnshitWindows`
+2. Delete the install folder: `%LOCALAPPDATA%\Programs\Haakony Toolbox`
+3. Optionally delete your settings: `%APPDATA%\Haakony Toolbox`
 
 ## Development
 
 ```powershell
 dotnet build             # build everything
 dotnet test              # run the unit tests
-dotnet run --project src/UnshitWindows
+dotnet run --project src/HaakonyToolbox
 ```
 
 | Path | Contents |
 | --- | --- |
-| `src/UnshitWindows/TrayContext.cs` | Tray icon and menu; wires hotkeys, settings and features together |
-| `src/UnshitWindows/Switching/` | Finding the app's windows and cycling through them |
-| `src/UnshitWindows/Clips/` | Clipboard capture, history, the picker and pasting |
-| `src/UnshitWindows/Settings/` | Settings window and the shortcut capture box |
-| `src/UnshitWindows/Config/` | Shortcut parsing and the JSON config file |
-| `src/UnshitWindows/Native/` | Win32 interop |
-| `tests/UnshitWindows.Tests/` | xUnit tests for the logic that doesn't need a desktop |
+| `src/HaakonyToolbox/TrayContext.cs` | Tray icon and menu; wires hotkeys, settings and features together |
+| `src/HaakonyToolbox/Switching/` | Finding the app's windows and cycling through them |
+| `src/HaakonyToolbox/Clips/` | Clipboard capture, history, the picker and pasting |
+| `src/HaakonyToolbox/Settings/` | Settings window and the shortcut capture box |
+| `src/HaakonyToolbox/Config/` | Shortcut parsing and the JSON config file |
+| `src/HaakonyToolbox/Native/` | Win32 interop |
+| `tests/HaakonyToolbox.Tests/` | xUnit tests for the logic that doesn't need a desktop |
 | `tools/publish.ps1` | Builds and installs a Release copy |
 | `tools/make-icon.ps1` | Regenerates `app.ico` |
 
