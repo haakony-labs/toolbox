@@ -51,7 +51,7 @@ internal sealed class CaptureEditor : Form
 
         Text = "Screenshot - Haakony Toolbox";
         Icon = icon;
-        Font = SystemFonts.MessageBoxFont;
+        Ui.Theme.Apply(this);
         AutoScaleMode = AutoScaleMode.Font;
         KeyPreview = true;
         StartPosition = FormStartPosition.Manual;
@@ -62,7 +62,6 @@ internal sealed class CaptureEditor : Form
             GripStyle = ToolStripGripStyle.Hidden,
             ImageScalingSize = new Size(_iconSize, _iconSize),
             Padding = new Padding(6, 4, 6, 4),
-            RenderMode = ToolStripRenderMode.System,
             CanOverflow = true,
         };
 
@@ -134,10 +133,14 @@ internal sealed class CaptureEditor : Form
         };
         toolbar.Items.AddRange([copy, save]); // right-aligned items are laid out right-to-left
 
+        Ui.ThemedRenderer.Apply(toolbar);
+        Ui.ThemedRenderer.Apply(_colorButton.DropDown);
+        Ui.ThemedRenderer.Apply(_sizeButton.DropDown);
         var status = new StatusStrip { SizingGrip = true };
         _hint = new ToolStripStatusLabel { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
         _info = new ToolStripStatusLabel { TextAlign = ContentAlignment.MiddleRight };
         status.Items.AddRange([_hint, _info]);
+        Ui.ThemedRenderer.Apply(status);
 
         Controls.Add(_canvas);
         Controls.Add(toolbar);

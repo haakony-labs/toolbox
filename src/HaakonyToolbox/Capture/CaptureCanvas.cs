@@ -35,7 +35,7 @@ internal sealed class CaptureCanvas : Control
         _doc = doc;
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
                  ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
-        BackColor = Color.FromArgb(45, 45, 48);
+        BackColor = Ui.Theme.IsDark ? Color.FromArgb(28, 28, 28) : Color.FromArgb(222, 222, 222); // around the image
         TabStop = true;
         Cursor = Cursors.Cross;
         _doc.Changed += (_, _) =>

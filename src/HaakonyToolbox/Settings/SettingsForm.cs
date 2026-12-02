@@ -1,26 +1,40 @@
+using System.Diagnostics;
 using HaakonyToolbox.Capture;
 using HaakonyToolbox.Config;
+using HaakonyToolbox.Transcription;
+using HaakonyToolbox.Ui;
 
 namespace HaakonyToolbox.Settings;
 
-/// <summary>Settings dialog. Changes take effect when OK or Apply succeeds.</summary>
+/// <summary>Settings dialog, one tab per feature. Changes take effect when OK or Apply succeeds.</summary>
 internal sealed class SettingsForm : Form
 {
     public delegate IReadOnlyDictionary<HotkeyAction, string> ApplyHandler(AppConfig config, bool startWithWindows);
 
     private readonly ApplyHandler _apply;
     private readonly Action<bool> _setHotkeysSuspended;
+    private readonly SpeechAssets _speech;
+    private readonly Func<bool> _isTranscribing;
+    private readonly Icon _icon;
     private readonly AppConfig _base;
+
+    private readonly NavigationView _nav = new();
 
     private readonly HotkeyBox _nextBox = new() { Width = 200 };
     private readonly HotkeyBox _previousBox = new() { Width = 200 };
     private readonly HotkeyBox _clipboardBox = new() { Width = 200 };
     private readonly HotkeyBox _captureBox = new() { Width = 200 };
+    private readonly HotkeyBox _transcriptionBox = new() { Width = 200 };
 
-    private readonly CheckBox _switchingEnabled = NewCheck("Turn on same-app window switching");
+    // General
+    private readonly CheckBox _startWithWindows = new ToggleSwitch("Start Haakony Toolbox when I sign in to Windows");
+
+    // Window switching
+    private readonly CheckBox _switchingEnabled = new ToggleSwitch("Same-app window switching");
     private readonly CheckBox _includeMinimized = NewCheck("Include minimized windows", indent: true);
 
-    private readonly CheckBox _clipboardEnabled = NewCheck("Turn on clipboard history");
+    // Clipboard history
+    private readonly CheckBox _clipboardEnabled = new ToggleSwitch("Clipboard history");
     private readonly NumericUpDown _historySize = new()
     {
         Minimum = AppConfig.MinHistorySize,
@@ -34,19 +48,39 @@ internal sealed class SettingsForm : Form
     private readonly RadioButton _atMouse = NewRadio("Always at the mouse pointer");
     private readonly CheckBox _pasteAfterPick = NewCheck("Paste right away when an entry is picked", indent: true);
 
-    private readonly CheckBox _captureEnabled = NewCheck("Turn on screen capture");
+    // Screenshots
+    private readonly CheckBox _captureEnabled = new ToggleSwitch("Screen capture");
     private readonly CheckBox _autoSave = NewCheck("Also save every screenshot to a folder", indent: true);
-    private readonly TextBox _captureFolder = new() { Width = 250, Anchor = AnchorStyles.Left };
-    private readonly Button _browse = new() { Text = "Browse…", AutoSize = true, Anchor = AnchorStyles.Left };
+    private readonly TextBox _captureFolder = new() { Width = 280, Anchor = AnchorStyles.Left };
+    private readonly ModernButton _captureBrowse = new("Browse…") { Anchor = AnchorStyles.Left };
     private readonly LinkLabel _printScreenNote = new()
     {
+        LinkColor = Theme.Colors.Accent,
+        ActiveLinkColor = Theme.Colors.Accent,
         AutoSize = true,
-        MaximumSize = new Size(340, 0),
+        MaximumSize = new Size(440, 0),
         Margin = new Padding(20, 6, 3, 3),
         Visible = false,
     };
 
-    private readonly CheckBox _startWithWindows = NewCheck("Start with Windows");
+    // Transcription
+    private readonly CheckBox _transcriptionEnabled = new ToggleSwitch("Transcription");
+    private readonly ComboBox _model = NewCombo(240);
+    private readonly Label _modelStatus = new() { AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(8, 7, 3, 3) };
+    private readonly ModernButton _download = new("Download…", ButtonKind.Accent, Glyphs.Download) { Anchor = AnchorStyles.Left };
+    private readonly ModernButton _remove = new("Remove", ButtonKind.Standard, Glyphs.Delete) { Anchor = AnchorStyles.Left };
+    private readonly Label _modelInfo = new() { AutoSize = true, MaximumSize = new Size(440, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(20, 0, 3, 6) };
+    private readonly ComboBox _language = NewCombo(240);
+    private readonly ComboBox _microphone = NewCombo(300);
+    private readonly CheckBox _computerAudio = NewCheck("Also record the computer's sound (calls, videos) as \"Them\"", indent: true);
+    private readonly ComboBox _device = NewCombo(300);
+    private readonly CheckBox _speakerRecognition = NewCheck("Tell speakers apart by voice (\"Person 1\", \"Person 2\"…; you can rename them)", indent: true);
+    private readonly CheckBox _liveDrafts = NewCheck("Show live text while people talk (replaced by the finished sentence)", indent: true);
+    private readonly CheckBox _saveRecordings = NewCheck("Save the audio recording too (.m4a, about 14 MB an hour)", indent: true);
+    private readonly TextBox _transcriptFolder = new() { Width = 280, Anchor = AnchorStyles.Left };
+    private readonly ModernButton _transcriptBrowse = new("Browse…") { Anchor = AnchorStyles.Left };
+    private readonly Label _diskUse = new() { AutoSize = true, MaximumSize = new Size(470, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(20, 3, 3, 3) };
+    private readonly ModernButton _removeAll = new("Remove all speech files", ButtonKind.Standard, Glyphs.Delete) { Anchor = AnchorStyles.Left };
 
     private readonly Label _status = new() { AutoSize = true, Margin = new Padding(3, 8, 3, 0) };
     private readonly ErrorProvider _errors;
@@ -55,124 +89,78 @@ internal sealed class SettingsForm : Form
     private bool _isActive;
     private bool _hotkeyBoxFocused;
 
-    public SettingsForm(AppConfig config, bool startWithWindows, Icon icon, ApplyHandler apply, Action<bool> setHotkeysSuspended)
+    public SettingsForm(AppConfig config, bool startWithWindows, Icon icon, ApplyHandler apply, Action<bool> setHotkeysSuspended,
+                        SpeechAssets speech, Func<bool> isTranscribing)
     {
         _apply = apply;
         _setHotkeysSuspended = setHotkeysSuspended;
+        _speech = speech;
+        _isTranscribing = isTranscribing;
+        _icon = icon;
         _base = config.Clone();
         _errors = new ErrorProvider(this) { BlinkStyle = ErrorBlinkStyle.NeverBlink };
 
         Text = "Haakony Toolbox Settings";
         Icon = icon;
-        Font = SystemFonts.MessageBoxFont;
-        AutoScaleMode = AutoScaleMode.Font;
-        FormBorderStyle = FormBorderStyle.FixedDialog;
+        Theme.Apply(this);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        FormBorderStyle = FormBorderStyle.Sizable;
         MaximizeBox = false;
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        AutoSize = true;
-        AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        Padding = new Padding(12);
+        ClientSize = new Size(LogicalToDeviceUnits(820), LogicalToDeviceUnits(620));
+        MinimumSize = new Size(LogicalToDeviceUnits(640), LogicalToDeviceUnits(420));
 
         BuildLayout();
         LoadValues(config, startWithWindows);
         WireEvents();
         // Not a shortcut box: focusing one suspends the global hotkeys.
-        ActiveControl = _switchingEnabled;
+        ActiveControl = _nav;
     }
+
+    /// <summary>Opens Settings on the Transcription page, e.g. when its files are missing.</summary>
+    public void ShowTranscriptionTab() => _nav.Select(_nav.IndexOf("Transcription"));
 
     // ---- layout ----
 
     private void BuildLayout()
     {
-        var root = new TableLayoutPanel
-        {
-            ColumnCount = 2,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Location = new Point(Padding.Left, Padding.Top),
-        };
-        var left = NewColumn();
-        var right = NewColumn();
-        right.Margin = new Padding(12, 0, 0, 0);
+        _nav.AddPage("General", Glyphs.Settings, BuildGeneral());
+        _nav.AddPage("Window switching", Glyphs.SwitchApps, BuildSwitching());
+        _nav.AddPage("Clipboard", Glyphs.Paste, BuildClipboard());
+        _nav.AddPage("Screenshots", Glyphs.Camera, BuildScreenshots());
+        _nav.AddPage("Transcription", Glyphs.Microphone, BuildTranscription());
 
-        // Keybindings
-        var keys = NewTable(columns: 2);
-        AddHotkeyRow(keys, HotkeyAction.NextWindow, _nextBox);
-        AddHotkeyRow(keys, HotkeyAction.PreviousWindow, _previousBox);
-        AddHotkeyRow(keys, HotkeyAction.ClipboardPopup, _clipboardBox);
-        AddHotkeyRow(keys, HotkeyAction.ScreenCapture, _captureBox);
-        var hint = new Label
-        {
-            Text = "Click a box and press the new shortcut. Backspace clears it.",
-            AutoSize = true,
-            ForeColor = SystemColors.GrayText,
-            Margin = new Padding(3, 6, 3, 3),
-        };
-        keys.Controls.Add(hint);
-        keys.SetColumnSpan(hint, 2);
-        var reset = new Button { Text = "Reset to defaults", AutoSize = true, Margin = new Padding(3, 6, 3, 3) };
-        reset.Click += (_, _) =>
-        {
-            _nextBox.Value = Defaults.NextWindow;
-            _previousBox.Value = Defaults.PreviousWindow;
-            _clipboardBox.Value = Defaults.ClipboardPopup;
-            _captureBox.Value = Defaults.ScreenCapture;
-            _errors.Clear();
-            UpdatePrintScreenNote();
-        };
-        keys.Controls.Add(reset);
-        keys.SetColumnSpan(reset, 2);
-        left.Controls.Add(NewGroup("Keybindings", keys));
-
-        // Window switching
-        var switching = NewStack();
-        switching.Controls.AddRange([_switchingEnabled, _includeMinimized]);
-        left.Controls.Add(NewGroup("Window switching", switching));
-
-        // General
-        var general = NewStack();
-        general.Controls.Add(_startWithWindows);
-        left.Controls.Add(NewGroup("General", general));
-
-        // Clipboard history
-        var clipboard = NewStack();
-        var sizeRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(20, 3, 3, 3) };
-        sizeRow.Controls.Add(new Label { Text = "Entries to keep:", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 6, 6, 0) });
-        sizeRow.Controls.Add(_historySize);
-        var positionLabel = new Label { Text = "Show the picker:", AutoSize = true, Margin = new Padding(20, 8, 3, 0) };
-        clipboard.Controls.AddRange([_clipboardEnabled, sizeRow, _keepImages, _keepFiles, positionLabel, _atCaret, _atMouse, _pasteAfterPick]);
-        right.Controls.Add(NewGroup("Clipboard history", clipboard));
-
-        // Screen capture
-        var capture = NewStack();
-        var folderRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(36, 0, 3, 3) };
-        folderRow.Controls.AddRange([_captureFolder, _browse]);
-        _captureFolder.PlaceholderText = CaptureFiles.DefaultFolder;
-        _toolTip.SetToolTip(_captureFolder, "Leave empty to use " + CaptureFiles.DefaultFolder);
-        capture.Controls.AddRange([_captureEnabled, _autoSave, folderRow, _printScreenNote]);
-        right.Controls.Add(NewGroup("Screen capture", capture));
-
-        root.Controls.Add(left, 0, 0);
-        root.Controls.Add(right, 1, 0);
-        root.Controls.Add(_status, 0, 1);
-        root.SetColumnSpan(_status, 2);
-
-        // Buttons (right-to-left flow: first added is rightmost)
         var buttons = new FlowLayoutPanel
         {
             FlowDirection = FlowDirection.RightToLeft,
+            Dock = DockStyle.Right,
             AutoSize = true,
             WrapContents = false,
-            Anchor = AnchorStyles.Right,
-            Margin = new Padding(0, 8, 0, 0),
+            Margin = new Padding(0),
         };
-        var apply = new Button { Text = "Apply", AutoSize = true, MinimumSize = new Size(80, 0) };
-        var cancel = new Button { Text = "Cancel", AutoSize = true, MinimumSize = new Size(80, 0) };
-        var ok = new Button { Text = "OK", AutoSize = true, MinimumSize = new Size(80, 0) };
+        var apply = new ModernButton("Apply");
+        var cancel = new ModernButton("Cancel");
+        var ok = new ModernButton("OK", ButtonKind.Accent);
         buttons.Controls.AddRange([apply, cancel, ok]);
-        root.Controls.Add(buttons, 0, 2);
-        root.SetColumnSpan(buttons, 2);
+        _status.Dock = DockStyle.Fill;
+        _status.AutoSize = false;
+        _status.TextAlign = ContentAlignment.MiddleLeft;
+
+        // Footer: status on the left, buttons on the right, on a slightly raised bar.
+        var footer = new Panel
+        {
+            Dock = DockStyle.Bottom,
+            Height = LogicalToDeviceUnits(58),
+            Padding = new Padding(LogicalToDeviceUnits(20), LogicalToDeviceUnits(12), LogicalToDeviceUnits(14), LogicalToDeviceUnits(12)),
+            BackColor = Theme.Colors.Surface,
+        };
+        footer.Controls.Add(_status);
+        footer.Controls.Add(buttons);
+        _nav.Dock = DockStyle.Fill;
+
+        Controls.Add(_nav);
+        Controls.Add(footer);
 
         apply.Click += (_, _) =>
         {
@@ -186,55 +174,148 @@ internal sealed class SettingsForm : Form
         cancel.Click += (_, _) => Close();
         AcceptButton = ok;
         CancelButton = cancel;
-
-        Controls.Add(root);
     }
 
-    private void AddHotkeyRow(TableLayoutPanel table, HotkeyAction action, HotkeyBox box)
+    private Control BuildGeneral()
     {
-        table.Controls.Add(new Label
+        var stack = NewStack();
+        stack.Controls.Add(_startWithWindows);
+
+        stack.Controls.Add(Heading("Shortcuts"));
+        stack.Controls.Add(Hint("Every feature has its shortcuts on its own tab. Click a shortcut box and press the new keys; Backspace clears it."));
+        var reset = new ModernButton("Reset all shortcuts to defaults") { Margin = new Padding(3, 6, 3, 3) };
+        reset.Click += (_, _) =>
         {
-            Text = HotkeyManager.Describe(action) + ":",
-            AutoSize = true,
-            Anchor = AnchorStyles.Left,
-            Margin = new Padding(3, 3, 12, 3),
-        });
-        box.Margin = new Padding(3, 3, 20, 3); // room for the error icon
-        _toolTip.SetToolTip(box, "Click here and press the new shortcut. Backspace clears it.");
-        table.Controls.Add(box);
+            _nextBox.Value = Defaults.NextWindow;
+            _previousBox.Value = Defaults.PreviousWindow;
+            _clipboardBox.Value = Defaults.ClipboardPopup;
+            _captureBox.Value = Defaults.ScreenCapture;
+            _transcriptionBox.Value = Defaults.Transcription;
+            _errors.Clear();
+            UpdatePrintScreenNote();
+        };
+        stack.Controls.Add(reset);
+
+        stack.Controls.Add(Heading("Settings file"));
+        stack.Controls.Add(Hint("Everything here is stored in " + ConfigStore.DefaultPath + "."));
+        var openFolder = new LinkLabel { Text = "Open the settings folder", AutoSize = true, Margin = new Padding(3, 3, 3, 3), LinkColor = Theme.Colors.Accent, ActiveLinkColor = Theme.Colors.Accent, VisitedLinkColor = Theme.Colors.Accent };
+        openFolder.LinkClicked += (_, _) => OpenFolder(ConfigStore.DefaultDirectory);
+        stack.Controls.Add(openFolder);
+        return stack;
     }
 
-    private static TableLayoutPanel NewColumn() => new()
+    private Control BuildSwitching()
     {
-        ColumnCount = 1,
-        AutoSize = true,
-        AutoSizeMode = AutoSizeMode.GrowAndShrink,
-        Dock = DockStyle.Fill,
-        Margin = Padding.Empty,
-    };
+        var stack = NewStack();
+        stack.Controls.Add(Hint("Cycles through the windows of the app you're in, like Alt+Tab but only for that app."));
+        stack.Controls.Add(_switchingEnabled);
+        stack.Controls.Add(HotkeyTable((HotkeyAction.NextWindow, _nextBox), (HotkeyAction.PreviousWindow, _previousBox)));
+        stack.Controls.Add(_includeMinimized);
+        return stack;
+    }
 
-    private static GroupBox NewGroup(string title, Control content)
+    private Control BuildClipboard()
     {
-        var group = new GroupBox
+        var stack = NewStack();
+        stack.Controls.Add(Hint("Remembers what you copy so you can paste something you copied earlier."));
+        stack.Controls.Add(_clipboardEnabled);
+        stack.Controls.Add(HotkeyTable((HotkeyAction.ClipboardPopup, _clipboardBox)));
+        var sizeRow = Row(20);
+        sizeRow.Controls.Add(new Label { Text = "Entries to keep:", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 6, 6, 0) });
+        sizeRow.Controls.Add(_historySize);
+        var positionLabel = new Label { Text = "Show the picker:", AutoSize = true, Margin = new Padding(20, 8, 3, 0) };
+        stack.Controls.AddRange([sizeRow, _keepImages, _keepFiles, positionLabel, _atCaret, _atMouse, _pasteAfterPick]);
+        stack.Controls.Add(Hint("History is kept in memory only and is gone when the app exits. Password managers that mark their copies as private are skipped.", indent: 20));
+        return stack;
+    }
+
+    private Control BuildScreenshots()
+    {
+        var stack = NewStack();
+        stack.Controls.Add(Hint("Grab a region, a window or the whole screen, then add arrows, boxes, text, numbered steps and blur."));
+        stack.Controls.Add(_captureEnabled);
+        stack.Controls.Add(HotkeyTable((HotkeyAction.ScreenCapture, _captureBox)));
+        stack.Controls.Add(_autoSave);
+        var folderRow = Row(36);
+        folderRow.Controls.AddRange([_captureFolder, _captureBrowse]);
+        _captureFolder.PlaceholderText = CaptureFiles.DefaultFolder;
+        _toolTip.SetToolTip(_captureFolder, "Leave empty to use " + CaptureFiles.DefaultFolder);
+        stack.Controls.AddRange([folderRow, _printScreenNote]);
+        return stack;
+    }
+
+    private Control BuildTranscription()
+    {
+        var stack = NewStack();
+        stack.Controls.Add(Hint("Writes down what's said, live, on this PC: your microphone as \"Me\", the computer's sound as \"Them\". Nothing is downloaded until you choose Download."));
+        stack.Controls.Add(_transcriptionEnabled);
+        stack.Controls.Add(HotkeyTable((HotkeyAction.Transcription, _transcriptionBox)));
+
+        stack.Controls.Add(Heading("Speech model", indent: 20));
+        var modelRow = Row(20);
+        modelRow.Controls.AddRange([_model, _modelStatus]);
+        var modelButtons = Row(20);
+        modelButtons.Controls.AddRange([_download, _remove]);
+        stack.Controls.AddRange([modelRow, _modelInfo, modelButtons]);
+        _model.Items.AddRange([.. SpeechModels.All]);
+
+        stack.Controls.Add(Heading("Recording", indent: 20));
+        stack.Controls.Add(Labelled("Spoken language:", _language));
+        _language.Items.AddRange([.. SpeechLanguage.All]);
+        string? windowsLanguage = SpeechPrompt.WindowsLanguage();
+        stack.Controls.Add(Hint(windowsLanguage != null
+            ? $"Detection leans towards {SpeechLanguage.Find(windowsLanguage).Name} (your Windows language) and still understands other languages. If only one language will be spoken, choosing it gives the best result."
+            : "If only one language will be spoken, choosing it gives the best result.", indent: 36));
+        stack.Controls.Add(Labelled("Microphone:", _microphone));
+        stack.Controls.Add(_computerAudio);
+        stack.Controls.Add(_liveDrafts);
+        stack.Controls.Add(_speakerRecognition);
+        stack.Controls.Add(Hint("Uses WeSpeaker's voice model (a 31 MB download, asked for when needed). Works best for clearly different voices; people talking over each other may be mixed up.", indent: 36));
+        stack.Controls.Add(Hint("Bluetooth headsets such as AirPods switch to a lower-quality \"headset\" mode while their microphone is in use.", indent: 36));
+        stack.Controls.Add(Labelled("Run on:", _device));
+        _device.Items.AddRange(["Automatic", "NPU (low power; first start can take a long time)", "GPU (quick to start)", "CPU"]);
+        stack.Controls.Add(Hint("Automatic uses the NPU when a language is chosen above and the model has been prepared for it (choose NPU here once: about 45 minutes and 2.7 GB of disk for the big model, the first time only). With \"Detect automatically\" it uses the GPU, because only there can detection be steered towards your Windows language.", indent: 36));
+
+        stack.Controls.Add(Heading("Transcripts", indent: 20));
+        var folderRow = Row(20);
+        folderRow.Controls.AddRange([_transcriptFolder, _transcriptBrowse]);
+        _transcriptFolder.PlaceholderText = TranscriptFiles.DefaultFolder;
+        _toolTip.SetToolTip(_transcriptFolder, "Leave empty to use " + TranscriptFiles.DefaultFolder);
+        stack.Controls.Add(folderRow);
+        stack.Controls.Add(_saveRecordings);
+        stack.Controls.Add(Hint("This is what \"Save audio\" starts as in the transcription window, where you can change it at any time during a recording. Let people know when you record them.", indent: 36));
+
+        stack.Controls.Add(Heading("Downloaded files", indent: 20));
+        stack.Controls.Add(_diskUse);
+        _removeAll.Margin = new Padding(20, 3, 3, 3);
+        stack.Controls.Add(_removeAll);
+        return stack;
+    }
+
+    private TableLayoutPanel HotkeyTable(params (HotkeyAction Action, HotkeyBox Box)[] rows)
+    {
+        var table = new TableLayoutPanel
         {
-            Text = title,
+            ColumnCount = 2,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Dock = DockStyle.Fill,
-            Padding = new Padding(10, 6, 10, 8),
-            Margin = new Padding(0, 0, 0, 10),
+            Margin = new Padding(20, 2, 3, 6),
         };
-        content.Dock = DockStyle.Fill;
-        group.Controls.Add(content);
-        return group;
+        foreach (var (action, box) in rows)
+        {
+            table.Controls.Add(new Label
+            {
+                Text = HotkeyManager.Describe(action) + ":",
+                AutoSize = true,
+                Anchor = AnchorStyles.Left,
+                Margin = new Padding(0, 3, 12, 3),
+            });
+            box.Margin = new Padding(3, 3, 20, 3); // room for the error icon
+            _toolTip.SetToolTip(box, "Click here and press the new shortcut. Backspace clears it.");
+            table.Controls.Add(box);
+        }
+        return table;
     }
-
-    private static TableLayoutPanel NewTable(int columns) => new()
-    {
-        ColumnCount = columns,
-        AutoSize = true,
-        AutoSizeMode = AutoSizeMode.GrowAndShrink,
-    };
 
     private static FlowLayoutPanel NewStack() => new()
     {
@@ -242,6 +323,39 @@ internal sealed class SettingsForm : Form
         WrapContents = false,
         AutoSize = true,
         AutoSizeMode = AutoSizeMode.GrowAndShrink,
+        Location = Point.Empty,
+    };
+
+    private static FlowLayoutPanel Row(int indent) => new()
+    {
+        AutoSize = true,
+        WrapContents = false,
+        Margin = new Padding(indent, 2, 3, 2),
+    };
+
+    private static FlowLayoutPanel Labelled(string text, Control control)
+    {
+        var row = Row(20);
+        row.Controls.Add(new Label { Text = text, AutoSize = true, MinimumSize = new Size(130, 0), Anchor = AnchorStyles.Left, Margin = new Padding(0, 6, 6, 0) });
+        row.Controls.Add(control);
+        return row;
+    }
+
+    private static Label Heading(string text, int indent = 3) => new()
+    {
+        Text = text,
+        AutoSize = true,
+        Font = new Font(SystemFonts.MessageBoxFont ?? SystemFonts.DefaultFont, FontStyle.Bold),
+        Margin = new Padding(indent, 12, 3, 3),
+    };
+
+    private static Label Hint(string text, int indent = 3) => new()
+    {
+        Text = text,
+        AutoSize = true,
+        MaximumSize = new Size(470 - indent, 0),
+        ForeColor = SystemColors.GrayText,
+        Margin = new Padding(indent, 3, 3, 8),
     };
 
     private static CheckBox NewCheck(string text, bool indent = false) => new()
@@ -258,6 +372,13 @@ internal sealed class SettingsForm : Form
         Margin = new Padding(36, 2, 3, 2),
     };
 
+    private static ComboBox NewCombo(int width) => new()
+    {
+        DropDownStyle = ComboBoxStyle.DropDownList,
+        Width = width,
+        Anchor = AnchorStyles.Left,
+    };
+
     // ---- values ----
 
     private void LoadValues(AppConfig c, bool startWithWindows)
@@ -266,6 +387,7 @@ internal sealed class SettingsForm : Form
         _previousBox.Value = c.PreviousWindowHotkey;
         _clipboardBox.Value = c.ClipboardHotkey;
         _captureBox.Value = c.CaptureHotkey;
+        _transcriptionBox.Value = c.TranscriptionHotkey;
         _switchingEnabled.Checked = c.WindowSwitchingEnabled;
         _includeMinimized.Checked = c.IncludeMinimizedWindows;
         _clipboardEnabled.Checked = c.ClipboardHistoryEnabled;
@@ -278,9 +400,41 @@ internal sealed class SettingsForm : Form
         _captureEnabled.Checked = c.ScreenCaptureEnabled;
         _autoSave.Checked = c.AutoSaveCaptures;
         _captureFolder.Text = c.CaptureFolder;
+
+        _transcriptionEnabled.Checked = c.TranscriptionEnabled;
+        _model.SelectedItem = SpeechModels.Find(c.SpeechModel);
+        _language.SelectedItem = SpeechLanguage.Find(c.SpeechLanguage);
+        _device.SelectedIndex = (int)c.SpeechDevice is >= 0 and <= 3 ? (int)c.SpeechDevice : 0;
+        LoadMicrophones(c.MicrophoneId);
+        _computerAudio.Checked = c.RecordComputerAudio;
+        _transcriptFolder.Text = c.TranscriptFolder;
+        _saveRecordings.Checked = c.SaveRecordings;
+        _liveDrafts.Checked = c.LiveDrafts;
+        _speakerRecognition.Checked = c.SpeakerRecognition;
+
         _startWithWindows.Checked = startWithWindows;
         UpdateEnabledState();
         UpdatePrintScreenNote();
+        UpdateModelStatus();
+    }
+
+    private sealed record MicItem(string Id, string Name)
+    {
+        public override string ToString() => Name;
+    }
+
+    private void LoadMicrophones(string selectedId)
+    {
+        _microphone.Items.Clear();
+        _microphone.Items.Add(new MicItem("", "Windows default microphone"));
+        foreach (var (id, name) in AudioSource.ListMicrophones()) _microphone.Items.Add(new MicItem(id, name));
+        var selected = _microphone.Items.Cast<MicItem>().FirstOrDefault(m => m.Id == selectedId);
+        if (selected == null && selectedId.Length > 0)
+        {
+            selected = new MicItem(selectedId, "Saved microphone (not connected)");
+            _microphone.Items.Add(selected);
+        }
+        _microphone.SelectedItem = selected ?? _microphone.Items[0];
     }
 
     private AppConfig Collect()
@@ -290,6 +444,7 @@ internal sealed class SettingsForm : Form
         c.PreviousWindowHotkey = _previousBox.Value;
         c.ClipboardHotkey = _clipboardBox.Value;
         c.CaptureHotkey = _captureBox.Value;
+        c.TranscriptionHotkey = _transcriptionBox.Value;
         c.WindowSwitchingEnabled = _switchingEnabled.Checked;
         c.IncludeMinimizedWindows = _includeMinimized.Checked;
         c.ClipboardHistoryEnabled = _clipboardEnabled.Checked;
@@ -301,8 +456,20 @@ internal sealed class SettingsForm : Form
         c.ScreenCaptureEnabled = _captureEnabled.Checked;
         c.AutoSaveCaptures = _autoSave.Checked;
         c.CaptureFolder = _captureFolder.Text.Trim();
+        c.TranscriptionEnabled = _transcriptionEnabled.Checked;
+        c.SpeechModel = SelectedModel.Id;
+        c.SpeechLanguage = (_language.SelectedItem as SpeechLanguage)?.Code ?? SpeechLanguage.Auto;
+        c.SpeechDevice = (SpeechDevice)Math.Max(0, _device.SelectedIndex);
+        c.MicrophoneId = (_microphone.SelectedItem as MicItem)?.Id ?? "";
+        c.RecordComputerAudio = _computerAudio.Checked;
+        c.TranscriptFolder = _transcriptFolder.Text.Trim();
+        c.SaveRecordings = _saveRecordings.Checked;
+        c.LiveDrafts = _liveDrafts.Checked;
+        c.SpeakerRecognition = _speakerRecognition.Checked;
         return c;
     }
+
+    private SpeechModel SelectedModel => _model.SelectedItem as SpeechModel ?? SpeechModels.LargeV3Turbo;
 
     private bool TryApply()
     {
@@ -312,6 +479,7 @@ internal sealed class SettingsForm : Form
 
         foreach (var (action, message) in problems) _errors.SetError(BoxFor(action), message);
         var first = problems.First();
+        _nav.Reveal(BoxFor(first.Key));
         ShowStatus($"Not saved — {HotkeyManager.Describe(first.Key)}: {first.Value}", error: true);
         return false;
     }
@@ -321,22 +489,83 @@ internal sealed class SettingsForm : Form
         HotkeyAction.NextWindow => _nextBox,
         HotkeyAction.PreviousWindow => _previousBox,
         HotkeyAction.ScreenCapture => _captureBox,
+        HotkeyAction.Transcription => _transcriptionBox,
         _ => _clipboardBox,
     };
 
     private void ShowStatus(string text, bool error)
     {
-        _status.ForeColor = error ? Color.Firebrick : SystemColors.GrayText;
+        _status.ForeColor = error ? Theme.Colors.Danger : SystemColors.GrayText;
         _status.Text = text;
     }
 
     private void UpdateEnabledState()
     {
-        _includeMinimized.Enabled = _switchingEnabled.Checked;
-        foreach (Control c in new Control[] { _historySize, _keepImages, _keepFiles, _atCaret, _atMouse, _pasteAfterPick })
+        _includeMinimized.Enabled = _nextBox.Enabled = _previousBox.Enabled = _switchingEnabled.Checked;
+        foreach (Control c in new Control[] { _clipboardBox, _historySize, _keepImages, _keepFiles, _atCaret, _atMouse, _pasteAfterPick })
             c.Enabled = _clipboardEnabled.Checked;
-        _autoSave.Enabled = _captureEnabled.Checked;
-        _captureFolder.Enabled = _browse.Enabled = _captureEnabled.Checked && _autoSave.Checked;
+        _captureBox.Enabled = _autoSave.Enabled = _captureEnabled.Checked;
+        _captureFolder.Enabled = _captureBrowse.Enabled = _captureEnabled.Checked && _autoSave.Checked;
+        foreach (Control c in new Control[] { _transcriptionBox, _language, _microphone, _computerAudio, _device, _transcriptFolder, _transcriptBrowse, _saveRecordings, _liveDrafts, _speakerRecognition })
+            c.Enabled = _transcriptionEnabled.Checked;
+    }
+
+    /// <summary>Shows whether the chosen model is on disk and offers Download / Remove for it.</summary>
+    private void UpdateModelStatus()
+    {
+        var model = SelectedModel;
+        bool speakersMissing = _speakerRecognition.Checked && !_speech.IsSpeakerRecognitionInstalled;
+        bool ready = _speech.IsReady(model) && !speakersMissing;
+        bool modelOnDisk = _speech.IsModelInstalled(model);
+        long needMB = (_speech.IsRuntimeInstalled ? 0 : SpeechAssets.RuntimeDownloadBytes / 1_000_000) + (modelOnDisk ? 0 : model.SizeMB)
+                      + (speakersMissing ? (SpeechAssets.SpeakerDownloadBytes + SpeechAssets.OnnxReaderDownloadBytes) / 1_000_000 : 0);
+        _modelStatus.Text = ready ? "✓ Downloaded" : $"Not downloaded ({needMB:N0} MB)";
+        _modelStatus.ForeColor = ready ? Color.ForestGreen : SystemColors.GrayText;
+        _modelInfo.Text = model.Description;
+        _download.Visible = !ready;
+        _remove.Visible = modelOnDisk;
+        bool busy = _isTranscribing();
+        _remove.Enabled = _removeAll.Enabled = !busy;
+        if (busy) _toolTip.SetToolTip(_remove, "Stop transcribing first.");
+
+        long bytes = _speech.SizeOnDisk();
+        _diskUse.Text = bytes > 0 ? $"Using {bytes / 1_000_000.0:N0} MB in {_speech.Root}" : "Nothing downloaded.";
+        _removeAll.Visible = bytes > 0;
+    }
+
+    private void DownloadModel()
+    {
+        using var setup = new SpeechSetupForm(_speech, SelectedModel, _icon, includeSpeakers: _speakerRecognition.Checked);
+        setup.ShowDialog(this);
+        UpdateModelStatus();
+    }
+
+    private void RemoveModel()
+    {
+        var model = SelectedModel;
+        if (MessageBox.Show(this, $"Delete the Whisper {model.Name} model ({model.SizeMB} MB)? You can download it again later.",
+                            "Remove speech model", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+        TryDelete(() => _speech.RemoveModel(model));
+    }
+
+    private void RemoveAll()
+    {
+        if (MessageBox.Show(this, $"Delete the speech runtime, all models and caches in {_speech.Root}? Transcription needs a new download before it can be used again.",
+                            "Remove all speech files", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+        TryDelete(_speech.RemoveAll);
+    }
+
+    private void TryDelete(Action delete)
+    {
+        try
+        {
+            delete();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ShowStatus("Couldn't delete everything: " + ex.Message, error: true);
+        }
+        UpdateModelStatus();
     }
 
     /// <summary>Windows 11 can claim Print Screen for its own Snipping Tool; say how to turn that off.</summary>
@@ -351,33 +580,46 @@ internal sealed class SettingsForm : Form
         _printScreenNote.LinkArea = new LinkArea(_printScreenNote.Text.Length - link.Length, link.Length);
     }
 
-    private void BrowseForFolder()
+    private void BrowseForFolder(TextBox box, string description, string current)
     {
         using var dialog = new FolderBrowserDialog
         {
-            Description = "Folder for saved screenshots",
+            Description = description,
             UseDescriptionForTitle = true,
-            InitialDirectory = CaptureFiles.ResolveFolder(_captureFolder.Text),
+            InitialDirectory = current,
         };
-        if (dialog.ShowDialog(this) == DialogResult.OK) _captureFolder.Text = dialog.SelectedPath;
+        if (dialog.ShowDialog(this) == DialogResult.OK) box.Text = dialog.SelectedPath;
     }
 
-    // ---- hotkey capture ----
+    private static void OpenFolder(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
+    }
+
+    // ---- events and hotkey capture ----
 
     private void WireEvents()
     {
         _switchingEnabled.CheckedChanged += (_, _) => UpdateEnabledState();
         _clipboardEnabled.CheckedChanged += (_, _) => UpdateEnabledState();
+        _transcriptionEnabled.CheckedChanged += (_, _) => UpdateEnabledState();
         _captureEnabled.CheckedChanged += (_, _) =>
         {
             UpdateEnabledState();
             UpdatePrintScreenNote();
         };
         _autoSave.CheckedChanged += (_, _) => UpdateEnabledState();
-        _browse.Click += (_, _) => BrowseForFolder();
+        _captureBrowse.Click += (_, _) => BrowseForFolder(_captureFolder, "Folder for saved screenshots", CaptureFiles.ResolveFolder(_captureFolder.Text));
+        _transcriptBrowse.Click += (_, _) => BrowseForFolder(_transcriptFolder, "Folder for transcripts", TranscriptFiles.ResolveFolder(_transcriptFolder.Text));
         _printScreenNote.LinkClicked += (_, _) => WindowsShortcuts.OpenKeyboardSettings();
+        _model.SelectedIndexChanged += (_, _) => UpdateModelStatus();
+        _speakerRecognition.CheckedChanged += (_, _) => UpdateModelStatus();
+        _download.Click += (_, _) => DownloadModel();
+        _remove.Click += (_, _) => RemoveModel();
+        _removeAll.Click += (_, _) => RemoveAll();
 
-        foreach (var box in new[] { _nextBox, _previousBox, _clipboardBox, _captureBox })
+        foreach (var box in new[] { _nextBox, _previousBox, _clipboardBox, _captureBox, _transcriptionBox })
         {
             box.Enter += (_, _) => { _hotkeyBoxFocused = true; UpdateSuspension(); };
             box.Leave += (_, _) => { _hotkeyBoxFocused = false; UpdateSuspension(); };
@@ -400,6 +642,7 @@ internal sealed class SettingsForm : Form
         _isActive = true;
         UpdateSuspension();
         UpdatePrintScreenNote(); // may have changed it in Windows settings meanwhile
+        UpdateModelStatus();
     }
 
     protected override void OnDeactivate(EventArgs e)

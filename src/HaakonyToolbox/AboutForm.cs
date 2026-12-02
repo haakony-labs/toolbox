@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection;
+using HaakonyToolbox.Ui;
 
 namespace HaakonyToolbox;
 
@@ -16,15 +17,15 @@ internal sealed class AboutForm : Form
     {
         Text = "About Haakony Toolbox";
         Icon = icon;
-        Font = SystemFonts.MessageBoxFont;
-        AutoScaleMode = AutoScaleMode.Font;
+        Theme.Apply(this);
+        AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        Padding = new Padding(16);
+        Padding = new Padding(LogicalToDeviceUnits(24));
 
         using (var large = new Icon(icon, 48, 48)) _logo = large.ToBitmap();
 
@@ -50,22 +51,22 @@ internal sealed class AboutForm : Form
         {
             Text = "Haakony Toolbox",
             AutoSize = true,
-            Font = new Font(Font.FontFamily, Font.SizeInPoints * 1.5f, FontStyle.Bold),
+            Font = Fonts.Title,
             Margin = new Padding(0, 0, 0, 2),
         };
         layout.Controls.Add(title, 1, 0);
-        layout.Controls.Add(new Label { Text = VersionText(), AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(1, 0, 0, 10) }, 1, 1);
+        layout.Controls.Add(new Label { Text = VersionText(), AutoSize = true, ForeColor = Theme.Colors.SubtleText, Margin = new Padding(1, 0, 0, 12) }, 1, 1);
         layout.Controls.Add(new Label
         {
-            Text = "Same-app window switching, clipboard history and annotated screenshots for Windows.",
+            Text = "Same-app window switching, clipboard history, annotated screenshots and live transcription for Windows.",
             AutoSize = true,
-            MaximumSize = new Size(300, 0),
+            MaximumSize = new Size(LogicalToDeviceUnits(320), 0),
             Margin = new Padding(1, 0, 0, 12),
         }, 1, 2);
         layout.Controls.Add(NewLink("Made by haakony.no", "haakony.no", WebsiteUrl), 1, 3);
         layout.Controls.Add(NewLink("Source code on GitHub", "GitHub", RepositoryUrl), 1, 4);
 
-        var ok = new Button { Text = "OK", AutoSize = true, MinimumSize = new Size(80, 0), Anchor = AnchorStyles.Right, Margin = new Padding(0, 16, 0, 0) };
+        var ok = new ModernButton("OK", ButtonKind.Accent) { Anchor = AnchorStyles.Right, Margin = new Padding(0, LogicalToDeviceUnits(20), 0, 0) };
         ok.Click += (_, _) => Close();
         layout.Controls.Add(ok, 1, 5);
         AcceptButton = ok;
@@ -77,7 +78,16 @@ internal sealed class AboutForm : Form
 
     private static LinkLabel NewLink(string text, string linkText, string url)
     {
-        var link = new LinkLabel { Text = text, AutoSize = true, Margin = new Padding(1, 0, 0, 4) };
+        var link = new LinkLabel
+        {
+            Text = text,
+            AutoSize = true,
+            Margin = new Padding(1, 0, 0, 4),
+            LinkColor = Theme.Colors.Accent,
+            ActiveLinkColor = Theme.Colors.Accent,
+            VisitedLinkColor = Theme.Colors.Accent,
+            LinkBehavior = LinkBehavior.HoverUnderline,
+        };
         link.LinkArea = new LinkArea(text.IndexOf(linkText, StringComparison.Ordinal), linkText.Length);
         link.LinkClicked += (_, _) => OpenUrl(url);
         return link;

@@ -31,9 +31,9 @@ internal sealed class ClipboardPopup : Form
         StartPosition = FormStartPosition.Manual;
         ShowInTaskbar = false;
         TopMost = true;
-        Font = SystemFonts.MessageBoxFont;
-        Padding = new Padding(1);
-        BackColor = SystemColors.ControlDark; // shows through the padding as a 1px border
+        Font = Ui.Fonts.Body;
+        Padding = new Padding(6);
+        BackColor = Ui.Theme.Colors.Surface; // rounded corners and border come from Windows 11 (see OnHandleCreated)
 
         _list = new ListBox
         {
@@ -41,14 +41,20 @@ internal sealed class ClipboardPopup : Form
             BorderStyle = BorderStyle.None,
             DrawMode = DrawMode.OwnerDrawVariable,
             IntegralHeight = false,
-            BackColor = SystemColors.Window,
-            ForeColor = SystemColors.WindowText,
+            BackColor = Ui.Theme.Colors.Surface,
+            ForeColor = Ui.Theme.Colors.Text,
         };
         _list.MeasureItem += OnMeasureItem;
         _list.DrawItem += OnDrawItem;
         _list.MouseClick += OnListMouseClick;
         _list.MouseMove += OnListMouseMove;
         Controls.Add(_list);
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        Ui.Theme.RoundCorners(Handle);
     }
 
     protected override CreateParams CreateParams
@@ -211,7 +217,7 @@ internal sealed class ClipboardPopup : Form
     private void OnMeasureItem(object? sender, MeasureItemEventArgs e)
     {
         bool image = e.Index >= 0 && e.Index < _entries.Count && _entries[e.Index] is ImageEntry;
-        e.ItemHeight = image ? (int)(56 * UiScale) : _list.Font.Height + (int)(12 * UiScale);
+        e.ItemHeight = image ? (int)(60 * UiScale) : _list.Font.Height + (int)(16 * UiScale);
     }
 
     private void OnDrawItem(object? sender, DrawItemEventArgs e)
@@ -225,15 +231,30 @@ internal sealed class ClipboardPopup : Form
 
         if (_entries.Count == 0)
         {
-            g.FillRectangle(SystemBrushes.Window, bounds);
-            TextRenderer.DrawText(g, EmptyText, _list.Font, bounds, SystemColors.GrayText, flags | TextFormatFlags.HorizontalCenter);
+            g.Clear(Ui.Theme.Colors.Surface);
+            TextRenderer.DrawText(g, EmptyText, _list.Font, bounds, Ui.Theme.Colors.SubtleText, flags | TextFormatFlags.HorizontalCenter);
             return;
         }
 
         bool selected = (e.State & DrawItemState.Selected) != 0;
-        Color fore = selected ? SystemColors.HighlightText : SystemColors.WindowText;
-        Color dim = selected ? SystemColors.HighlightText : SystemColors.GrayText;
-        g.FillRectangle(selected ? SystemBrushes.Highlight : SystemBrushes.Window, bounds);
+        var c = Ui.Theme.Colors;
+        Color fore = c.Text;
+        Color dim = c.SubtleText;
+        using (var back = new SolidBrush(c.Surface)) g.FillRectangle(back, bounds);
+        if (selected)
+        {
+            // Windows 11 list selection: a soft rounded highlight with an accent marker on the left
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var row = new RectangleF(bounds.X + 1, bounds.Y + 1, bounds.Width - 2, bounds.Height - 2);
+            using (var path = Ui.ModernButton.RoundedRect(row, 5 * s))
+            using (var hover = new SolidBrush(c.SurfaceHover))
+                g.FillPath(hover, path);
+            var pill = new RectangleF(row.X, row.Y + row.Height * 0.3f, 3 * s, row.Height * 0.4f);
+            using (var path = Ui.ModernButton.RoundedRect(pill, pill.Width / 2))
+            using (var accent = new SolidBrush(c.Accent))
+                g.FillPath(accent, path);
+            g.SmoothingMode = SmoothingMode.None;
+        }
 
         int pad = (int)(8 * s);
         int labelWidth = (int)(22 * s);
@@ -250,7 +271,7 @@ internal sealed class ClipboardPopup : Form
             var dest = new Rectangle(x, bounds.Top + (bounds.Height - fit.Height) / 2, fit.Width, fit.Height);
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.DrawImage(image.Thumbnail, dest);
-            g.DrawRectangle(SystemPens.ControlDark, dest);
+            using (var border = new Pen(Ui.Theme.Colors.Border)) g.DrawRectangle(border, dest);
             x += boxWidth + pad;
         }
         TextRenderer.DrawText(g, entry.Preview, _list.Font, new Rectangle(x, bounds.Top, bounds.Right - x - pad, bounds.Height), fore, flags);

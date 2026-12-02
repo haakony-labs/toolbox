@@ -6,7 +6,7 @@ namespace HaakonyToolbox.Capture;
 /// <summary>Toolbar icons drawn in code, so they're crisp at any display scaling.</summary>
 internal static class ToolIcons
 {
-    private static readonly Color Ink = Color.FromArgb(50, 50, 50);
+    private static Color Ink => Ui.Theme.Colors.Text; // readable on the light and the dark toolbar
 
     public static Bitmap For(AnnotationTool tool, int size) => Draw(size, (g, s) =>
     {

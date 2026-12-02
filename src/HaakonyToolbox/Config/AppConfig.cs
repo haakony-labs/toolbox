@@ -38,6 +38,25 @@ internal sealed class AppConfig
     /// <summary>Where "Save as" last saved, to start the dialog there next time.</summary>
     public string LastSaveFolder { get; set; } = "";
 
+    public Hotkey TranscriptionHotkey { get; set; } = Defaults.Transcription;
+    public bool TranscriptionEnabled { get; set; } = true;
+    /// <summary>Id from <see cref="Transcription.SpeechModels"/>.</summary>
+    public string SpeechModel { get; set; } = Transcription.SpeechModels.LargeV3Turbo.Id;
+    /// <summary>Whisper language code, or "auto".</summary>
+    public string SpeechLanguage { get; set; } = Transcription.SpeechLanguage.Auto;
+    public Transcription.SpeechDevice SpeechDevice { get; set; } = Transcription.SpeechDevice.Auto;
+    /// <summary>Windows audio endpoint id; empty means the default communications microphone.</summary>
+    public string MicrophoneId { get; set; } = "";
+    public bool RecordComputerAudio { get; set; } = true;
+    /// <summary>Empty means Documents\Transcripts\Haakony Toolbox.</summary>
+    public string TranscriptFolder { get; set; } = "";
+    /// <summary>Start each transcription with "Save audio" ticked (it can be changed in the window).</summary>
+    public bool SaveRecordings { get; set; }
+    /// <summary>Show what's being said as greyed draft text before each sentence is finished.</summary>
+    public bool LiveDrafts { get; set; } = true;
+    /// <summary>Label sentences by voice ("Person 1", "Person 2"…) instead of just Me and Them.</summary>
+    public bool SpeakerRecognition { get; set; } = true;
+
     public AppConfig Clone() => (AppConfig)MemberwiseClone();
 
     public void Normalize() => HistorySize = Math.Clamp(HistorySize, MinHistorySize, MaxHistorySize);
@@ -55,6 +74,8 @@ internal static class Defaults
     // Not Print Screen: Windows 11 sends that to its own Snipping Tool by default.
     public static Hotkey ScreenCapture => new(HotkeyModifiers.Control | HotkeyModifiers.Shift, Keys.S);
     public static Hotkey PrintScreen => new(HotkeyModifiers.None, Keys.PrintScreen);
+    // Not Ctrl+Shift+T: browsers use that to reopen a closed tab.
+    public static Hotkey Transcription => new(HotkeyModifiers.Control | HotkeyModifiers.Alt, Keys.T);
 
     private static Keys ResolveAboveTabKey()
     {

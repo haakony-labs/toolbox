@@ -42,6 +42,15 @@ public sealed class ConfigStoreTests : IDisposable
             AutoSaveCaptures = false,
             CaptureFolder = @"D:\Shots",
             LastSaveFolder = @"C:\Users\me\Desktop",
+            TranscriptionHotkey = new Hotkey(HotkeyModifiers.Win | HotkeyModifiers.Alt, Keys.R),
+            TranscriptionEnabled = false,
+            SpeechModel = "small",
+            SpeechLanguage = "no",
+            SpeechDevice = Transcription.SpeechDevice.Gpu,
+            MicrophoneId = "{0.0.1.00000000}.{abc}",
+            RecordComputerAudio = false,
+            TranscriptFolder = @"D:\Notes",
+            SaveRecordings = true,
         };
 
         store.Save(config);
@@ -65,6 +74,27 @@ public sealed class ConfigStoreTests : IDisposable
         Assert.False(c.AutoSaveCaptures);
         Assert.Equal(@"D:\Shots", c.CaptureFolder);
         Assert.Equal(@"C:\Users\me\Desktop", c.LastSaveFolder);
+        Assert.Equal(config.TranscriptionHotkey, c.TranscriptionHotkey);
+        Assert.False(c.TranscriptionEnabled);
+        Assert.Equal("small", c.SpeechModel);
+        Assert.Equal("no", c.SpeechLanguage);
+        Assert.Equal(Transcription.SpeechDevice.Gpu, c.SpeechDevice);
+        Assert.Equal("{0.0.1.00000000}.{abc}", c.MicrophoneId);
+        Assert.False(c.RecordComputerAudio);
+        Assert.Equal(@"D:\Notes", c.TranscriptFolder);
+        Assert.True(c.SaveRecordings);
+    }
+
+    [Fact]
+    public void TranscriptionDefaults_NeedNoDownloadToLoad()
+    {
+        var c = new AppConfig();
+        Assert.Equal(Defaults.Transcription, c.TranscriptionHotkey);
+        Assert.Equal("large-v3-turbo", c.SpeechModel);
+        Assert.Equal("auto", c.SpeechLanguage);
+        Assert.Equal(Transcription.SpeechDevice.Auto, c.SpeechDevice);
+        Assert.True(c.RecordComputerAudio);
+        Assert.Empty(HotkeyManager.FindDuplicates(c)); // the new default clashes with no other shortcut
     }
 
     [Fact]

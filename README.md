@@ -1,21 +1,50 @@
 # Haakony Toolbox
 
-A small Windows tray app that adds two things Windows should have had all along:
+A small Windows tray app that adds four things Windows should have had all along:
 
 - **Switch between windows of the same app** with <kbd>Alt</kbd>+<kbd>|</kbd>, the way <kbd>Cmd</kbd>+<kbd>`</kbd> works on macOS.
 - **Clipboard history**: your last 10 copies (text, images and files) one shortcut away, in the spirit of ArsClip.
+- **Screenshots with annotations**: grab a region, window or screen, then add arrows, boxes, labels, numbered steps,
+  highlights and blur so it looks professional.
+- **Live transcription** of meetings and calls, on your own PC: your microphone and the computer's sound are written
+  down as "Me" and "Them" with Whisper, running on the laptop's GPU or NPU. Nothing is sent anywhere.
 
-It lives in the system tray. There is no main window, and everything is configurable from a Settings window.
+It lives in the system tray. There is no main window, and everything is configurable from a Settings window. Every
+window follows Windows' light or dark app mode and your accent colour.
 
-## Requirements
+## Download
 
-- Windows 10 or 11
-- [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) to run it
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) to build it (there are no prebuilt downloads yet)
+Get the latest version from the **[Releases page](https://github.com/haakony-labs/toolbox/releases/latest)**. There are
+two files; both are the same app:
+
+| File | Size | Needs |
+| --- | --- | --- |
+| `HaakonyToolbox-standalone.exe` | 49 MB | Nothing, .NET is built in. **Pick this if you're not sure.** |
+| `HaakonyToolbox.exe` | 0.4 MB | The [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) installed |
+
+Works on Windows 10 and 11.
 
 ## Install
 
-Clone the repository and run the publish script from PowerShell:
+1. Download one of the files above.
+2. Put it somewhere permanent, for example `%LOCALAPPDATA%\Programs\Haakony Toolbox`. (Not your Downloads folder: the
+   "Start with Windows" option remembers where the exe is.)
+3. Run it. The blue icon appears in the tray. It may be hidden under the **^** arrow; drag it onto the taskbar to keep it
+   visible.
+4. To start it automatically, right-click the tray icon and tick **Start with Windows**.
+
+The exe isn't code-signed, so Windows SmartScreen may warn the first time you run it. Choose **More info → Run anyway**.
+
+**Updating:** right-click the tray icon, choose **Exit**, replace the exe with the new download, and run it again. Your
+settings are kept.
+
+**Upgrading from UnshitWindows** (the app's old name): exit the old one from its tray icon, then run Haakony Toolbox.
+Your settings and **Start with Windows** are carried over automatically on first start. You can delete the old
+`UnshitWindows.exe` afterwards.
+
+### Building from source
+
+Needs the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). From PowerShell:
 
 ```powershell
 git clone https://github.com/haakony-labs/toolbox.git
@@ -23,22 +52,9 @@ cd toolbox
 .\tools\publish.ps1 -Start
 ```
 
-This builds a Release version and puts a single `HaakonyToolbox.exe` in
-`%LOCALAPPDATA%\Programs\Haakony Toolbox`. `-Start` launches it, and the blue icon appears in the tray (it may be
-hidden under the **^** arrow; drag it onto the taskbar to keep it visible).
-
-To install somewhere else, pass `-OutDir`:
-
-```powershell
-.\tools\publish.ps1 -OutDir 'D:\Tools\Haakony Toolbox' -Start
-```
-
-**Start with Windows:** right-click the tray icon and tick **Start with Windows**. This adds an entry under
-`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` that points to the exe you are running, so turn it on from the
-installed copy, not from a build in the source folder.
-
-**Updating:** pull the latest code and run `.\tools\publish.ps1` again. It closes the running copy, replaces the exe,
-and starts it again.
+This builds a Release version, puts `HaakonyToolbox.exe` in `%LOCALAPPDATA%\Programs\Haakony Toolbox` and starts it. Add
+`-SelfContained` for the standalone version, or `-OutDir 'D:\Tools\Haakony Toolbox'` to install elsewhere. Run it again
+after pulling new code: it closes the running copy, replaces the exe and starts it again.
 
 ## Usage
 
@@ -84,25 +100,159 @@ What gets kept:
   clipboard history.
 - History is kept **in memory only**. Nothing is written to disk, and it is empty after a restart or when you exit.
 
+### Screenshots
+
+Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>, or choose **Take screenshot** in the tray menu. The screen freezes
+and dims, and a magnifier shows the exact pixel under the pointer.
+
+| To capture | Do this |
+| --- | --- |
+| A region | Drag a rectangle (its size is shown as you drag) |
+| A window | Hover it (it lights up) and click |
+| The whole monitor | Press <kbd>Enter</kbd> |
+| Cancel | <kbd>Esc</kbd> or right-click |
+
+The screenshot then opens in the editor:
+
+| Tool | Key | How |
+| --- | --- | --- |
+| Select | <kbd>V</kbd> | Click a mark to select it, drag to move it, <kbd>Del</kbd> removes it. Double-click a label to edit its text. |
+| Arrow | <kbd>A</kbd> | Drag from tail to tip. Hold <kbd>Shift</kbd> to snap to 45°. |
+| Box | <kbd>R</kbd> | Drag. Hold <kbd>Shift</kbd> for a square. |
+| Text | <kbd>T</kbd> | Click and type. <kbd>Enter</kbd> finishes, <kbd>Shift</kbd>+<kbd>Enter</kbd> adds a line, <kbd>Esc</kbd> cancels. |
+| Step | <kbd>N</kbd> | Click to drop the next number: 1, 2, 3… |
+| Highlight | <kbd>H</kbd> | Drag over what you want to stand out. |
+| Blur | <kbd>B</kbd> | Drag over anything you want to hide, like passwords, emails or names. |
+| Crop | <kbd>C</kbd> | Drag the area to keep. |
+
+- **Colour** (eight choices) and **Size** (thin, medium, thick) apply to new marks, and also restyle the selected one.
+  Sizes scale with the monitor's display scaling, so marks look the same on any screen.
+- Every shape gets a soft shadow so it stands out on light and dark backgrounds.
+- <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes anything, crop included; <kbd>Ctrl</kbd>+<kbd>Y</kbd> redoes. Right-click cancels a
+  shape you're in the middle of drawing.
+
+When you're done:
+
+| Key | What it does |
+| --- | --- |
+| <kbd>Ctrl</kbd>+<kbd>C</kbd> or **Copy** | Copy the finished picture to the clipboard |
+| <kbd>Enter</kbd> | Copy and close |
+| <kbd>Ctrl</kbd>+<kbd>S</kbd> or **Save** | Save as PNG or JPEG; the dialog remembers the last folder |
+| <kbd>Esc</kbd> | Close |
+
+Every screenshot is also **saved automatically** to `Pictures\Screenshots\Haakony Toolbox` when its editor closes, with
+a name like `Screenshot 2026-11-30 14.05.09.png`. You can pick another folder or turn this off in Settings. Copied
+screenshots also show up in the clipboard history.
+
+Prefer the <kbd>Print Screen</kbd> key? Set it in Settings. Windows 11 sends Print Screen to its own Snipping Tool by
+default; to stop that, turn off **Use the Print screen key to open screen capture** in Windows Settings → Accessibility →
+Keyboard. Haakony Toolbox reminds you of this, with a link, if it's still on.
+
+### Transcription
+
+Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd> (or **Start transcription** in the tray menu) to start, and the same
+shortcut or **Stop** to finish. A window shows the conversation as it happens, grouped by speaker:
+
+```
+(T) Them  00:00:02
+    Good morning everyone.
+    Let's go through the budget for the next quarter.
+
+(M) Me  00:00:09
+    Sounds good, I have the numbers here.
+    and then I thought we could …        ← live draft, greyed
+```
+
+- **Live text**: while someone is still talking, a greyed draft of what they've said so far appears and grows every
+  second or two; when they pause, the finished sentence replaces it. Finished sentences always come first, so drafts
+  never delay the real text. Turn drafts off in Settings if the PC is busy (they cost extra work, more so on the NPU).
+- **Easy to follow**: the transcript scrolls smoothly and follows new text while you're at the bottom. Scroll up to
+  read back and it stays put, even as lines arrive, with a **Latest** button to jump back down. Right-click a line to
+  copy it.
+
+- **Who said what**: every sentence gets a voice fingerprint (WeSpeaker's speaker model), and sentences that sound
+  like the same person get the same label: **Person 1**, **Person 2**, … for the people on a call, and **Me** for the
+  first voice on your microphone (others in the room become Person *n* too). Click a name (or right-click a line →
+  **Rename this speaker…**) to call them "Kari" instead; every line and the saved file follow. Short replies ("Ja.")
+  are too short to fingerprint reliably, so they go to whoever spoke last; a new person is only started by a longer,
+  clearly different sentence. It works well for clearly different voices; people talking over each other, or with very
+  similar voices, can be mixed up. Turn **Tell speakers apart** off in Settings to just get **Me** (your microphone)
+  and **Them** (everything the PC plays).
+- **Echo**: if the mic also picks up the speakers, that echo is recognised and kept only once, as the other side's.
+  Turn off computer sound in Settings to record the microphone only, for example for a conversation in the room.
+- **Saved as you go**: every line is written straight to `Documents\Transcripts\Haakony Toolbox\Transcript
+  2026-12-01 14.03.00.txt`, so nothing is lost if something crashes. **Copy all** puts the whole transcript on the
+  clipboard; **Open file** opens it; **Show in folder** shows it (and the recording) in Explorer.
+- **Save audio**: tick it in the window to also keep the conversation as `Transcript 2026-12-01 14.03.00.m4a` next to
+  the transcript (your mic and the computer's sound mixed, about 14 MB an hour; the transcript's header names the file).
+  The whole conversation is recorded in the background either way, so ticking it near the end still keeps everything
+  from the start; if it's not ticked when you stop, the audio is deleted. To have it ticked from the start every time,
+  turn on **Save the audio recording too** in Settings. While recording, the audio is kept in
+  `%LOCALAPPDATA%\Haakony Toolbox\Recordings`.
+- **On your PC only**: speech recognition is OpenAI's Whisper model, run with Intel's OpenVINO runtime. Audio never
+  leaves the computer and nothing is stored except the text.
+- **Languages**: Whisper detects the language by itself, leaning towards your Windows language. Left alone, Whisper
+  guesses the language anew for every few seconds of speech and often guesses wrong on a so-so microphone (Norwegian
+  coming out as Danish, Swedish or Icelandic-looking text). So each piece starts from a short sentence in your Windows
+  language plus the previous line, which keeps it on the right language and spelling while English still comes out
+  as English. If only one language will be spoken, choose it in Settings for the best result.
+
+**Nothing is downloaded until you ask.** The speech runtime and model are too big for the exe, so the first time you
+start a transcription (or choose **Download…** on the Transcription tab in Settings) the app asks to download them:
+
+| Download | Size |
+| --- | --- |
+| Intel OpenVINO speech runtime | 254 MB (about 220 MB unpacked) |
+| Whisper Large v3 Turbo (default, best for Norwegian) | 475 MB |
+| Whisper Small / Base (faster, less accurate) | 245 MB / 81 MB |
+| Speaker recognition: WeSpeaker CAM++ voice model + OpenVINO's ONNX reader | 29 MB + 2 MB |
+
+Files come from Intel's download server, the official [OpenVINO models on Hugging Face](https://huggingface.co/OpenVINO)
+and [WeSpeaker](https://huggingface.co/Wespeaker/wespeaker-voxceleb-campplus-LM) (Apache-2.0), are checked against
+pinned SHA-256 checksums, and are kept in `%LOCALAPPDATA%\Haakony Toolbox\Speech`. The ONNX reader is a single file
+from Intel's runtime archive; the app fetches just that file (about 2 MB) instead of the whole 254 MB archive. Settings
+shows how much space everything uses and can remove a model or everything.
+
+**GPU or NPU.** *Automatic* runs Whisper on the GPU, which is ready in seconds and transcribes a 10-second sentence in
+well under a second on the laptop it was developed on (Intel Core 7 350). Choose **NPU** in Settings to run it on the NPU instead, which
+uses less power. The first time a model runs on the NPU it has to be compiled for it: about 45 minutes for the big model
+on the development laptop (recording works meanwhile; the text catches up once it's ready). That happens once. The
+compiled copy is kept (about 2.7 GB), later starts take about 2 seconds, and a 10-second sentence takes about 1.3
+seconds. From then on *Automatic* uses the NPU when a language is chosen in Settings. With **Detect automatically** it
+stays on the GPU: the NPU version of Whisper can't take the leading sentence that keeps detection on track.
+
+Recording other people? Let them know first; in many places it's required.
+
 ### Tray menu
 
 Right-click the tray icon for:
 
 - **Settings…** (or double-click the icon, or launch the exe again while it's running)
-- **Window switching** / **Clipboard history**: turn either feature on or off. Turning clipboard history off also
-  clears it.
+- **Take screenshot**
+- **Start transcription** / **Stop transcription**
+- **Window switching** / **Clipboard history** / **Screen capture** / **Transcription**: turn each feature on or off.
+  Turning clipboard history off also clears it.
 - **Clear clipboard history**
 - **Start with Windows**
-- **Exit**
+- **About Haakony Toolbox**
+- **Exit** (finishes a running transcription first)
 
 ### Settings
 
-- **Keybindings**: click a box and press the shortcut you want. It needs at least one of Ctrl, Alt, Shift or Win.
-  <kbd>Backspace</kbd> clears it (the action then has no shortcut). **Reset to defaults** restores the shortcuts above.
-- **Window switching**: on/off, and whether to include minimized windows.
-- **Clipboard history**: on/off; how many entries to keep (5–30); whether to keep images and copied files; where the
-  picker appears; and whether picking an entry pastes it right away or only puts it on the clipboard.
-- **General**: start with Windows.
+Settings has a page per feature in a menu on the left, each with that feature's on/off switch, shortcuts and options:
+
+- **General**: start with Windows; reset all shortcuts to their defaults; open the settings folder.
+- **Window switching**: shortcuts for next and previous window, and whether to include minimized windows.
+- **Clipboard**: shortcut; how many entries to keep (5–30); whether to keep images and copied files; where the picker
+  appears; and whether picking an entry pastes it right away or only puts it on the clipboard.
+- **Screenshots**: shortcut; whether to auto-save every screenshot, and to which folder.
+- **Transcription**: shortcut; speech model (with its download status, **Download…** and **Remove**); spoken language;
+  microphone; whether to record the computer's sound; GPU, NPU or CPU; transcript folder; whether to save the audio by
+  default; and the space the speech files use, with **Remove all speech files**.
+
+To change a shortcut, click its box and press the keys you want. It needs at least one of Ctrl, Alt, Shift or Win
+(except <kbd>Print Screen</kbd> and <kbd>F13</kbd>–<kbd>F24</kbd>, which work alone). <kbd>Backspace</kbd> clears it
+(the action then has no shortcut).
 
 **OK** or **Apply** takes effect immediately. If a shortcut is already used by Windows or another program, or two
 actions share the same shortcut, the box is flagged with the reason and nothing is saved.
@@ -123,14 +273,35 @@ Settings are stored in `%APPDATA%\Haakony Toolbox\config.json`. You can also edi
   "keepImages": true,
   "keepFiles": true,
   "popupPosition": "Caret",
-  "pasteAfterPick": true
+  "pasteAfterPick": true,
+  "captureHotkey": "Ctrl+Shift+S",
+  "screenCaptureEnabled": true,
+  "autoSaveCaptures": true,
+  "captureFolder": "",
+  "lastSaveFolder": "",
+  "transcriptionHotkey": "Ctrl+Alt+T",
+  "transcriptionEnabled": true,
+  "speechModel": "large-v3-turbo",
+  "speechLanguage": "auto",
+  "speechDevice": "Auto",
+  "microphoneId": "",
+  "recordComputerAudio": true,
+  "transcriptFolder": "",
+  "saveRecordings": false,
+  "liveDrafts": true,
+  "speakerRecognition": true
 }
 ```
 
+`speechModel` is `large-v3-turbo`, `small` or `base`. `speechLanguage` is `auto` or a Whisper language code such as `no`
+or `en`. `speechDevice` is `Auto`, `Npu`, `Gpu` or `Cpu`. An empty `microphoneId` means the Windows default microphone,
+and an empty `transcriptFolder` means `Documents\Transcripts\Haakony Toolbox`.
+
 Shortcuts are modifiers (`Ctrl`, `Alt`, `Shift`, `Win`) plus one key name from .NET's
-[`Keys`](https://learn.microsoft.com/dotnet/api/system.windows.forms.keys) enum, such as `V`, `F12`, `D1` or `OemPipe`.
-An empty string means no shortcut. `popupPosition` is `Caret` or `Mouse`. Missing fields fall back to their defaults.
-If the file can't be read, the app starts with defaults, shows a notification, and keeps the broken file as
+[`Keys`](https://learn.microsoft.com/dotnet/api/system.windows.forms.keys) enum, such as `V`, `F12`, `D1`, `OemPipe` or
+`PrintScreen`. An empty string means no shortcut. `popupPosition` is `Caret` or `Mouse`. An empty `captureFolder` means
+`Pictures\Screenshots\Haakony Toolbox`; environment variables like `%USERPROFILE%` work. Missing fields fall back to their
+defaults. If the file can't be read, the app starts with defaults, shows a notification, and keeps the broken file as
 `config.json.bak`.
 
 ## Known limitations
@@ -138,19 +309,37 @@ If the file can't be read, the app starts with defaults, shows a notification, a
 - Windows doesn't let a normal app control windows running as administrator (elevated terminals, Task Manager). It
   can't paste into them or restore them when they're minimized. Switching to a non-minimized elevated window still
   works. Run Haakony Toolbox as administrator if you need more.
-- With the default shortcut, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> no longer reaches apps that use it for
-  "paste as plain text" (Chrome, Teams). Pick another shortcut in Settings if that matters to you.
-- Win-key combinations Windows reserves for itself (<kbd>Win</kbd>+<kbd>V</kbd>, <kbd>Win</kbd>+<kbd>L</kbd>, …) can't
-  be used.
+- With the default shortcuts, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> no longer reaches apps that use it for
+  "paste as plain text" (Chrome, Teams), and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> no longer reaches apps that
+  use it for "Save As" (Office, browsers, editors). Pick other shortcuts in Settings if that matters to you.
+- Win-key combinations Windows reserves for itself (<kbd>Win</kbd>+<kbd>V</kbd>, <kbd>Win</kbd>+<kbd>L</kbd>,
+  <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>, …) can't be used.
 - Rich text formatting (HTML/RTF) isn't kept; entries from history paste as plain text.
 - A minimized Store (UWP) app, such as Settings or Calculator, can't be matched to its app, so switching won't reach it
   from that app's other windows until it is restored.
+- Clicking a window captures that area of the screen as it looked, including anything overlapping the window.
+- Blur pixelates; the **Thick** size gives the biggest blocks. For really sensitive text (passwords, keys), crop it out
+  instead, since pixelated text can sometimes be partly reconstructed.
+- Speaker recognition labels each sentence as a whole: when two people talk in the same sentence (no pause between
+  them) or over each other, it goes to one of them. Very similar voices can be merged into one person. In testing,
+  two of Windows' own English voices (Hazel and Susan) were treated as the same person; they may well be built from
+  the same voice.
+- Saved audio is speech quality (16 kHz mono, the same sound the speech model hears), not music quality. With
+  speakers instead of headphones the other side can be heard twice in it, once directly and once through the mic.
+- Bluetooth headsets such as AirPods switch to their low-quality "headset" mode while their microphone is in use, so
+  music and call audio sound worse until recording stops. The laptop's built-in microphone or a USB one avoids that.
+- Transcription needs x64 Windows (the speech runtime has no ARM build). It uses Intel's OpenVINO, so the GPU and NPU
+  options are for Intel graphics and NPUs with a recent driver; elsewhere it falls back to the slower CPU.
+- Whisper sometimes invents a short line from noise; the most common ones ("Thank you.", "Takk for at du så på!") are
+  filtered out.
 
 ## Uninstall
 
 1. Right-click the tray icon, untick **Start with Windows**, then choose **Exit**.
-2. Delete the install folder: `%LOCALAPPDATA%\Programs\Haakony Toolbox`
-3. Optionally delete your settings: `%APPDATA%\Haakony Toolbox`
+2. Delete the exe (or the install folder, e.g. `%LOCALAPPDATA%\Programs\Haakony Toolbox`).
+3. Optionally delete your settings (`%APPDATA%\Haakony Toolbox`), the speech files (`%LOCALAPPDATA%\Haakony Toolbox`,
+   or **Remove all speech files** in Settings first), saved screenshots (`Pictures\Screenshots\Haakony Toolbox`) and
+   transcripts (`Documents\Transcripts\Haakony Toolbox`).
 
 ## Development
 
@@ -165,11 +354,14 @@ dotnet run --project src/HaakonyToolbox
 | `src/HaakonyToolbox/TrayContext.cs` | Tray icon and menu; wires hotkeys, settings and features together |
 | `src/HaakonyToolbox/Switching/` | Finding the app's windows and cycling through them |
 | `src/HaakonyToolbox/Clips/` | Clipboard capture, history, the picker and pasting |
-| `src/HaakonyToolbox/Settings/` | Settings window and the shortcut capture box |
+| `src/HaakonyToolbox/Capture/` | Screen grab, the selection overlay, the annotation editor and its shapes |
+| `src/HaakonyToolbox/Transcription/` | Audio capture, speech chunking, the downloads, the speech worker process and the transcript window |
+| `src/HaakonyToolbox/Settings/` | Settings window, its page navigation and the shortcut capture box |
+| `src/HaakonyToolbox/Ui/` | Theme (light/dark, accent colour, fonts) and the app's own buttons, switches, cards and menu renderer |
 | `src/HaakonyToolbox/Config/` | Shortcut parsing and the JSON config file |
 | `src/HaakonyToolbox/Native/` | Win32 interop |
 | `tests/HaakonyToolbox.Tests/` | xUnit tests for the logic that doesn't need a desktop |
-| `tools/publish.ps1` | Builds and installs a Release copy |
+| `tools/publish.ps1` | Builds and installs a Release copy (`-SelfContained` for the standalone version) |
 | `tools/make-icon.ps1` | Regenerates `app.ico` |
 
 Only one copy runs at a time. Exit the tray copy before running a debug build, otherwise the debug build just opens the

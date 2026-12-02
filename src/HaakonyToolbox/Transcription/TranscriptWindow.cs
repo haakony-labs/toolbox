@@ -1,0 +1,273 @@
+using System.Diagnostics;
+using HaakonyToolbox.Ui;
+
+namespace HaakonyToolbox.Transcription;
+
+/// <summary>The live transcript: a header with the recording state and actions, and the transcript below.</summary>
+internal sealed class TranscriptWindow : Form
+{
+    private readonly TranscriptionSession _session;
+    private readonly TranscriptView _view = new() { Dock = DockStyle.Fill };
+    private readonly Label _title = new() { AutoSize = true, Font = Fonts.Subtitle, Margin = new Padding(0) };
+    private readonly Label _detail = new() { AutoSize = true, Font = Fonts.Small, Margin = new Padding(0, 2, 0, 0) };
+    private readonly RecordingDot _dot = new();
+    private readonly ModernButton _stop = new("Stop", ButtonKind.Danger, Glyphs.Stop);
+    private readonly ModernButton _copy = new("", ButtonKind.Ghost, Glyphs.Copy);
+    private readonly ModernButton _open = new("", ButtonKind.Ghost, Glyphs.OpenFile);
+    private readonly ModernButton _folder = new("", ButtonKind.Ghost, Glyphs.Folder);
+    private readonly ToggleSwitch _saveAudio = new("Save audio");
+    private readonly ToolTip _toolTip = new();
+    private readonly System.Windows.Forms.Timer _tick = new() { Interval = 250 };
+    private string _engineStatus = "Starting the speech engine…";
+    private string _flash = "";
+    private DateTime _flashUntil;
+    private bool _stopped;   // Stop pressed
+    private bool _finished;  // and everything transcribed and saved
+    private bool _closeAfterStop;
+
+    public event Action? StopFinished;
+
+    public TranscriptWindow(TranscriptionSession session, Icon icon)
+    {
+        _session = session;
+        Text = "Transcription - Haakony Toolbox";
+        Icon = icon;
+        Theme.Apply(this);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        StartPosition = FormStartPosition.Manual;
+        Size = new Size(LogicalToDeviceUnits(560), LogicalToDeviceUnits(620));
+        MinimumSize = new Size(LogicalToDeviceUnits(420), LogicalToDeviceUnits(320));
+        var area = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 800);
+        Location = new Point(area.Right - Width - 24, area.Bottom - Height - 24);
+
+        Controls.Add(BuildBody());
+        Controls.Add(BuildHeader());
+
+        _view.Placeholder = "Listening…\nText appears as people talk.";
+        _view.CopyAllRequested += CopyAll;
+        _stop.Click += async (_, _) => await StopAsync();
+        _copy.Click += (_, _) => CopyAll();
+        _open.Click += (_, _) => OpenFile();
+        _folder.Click += (_, _) => ShowInFolder();
+        _saveAudio.Checked = session.SaveAudio;
+        _saveAudio.CheckedChanged += (_, _) => _session.SaveAudio = _saveAudio.Checked;
+        _toolTip.SetToolTip(_copy, "Copy the whole transcript");
+        _toolTip.SetToolTip(_open, "Open the transcript file");
+        _toolTip.SetToolTip(_folder, "Show the files in Explorer");
+        _toolTip.SetToolTip(_saveAudio, "Keep the audio as an .m4a next to the transcript. The whole conversation is kept, even if you turn this on near the end.");
+        _tick.Tick += (_, _) => UpdateStatus();
+
+        session.SegmentAdded += (_, _) => _view.SetSegments(_session.Transcript.Segments);
+        session.DraftChanged += (side, speaker, start, text) => _view.SetDraft(side, speaker, start, text);
+        session.SentenceFinished += side => _view.ClearDraft(side);
+        session.SpeakersChanged += _view.RefreshNames;
+        _view.DisplayName = _session.Transcript.DisplayName;
+        _view.RenameRequested += Rename;
+        session.StatusChanged += text =>
+        {
+            _engineStatus = text;
+            UpdateStatus();
+        };
+        session.Problem += text =>
+        {
+            _engineStatus = "";
+            _view.AddNote(_session.Elapsed, text);
+        };
+        UpdateStatus();
+        _tick.Start();
+        ActiveControl = _view;
+    }
+
+    public bool IsStopped => _stopped;
+    public bool IsFinished => _finished;
+
+    private Control BuildHeader()
+    {
+        var header = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            ColumnCount = 3,
+            RowCount = 2,
+            Padding = new Padding(LogicalToDeviceUnits(16), LogicalToDeviceUnits(12), LogicalToDeviceUnits(12), LogicalToDeviceUnits(8)),
+            BackColor = Theme.Colors.Window,
+        };
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+        _dot.Margin = new Padding(0, LogicalToDeviceUnits(4), LogicalToDeviceUnits(10), 0);
+        var titles = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        titles.Controls.AddRange([_title, _detail]);
+        _stop.Anchor = AnchorStyles.Right | AnchorStyles.Top;
+
+        var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Right, Margin = new Padding(0, LogicalToDeviceUnits(8), 0, 0) };
+        _saveAudio.Margin = new Padding(LogicalToDeviceUnits(8), LogicalToDeviceUnits(4), 0, 0);
+        actions.Controls.AddRange([_copy, _open, _folder, _saveAudio]);
+
+        header.Controls.Add(_dot, 0, 0);
+        header.Controls.Add(titles, 1, 0);
+        header.Controls.Add(_stop, 2, 0);
+        header.Controls.Add(actions, 0, 1);
+        header.SetColumnSpan(actions, 3);
+        return header;
+    }
+
+    private Control BuildBody()
+    {
+        // The transcript sits on a card with a little space around it.
+        var host = new Panel
+        {
+            Dock = DockStyle.Fill,
+            Padding = new Padding(LogicalToDeviceUnits(12), 0, LogicalToDeviceUnits(12), LogicalToDeviceUnits(12)),
+            BackColor = Theme.Colors.Window,
+        };
+        var card = new RoundedPanel { Dock = DockStyle.Fill };
+        card.Controls.Add(_view);
+        host.Controls.Add(card);
+        return host;
+    }
+
+    private void UpdateStatus()
+    {
+        var c = Theme.Colors;
+        string time = Transcript.FormatTime(_session.Elapsed);
+        _dot.Recording = !_stopped;
+        _title.Text = _finished ? $"Done · {time}" : _stopped ? $"Finishing… · {time}" : $"Recording · {time}";
+        _title.ForeColor = c.Text;
+
+        var parts = new List<string>();
+        if (DateTime.Now < _flashUntil) parts.Add(_flash);
+        else
+        {
+            if (_session.DeviceInUse != null) parts.Add(_session.DeviceInUse);
+            if (_engineStatus.Length > 0 && !_stopped) parts.Add(_engineStatus);
+            if (_session.Waiting > 0) parts.Add($"{_session.Waiting} waiting");
+            if (_finished) parts.Add(_session.AudioPath != null ? "audio saved as " + Path.GetFileName(_session.AudioPath) : "transcript saved");
+            else if (_stopped && _session.SaveAudio) parts.Add("saving audio…");
+            if (parts.Count == 0) parts.Add("Listening");
+        }
+        _detail.Text = string.Join("  ·  ", parts);
+        _detail.ForeColor = c.SubtleText;
+    }
+
+    private void Flash(string text)
+    {
+        _flash = text;
+        _flashUntil = DateTime.Now.AddSeconds(2.5);
+        UpdateStatus();
+    }
+
+    public async Task StopAsync()
+    {
+        if (_stopped) return;
+        _stopped = true;
+        _stop.Enabled = false;
+        _saveAudio.Enabled = false; // decided now: what happens to the audio when the last text is in
+        UpdateStatus();
+        await _session.StopAsync();
+        _view.ClearAllDrafts();
+        _stop.Visible = false;
+        _engineStatus = "";
+        _finished = true;
+        _tick.Stop();
+        UpdateStatus();
+        if (_session.Transcript.Segments.Count == 0) _view.Placeholder = "Nothing was transcribed.";
+        _view.Invalidate();
+        StopFinished?.Invoke();
+        if (_closeAfterStop) Close();
+    }
+
+    private void Rename(string speaker)
+    {
+        using var dialog = new RenameSpeakerDialog(speaker, _session.Transcript.DisplayName(speaker) ?? speaker);
+        if (dialog.ShowDialog(this) == DialogResult.OK) _session.RenameSpeaker(speaker, dialog.SpeakerName);
+    }
+
+    private void CopyAll()
+    {
+        try
+        {
+            Clipboard.SetText(_session.Transcript.ToText(_session.Started, _session.Details()));
+            Flash("Copied the transcript");
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            Flash("The clipboard is busy; try again");
+        }
+    }
+
+    private void OpenFile()
+    {
+        if (File.Exists(_session.FilePath))
+            Process.Start(new ProcessStartInfo(_session.FilePath) { UseShellExecute = true });
+    }
+
+    private void ShowInFolder()
+    {
+        string? file = _session.AudioPath ?? (File.Exists(_session.FilePath) ? _session.FilePath : null);
+        if (file != null) Process.Start("explorer.exe", $"/select,\"{file}\"");
+    }
+
+    protected override async void OnFormClosing(FormClosingEventArgs e)
+    {
+        base.OnFormClosing(e);
+        if (_finished) return;
+        // Closing the window stops the recording; finish transcribing first so nothing is lost.
+        e.Cancel = true;
+        _closeAfterStop = true;
+        if (!_stopped) await StopAsync(); // closes the window when done
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        _tick.Dispose();
+        _toolTip.Dispose();
+        base.OnFormClosed(e);
+    }
+
+    /// <summary>A red dot that gently pulses while recording, grey when stopped.</summary>
+    private sealed class RecordingDot : Control
+    {
+        private readonly System.Windows.Forms.Timer _pulse = new() { Interval = 50 };
+        private double _phase;
+        private bool _recording = true;
+
+        public RecordingDot()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
+            Size = new Size(LogicalToDeviceUnits(14), LogicalToDeviceUnits(14));
+            _pulse.Tick += (_, _) => { _phase += 0.12; Invalidate(); };
+            _pulse.Start();
+        }
+
+        [System.ComponentModel.Browsable(false), System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public bool Recording
+        {
+            get => _recording;
+            set
+            {
+                if (_recording == value) return;
+                _recording = value;
+                if (value) _pulse.Start(); else _pulse.Stop();
+                Invalidate();
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var c = Theme.Colors;
+            e.Graphics.Clear(Parent?.BackColor ?? c.Window);
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            int alpha = _recording ? 150 + (int)(105 * (0.5 + 0.5 * Math.Sin(_phase))) : 255;
+            using var brush = new SolidBrush(Color.FromArgb(alpha, _recording ? c.Danger : c.SubtleText));
+            e.Graphics.FillEllipse(brush, 1, 1, Width - 3, Height - 3);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _pulse.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+}

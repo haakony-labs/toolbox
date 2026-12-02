@@ -5,6 +5,7 @@ using HaakonyToolbox.Config;
 using HaakonyToolbox.Native;
 using HaakonyToolbox.Settings;
 using HaakonyToolbox.Switching;
+using HaakonyToolbox.Transcription;
 
 namespace HaakonyToolbox;
 
@@ -20,17 +21,21 @@ internal sealed class TrayContext : ApplicationContext
     private readonly ToolStripMenuItem _clipboardItem;
     private readonly ToolStripMenuItem _captureItem;
     private readonly ToolStripMenuItem _takeScreenshotItem;
+    private readonly ToolStripMenuItem _transcriptionItem;
+    private readonly ToolStripMenuItem _transcribeItem;
     private readonly ToolStripMenuItem _startupItem;
     private readonly SameAppSwitcher _switcher = new();
     private readonly ClipboardHistory _history;
     private readonly ClipboardMonitor _monitor;
     private readonly ClipboardPopup _popup = new();
     private readonly Paster _paster;
+    private readonly SpeechAssets _speech = new(SpeechAssets.DefaultRoot);
 
     private AppConfig _config;
     private SettingsForm? _settings;
     private AboutForm? _about;
     private CaptureOverlay? _overlay;
+    private TranscriptWindow? _transcriptWindow;
     private nint _pasteTarget;
     private bool _listening;
     private bool _hotkeysSuspended;
@@ -53,25 +58,31 @@ internal sealed class TrayContext : ApplicationContext
             (_, _) => ToggleFeature(c => c.ClipboardHistoryEnabled, (c, on) => c.ClipboardHistoryEnabled = on));
         _captureItem = new ToolStripMenuItem("Screen capture", null,
             (_, _) => ToggleFeature(c => c.ScreenCaptureEnabled, (c, on) => c.ScreenCaptureEnabled = on));
+        _transcriptionItem = new ToolStripMenuItem("Transcription", null,
+            (_, _) => ToggleFeature(c => c.TranscriptionEnabled, (c, on) => c.TranscriptionEnabled = on));
+        _transcribeItem = new ToolStripMenuItem("Start transcription", null, (_, _) => ToggleTranscription());
         _startupItem = new ToolStripMenuItem("Start with Windows", null, (_, _) => ToggleStartup());
         _takeScreenshotItem = new ToolStripMenuItem("Take screenshot", null, (_, _) => BeginInvokeCapture());
         var settingsItem = new ToolStripMenuItem("Settings…", null, (_, _) => OpenSettings());
 
         var menu = new ContextMenuStrip();
+        Ui.ThemedRenderer.Apply(menu);
         menu.Items.AddRange(
         [
             settingsItem,
             _takeScreenshotItem,
+            _transcribeItem,
             new ToolStripSeparator(),
             _switchingItem,
             _clipboardItem,
             _captureItem,
+            _transcriptionItem,
             new ToolStripMenuItem("Clear clipboard history", null, (_, _) => _history.Clear()),
             new ToolStripSeparator(),
             _startupItem,
             new ToolStripSeparator(),
             new ToolStripMenuItem("About Haakony Toolbox", null, (_, _) => OpenAbout()),
-            new ToolStripMenuItem("Exit", null, (_, _) => ExitThread()),
+            new ToolStripMenuItem("Exit", null, (_, _) => Exit()),
         ]);
         settingsItem.Font = new Font(menu.Font, FontStyle.Bold);
         menu.Opening += (_, _) => RefreshMenu();
@@ -158,6 +169,9 @@ internal sealed class TrayContext : ApplicationContext
             case HotkeyAction.ScreenCapture:
                 StartCapture();
                 break;
+            case HotkeyAction.Transcription:
+                ToggleTranscription();
+                break;
         }
     }
 
@@ -207,6 +221,74 @@ internal sealed class TrayContext : ApplicationContext
         editor.Show();
         editor.Activate();
         NativeMethods.SetForegroundWindow(editor.Handle);
+    }
+
+    // ---- transcription ----
+
+    private bool IsTranscribing => _transcriptWindow is { IsFinished: false };
+
+    private async void ToggleTranscription()
+    {
+        if (_transcriptWindow is { } window && !window.IsDisposed)
+        {
+            if (!window.IsStopped) await window.StopAsync();
+            else window.Activate(); // still finishing, or stopped and left open
+            return;
+        }
+        StartTranscription();
+    }
+
+    private void StartTranscription()
+    {
+        if (!_config.TranscriptionEnabled) return;
+        var model = SpeechModels.Find(_config.SpeechModel);
+        bool speakers = _config.SpeakerRecognition;
+        bool ready() => _speech.IsReady(model) && (!speakers || _speech.IsSpeakerRecognitionInstalled);
+        if (!ready())
+        {
+            // Nothing is downloaded without asking: the dialog only downloads when Download is clicked.
+            using var setup = new SpeechSetupForm(_speech, model, _appIcon, includeSpeakers: speakers);
+            if (setup.ShowDialog() != DialogResult.OK || !ready()) return;
+        }
+
+        var session = new TranscriptionSession(new TranscriptionOptions(
+            _speech, model, _config.SpeechDevice, _config.SpeechLanguage, _config.MicrophoneId,
+            _config.RecordComputerAudio, TranscriptFiles.ResolveFolder(_config.TranscriptFolder), _config.SaveRecordings, _config.LiveDrafts, speakers));
+        try
+        {
+            session.Start();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or COMException
+                                       or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            _ = session.DisposeAsync().AsTask();
+            Notify("Couldn't start transcription", ex.Message, ToolTipIcon.Warning);
+            return;
+        }
+
+        var window = new TranscriptWindow(session, _appIcon);
+        window.StopFinished += () => _tray.Text = "Haakony Toolbox";
+        window.FormClosed += async (_, _) =>
+        {
+            if (_transcriptWindow == window) _transcriptWindow = null;
+            await session.DisposeAsync();
+            window.Dispose();
+        };
+        _transcriptWindow = window;
+        _tray.Text = "Haakony Toolbox - transcribing";
+        window.Show();
+        window.Activate();
+    }
+
+    /// <summary>Exit from the tray: finish a running transcription first so nothing is lost.</summary>
+    private async void Exit()
+    {
+        if (_transcriptWindow is { IsFinished: false } window)
+        {
+            window.Activate();
+            await window.StopAsync();
+        }
+        ExitThread();
     }
 
     private void SetHotkeysSuspended(bool suspended)
@@ -340,7 +422,8 @@ internal sealed class TrayContext : ApplicationContext
             _settings.Activate();
             return;
         }
-        _settings = new SettingsForm(_config, StartupRegistration.IsEnabled(), _appIcon, ApplySettings, SetHotkeysSuspended);
+        _settings = new SettingsForm(_config, StartupRegistration.IsEnabled(), _appIcon, ApplySettings, SetHotkeysSuspended,
+                                     _speech, () => IsTranscribing);
         _settings.FormClosed += (_, _) =>
         {
             _settings = null;
@@ -370,10 +453,14 @@ internal sealed class TrayContext : ApplicationContext
         _switchingItem.Checked = _config.WindowSwitchingEnabled;
         _clipboardItem.Checked = _config.ClipboardHistoryEnabled;
         _captureItem.Checked = _config.ScreenCaptureEnabled;
+        _transcriptionItem.Checked = _config.TranscriptionEnabled;
         // The Settings window holds its own copy of these; avoid two sources of truth while it's open.
-        _switchingItem.Enabled = _clipboardItem.Enabled = _captureItem.Enabled = _settings == null;
+        _switchingItem.Enabled = _clipboardItem.Enabled = _captureItem.Enabled = _transcriptionItem.Enabled = _settings == null;
         _takeScreenshotItem.Enabled = _config.ScreenCaptureEnabled;
         _takeScreenshotItem.ShortcutKeyDisplayString = _config.CaptureHotkey.IsEmpty ? "" : _config.CaptureHotkey.ToDisplayString();
+        _transcribeItem.Text = IsTranscribing ? "Stop transcription" : "Start transcription";
+        _transcribeItem.Enabled = _config.TranscriptionEnabled || IsTranscribing;
+        _transcribeItem.ShortcutKeyDisplayString = _config.TranscriptionHotkey.IsEmpty ? "" : _config.TranscriptionHotkey.ToDisplayString();
         _startupItem.Checked = StartupRegistration.IsEnabled();
     }
 
@@ -440,6 +527,7 @@ internal sealed class TrayContext : ApplicationContext
         _about?.Close();
         _overlay?.Close();
         foreach (var editor in Application.OpenForms.OfType<CaptureEditor>().ToList()) editor.Close(); // auto-saves
+        _transcriptWindow?.Close(); // already stopped by Exit(); the file is saved as it goes
         Application.ThreadException -= OnThreadException;
         _switcher.Dispose();
         _hotkeys.UnregisterAll();
