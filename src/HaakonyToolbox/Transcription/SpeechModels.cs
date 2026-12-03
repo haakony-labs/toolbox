@@ -23,6 +23,13 @@ internal static class SpeechModels
 
     public static IReadOnlyList<SpeechModel> All { get; } = [LargeV3Turbo, Small, Base];
 
+    /// <summary>The full Large v3 (32 decoder layers to Turbo's 4): slower but more accurate, especially for
+    /// languages like Norwegian. With "Best accuracy" it writes the finished sentences while the model
+    /// above keeps doing the live drafts. Not offered on its own: as the live model it would lag.</summary>
+    public static readonly SpeechModel Accurate = new(
+        "large-v3", "Large v3", "OpenVINO/whisper-large-v3-int8-ov",
+        "5603442ef51120fc1d5bb6c8749d01592b14acb5", 1496, "Most accurate; writes the finished sentences.");
+
     public static SpeechModel Find(string? id) => All.FirstOrDefault(m => m.Id == id) ?? LargeV3Turbo;
 }
 

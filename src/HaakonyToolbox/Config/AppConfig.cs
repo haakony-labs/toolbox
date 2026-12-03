@@ -56,6 +56,8 @@ internal sealed class AppConfig
     public bool LiveDrafts { get; set; } = true;
     /// <summary>Label sentences by voice ("Person 1", "Person 2"…) instead of just Me and Them.</summary>
     public bool SpeakerRecognition { get; set; } = true;
+    /// <summary>Finished sentences by the full Whisper Large v3 (a second engine) while the chosen model does the live drafts.</summary>
+    public bool BestAccuracy { get; set; }
 
     public AppConfig Clone() => (AppConfig)MemberwiseClone();
 

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 
 namespace HaakonyToolbox.Transcription;
@@ -12,7 +13,8 @@ internal sealed record TranscriptionOptions(
     string Folder,
     bool SaveAudio,
     bool LiveDrafts = true,
-    bool TellSpeakersApart = false);
+    bool TellSpeakersApart = false,
+    SpeechModel? FinalModel = null); // "Best accuracy": a second engine with this model writes the finished sentences
 
 /// <summary>
 /// One recording: captures the microphone (and optionally the computer's audio), cuts it into
@@ -27,6 +29,10 @@ internal sealed class TranscriptionSession : IAsyncDisposable
     private readonly TranscriptionQueue _queue = new();
     private readonly List<(AudioSource Source, SpeechChunker Chunker)> _sources = [];
     private SpeechEngineClient? _engine;
+    private SpeechEngineClient? _finalEngine; // only with Best accuracy
+    private readonly object _speakerLock = new();
+    private readonly ConcurrentDictionary<string, string> _previous = new(); // last line per speaker (or side)
+    private readonly ConcurrentDictionary<string, int> _finalising = new(); // newest chunk id per side whose final has started
     private SpeakerTracker? _speakers;
     private AudioRecorder? _recorder;
     private Task? _worker;
@@ -46,6 +52,8 @@ internal sealed class TranscriptionSession : IAsyncDisposable
     public Transcript Transcript { get; } = new();
     public TimeSpan Elapsed => _clock.Elapsed;
     public string? DeviceInUse { get; private set; }
+    /// <summary>With Best accuracy: the model and device writing the finished sentences, once it's ready.</summary>
+    public string? FinalEngineInUse { get; private set; }
     public IReadOnlyList<string> SourceNames => _sources.Select(s => s.Source.DeviceName).ToList();
     /// <summary>Chunks recorded but not transcribed yet.</summary>
     public int Waiting => _queue.PendingFinals;
@@ -60,9 +68,9 @@ internal sealed class TranscriptionSession : IAsyncDisposable
     public event Action<TranscriptSegment, TranscriptSegment?>? SegmentAdded;
     /// <summary>Draft text for what's being said right now on one side (key, speaker id, start, text).
     /// Replaced by the side's next draft and cleared by <see cref="SentenceFinished"/>. Not saved.</summary>
-    public event Action<string, string?, TimeSpan, string>? DraftChanged;
-    /// <summary>A side's sentence is done (whether or not it produced a segment): drop its draft.</summary>
-    public event Action<string>? SentenceFinished;
+    public event Action<string, string?, TimeSpan, string, int>? DraftChanged; // + the chunk id the draft belongs to
+    /// <summary>A side's sentence (chunk id) is done, whether or not it produced a segment: drop drafts up to it.</summary>
+    public event Action<string, int>? SentenceFinished;
     /// <summary>A speaker was renamed.</summary>
     public event Action? SpeakersChanged;
     public event Action<string>? StatusChanged;
@@ -93,10 +101,22 @@ internal sealed class TranscriptionSession : IAsyncDisposable
                                            detectsLanguage: _options.Language == SpeechLanguage.Auto,
                                            speakerModel: speakers ? assets.SpeakerModelPath : "");
         _engine.Status += text => Post(() => StatusChanged?.Invoke(text));
+        if (_options.FinalModel is { } final && assets.IsModelInstalled(final))
+        {
+            // The big model on the GPU (the NPU would need hours to prepare it, and can't take prompts).
+            _finalEngine = SpeechEngineClient.Start(assets.RuntimeDir, assets.ModelDir(final),
+                                                    _options.Device == SpeechDevice.Cpu ? SpeechDevice.Cpu : SpeechDevice.Gpu, assets.CacheDir,
+                                                    detectsLanguage: true, speakerModel: speakers ? assets.SpeakerModelPath : "");
+            _finalEngine.Status += text => Post(() => StatusChanged?.Invoke(text));
+        }
 
         _clock.Start();
         foreach (var (source, _) in _sources) source.Start();
-        _worker = Task.Run(TranscribeLoop);
+        _worker = _finalEngine == null
+            ? Task.Run(() => TranscribeLoop(_engine, TranscriptionQueue.Kinds.All, null))
+            : Task.WhenAll(
+                Task.Run(() => TranscribeLoop(_engine, TranscriptionQueue.Kinds.Drafts, null)),
+                Task.Run(() => TranscribeLoop(_finalEngine, TranscriptionQueue.Kinds.Finals, _engine)));
         SaveFile();
     }
 
@@ -120,24 +140,46 @@ internal sealed class TranscriptionSession : IAsyncDisposable
         _sources.Add((source, chunker));
     }
 
-    private async Task TranscribeLoop()
+    /// <summary>Transcribes queued work of the given kinds with one engine. With Best accuracy there are
+    /// two of these at once: the live model doing drafts, the big model doing finished sentences (falling
+    /// back to the live model if the big one can't start, so no sentence is lost).</summary>
+    private async Task TranscribeLoop(SpeechEngineClient engine, TranscriptionQueue.Kinds kinds, SpeechEngineClient? fallback)
     {
-        var engine = _engine!;
+        bool isFinalEngine = engine == _finalEngine;
         try
         {
-            DeviceInUse = await engine.Ready.ConfigureAwait(false);
+            string device = await engine.Ready.ConfigureAwait(false);
+            if (isFinalEngine) FinalEngineInUse = $"{_options.FinalModel!.Name} on the {device}";
+            else DeviceInUse = device;
             Post(() => StatusChanged?.Invoke(""));
         }
         catch (SpeechEngineException ex)
         {
-            Post(() => Problem?.Invoke(ex.Message));
-            await DrainAsync().ConfigureAwait(false); // nothing can be transcribed; keep the queue moving
-            return;
+            if (fallback != null)
+            {
+                Post(() => Problem?.Invoke($"The Best accuracy model couldn't start ({ex.Message}), so {_options.Model.Name} writes the finished sentences too."));
+                engine = fallback;
+                try
+                {
+                    await engine.Ready.ConfigureAwait(false);
+                }
+                catch (SpeechEngineException)
+                {
+                    await DrainAsync(kinds).ConfigureAwait(false); // the other loop reports this one
+                    return;
+                }
+            }
+            else
+            {
+                Post(() => Problem?.Invoke(ex.Message));
+                await DrainAsync(kinds).ConfigureAwait(false); // nothing can be transcribed; keep the queue moving
+                return;
+            }
         }
 
         string? hint = SpeechPrompt.HintLanguage(_options.Language, SpeechPrompt.WindowsLanguage());
-        var previous = new Dictionary<string, string>(); // last line per side
-        while (await _queue.NextAsync().ConfigureAwait(false) is { } job)
+        var previous = _previous;
+        while (await _queue.NextAsync(kinds).ConfigureAwait(false) is { } job)
         {
             var (sideKey, chunk, isDraft) = job;
             string key = sideKey ?? "";
@@ -151,25 +193,28 @@ internal sealed class TranscriptionSession : IAsyncDisposable
                     if (_speakers != null)
                     {
                         var draftPrint = await FingerprintAsync(engine, chunk).ConfigureAwait(false);
-                        draftSpeaker = _speakers.Predict(side, draftPrint, chunk.Duration.TotalSeconds) ?? NewSpeaker;
+                        lock (_speakerLock) draftSpeaker = _speakers.Predict(side, draftPrint, chunk.Duration.TotalSeconds) ?? NewSpeaker;
                     }
                     string draft = await TranscribeAsync(engine, chunk, hint, previous.GetValueOrDefault(draftSpeaker ?? key, "")).ConfigureAwait(false);
-                    if (draft.Length > 0 && !Transcript.IsLikelyHallucination(draft))
-                        Post(() => DraftChanged?.Invoke(key, draftSpeaker, chunk.Start, draft));
+                    // With two engines the finished sentence may already be on its way: then this draft is stale.
+                    if (draft.Length > 0 && !Transcript.IsLikelyHallucination(draft) && chunk.Id > _finalising.GetValueOrDefault(key))
+                        Post(() => DraftChanged?.Invoke(key, draftSpeaker, chunk.Start, draft, chunk.Id));
                     continue;
                 }
 
+                _finalising.AddOrUpdate(key, chunk.Id, (_, old) => Math.Max(old, chunk.Id));
                 // With speaker recognition, find out who it probably is first, so Whisper reads the sentence in
                 // the context of that person's last line (not someone else's, possibly in another language).
                 float[] fingerprint = _speakers != null ? await FingerprintAsync(engine, chunk).ConfigureAwait(false) : [];
-                string contextKey = _speakers == null ? key : _speakers.Predict(side, fingerprint, chunk.Duration.TotalSeconds) ?? "\0new";
+                string contextKey;
+                lock (_speakerLock) contextKey = _speakers == null ? key : _speakers.Predict(side, fingerprint, chunk.Duration.TotalSeconds) ?? "\0new";
                 string text = await TranscribeAsync(engine, chunk, hint, previous.GetValueOrDefault(contextKey, "")).ConfigureAwait(false);
                 bool useful = text.Length > 0 && !Transcript.IsLikelyHallucination(text);
 
                 // Only real speech is allowed to shape the voices (noise mustn't create a person).
-                string? speaker = !useful ? DefaultSpeaker(side)
-                    : _speakers != null ? _speakers.Assign(side, fingerprint, chunk.Duration.TotalSeconds)
-                    : DefaultSpeaker(side);
+                string? speaker = DefaultSpeaker(side);
+                if (useful && _speakers != null)
+                    lock (_speakerLock) speaker = _speakers.Assign(side, fingerprint, chunk.Duration.TotalSeconds);
                 if (useful) previous[_speakers != null ? speaker! : key] = text;
                 var segment = new TranscriptSegment(chunk.Start, speaker, text, side);
                 Post(() =>
@@ -181,7 +226,7 @@ internal sealed class TranscriptionSession : IAsyncDisposable
                         SegmentAdded?.Invoke(segment, removed);
                     }
                     // Even when nothing was kept (noise, an echo), this side's draft is now out of date.
-                    SentenceFinished?.Invoke(key);
+                    SentenceFinished?.Invoke(key, chunk.Id);
                 });
             }
             catch (SpeechEngineException ex)
@@ -224,9 +269,9 @@ internal sealed class TranscriptionSession : IAsyncDisposable
         SpeakersChanged?.Invoke();
     }
 
-    private async Task DrainAsync()
+    private async Task DrainAsync(TranscriptionQueue.Kinds kinds)
     {
-        while (await _queue.NextAsync().ConfigureAwait(false) is not null) { }
+        while (await _queue.NextAsync(kinds).ConfigureAwait(false) is not null) { }
     }
 
     /// <summary>Stops recording, transcribes what's left, saves the file and shuts the worker down.</summary>
@@ -243,7 +288,8 @@ internal sealed class TranscriptionSession : IAsyncDisposable
         _queue.Complete();
         if (_worker != null) await _worker;
         if (_engine != null) await _engine.DisposeAsync();
-        _engine = null;
+        if (_finalEngine != null) await _finalEngine.DisposeAsync();
+        _engine = _finalEngine = null;
         await FinishRecordingAsync();
         SaveFile();
     }
@@ -271,6 +317,7 @@ internal sealed class TranscriptionSession : IAsyncDisposable
     public string Details()
     {
         var parts = new List<string> { $"Model: Whisper {_options.Model.Name}" + (DeviceInUse != null ? $" on the {DeviceInUse}" : "") };
+        if (FinalEngineInUse != null) parts[0] = $"Model: Whisper {FinalEngineInUse} (live text: {_options.Model.Name})";
         if (_options.Language != SpeechLanguage.Auto) parts.Add("Language: " + SpeechLanguage.Find(_options.Language).Name);
         if (_sources.Count > 0) parts.Add("Audio: " + string.Join(" + ", SourceNames));
         if (AudioPath != null) parts.Add("Recording: " + Path.GetFileName(AudioPath));

@@ -12,13 +12,15 @@ internal sealed class SpeechSetupForm : Form
     private readonly ModernButton _download = new("Download", ButtonKind.Accent, Glyphs.Download);
     private readonly ModernButton _cancel = new("Cancel");
     private readonly bool _speakers;
+    private readonly SpeechModel? _extraModel; // Best accuracy's model for finished sentences
     private CancellationTokenSource? _cts;
 
-    public SpeechSetupForm(SpeechAssets assets, SpeechModel model, Icon icon, bool includeSpeakers = false)
+    public SpeechSetupForm(SpeechAssets assets, SpeechModel model, Icon icon, bool includeSpeakers = false, SpeechModel? extraModel = null)
     {
         _assets = assets;
         _model = model;
         _speakers = includeSpeakers && !assets.IsSpeakerRecognitionInstalled;
+        _extraModel = extraModel != null && !assets.IsModelInstalled(extraModel) ? extraModel : null;
         Text = "Set up transcription";
         Icon = icon;
         Theme.Apply(this);
@@ -39,6 +41,11 @@ internal sealed class SpeechSetupForm : Form
         {
             mb += (SpeechAssets.SpeakerDownloadBytes + SpeechAssets.OnnxReaderDownloadBytes) / 1_000_000;
             items.Add($"• Speaker recognition: WeSpeaker voice model and OpenVINO's ONNX reader ({(SpeechAssets.SpeakerDownloadBytes + SpeechAssets.OnnxReaderDownloadBytes) / 1_000_000} MB)");
+        }
+        if (_extraModel != null)
+        {
+            mb += _extraModel.SizeMB;
+            items.Add($"• Best accuracy: Whisper {_extraModel.Name} for the finished sentences ({_extraModel.SizeMB:N0} MB)");
         }
 
         var intro = new Label
@@ -101,6 +108,7 @@ internal sealed class SpeechSetupForm : Form
             await _assets.InstallRuntimeAsync(http, progress, _cts.Token);
             await _assets.InstallModelAsync(http, _model, progress, _cts.Token);
             if (_speakers) await _assets.InstallSpeakerRecognitionAsync(http, progress, _cts.Token);
+            if (_extraModel != null) await _assets.InstallModelAsync(http, _extraModel, progress, _cts.Token);
             result = DialogResult.OK;
         }
         catch (OperationCanceledException)

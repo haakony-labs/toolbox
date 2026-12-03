@@ -16,7 +16,7 @@ internal sealed class TranscriptView : Control
     private const int FollowSlack = 24; // px from the bottom that still counts as "at the bottom"
 
     private readonly List<TranscriptSegment> _segments = [];
-    private readonly Dictionary<string, (string? Speaker, TimeSpan Start, string Text)> _drafts = []; // by side
+    private readonly Dictionary<string, (string? Speaker, TimeSpan Start, string Text, int Chunk)> _drafts = []; // by side
     private readonly List<(TimeSpan Time, string Text)> _notes = [];
     private readonly Dictionary<string, int> _speakerColors = [];
     private readonly System.Windows.Forms.Timer _animation = new() { Interval = 15 };
@@ -71,12 +71,13 @@ internal sealed class TranscriptView : Control
         });
     }
 
-    public void SetDraft(string side, string? speaker, TimeSpan start, string text) =>
-        Update(() => _drafts[side] = (speaker, start, text));
+    public void SetDraft(string side, string? speaker, TimeSpan start, string text, int chunk) =>
+        Update(() => _drafts[side] = (speaker, start, text, chunk));
 
-    public void ClearDraft(string side)
+    /// <summary>Drops the side's draft if it belongs to chunk <paramref name="upToChunk"/> or earlier (a newer draft stays).</summary>
+    public void ClearDraft(string side, int upToChunk)
     {
-        if (_drafts.ContainsKey(side)) Update(() => _drafts.Remove(side));
+        if (_drafts.TryGetValue(side, out var draft) && draft.Chunk <= upToChunk) Update(() => _drafts.Remove(side));
     }
 
     public void ClearAllDrafts()

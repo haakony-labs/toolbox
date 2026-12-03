@@ -74,6 +74,7 @@ internal sealed class SettingsForm : Form
     private readonly ComboBox _microphone = NewCombo(300);
     private readonly CheckBox _computerAudio = NewCheck("Also record the computer's sound (calls, videos) as \"Them\"", indent: true);
     private readonly ComboBox _device = NewCombo(300);
+    private readonly CheckBox _bestAccuracy = NewCheck($"Best accuracy: finished sentences by Whisper {SpeechModels.Accurate.Name}", indent: true);
     private readonly CheckBox _speakerRecognition = NewCheck("Tell speakers apart by voice (\"Person 1\", \"Person 2\"…; you can rename them)", indent: true);
     private readonly CheckBox _liveDrafts = NewCheck("Show live text while people talk (replaced by the finished sentence)", indent: true);
     private readonly CheckBox _saveRecordings = NewCheck("Save the audio recording too (.m4a, about 14 MB an hour)", indent: true);
@@ -256,7 +257,9 @@ internal sealed class SettingsForm : Form
         modelRow.Controls.AddRange([_model, _modelStatus]);
         var modelButtons = Row(20);
         modelButtons.Controls.AddRange([_download, _remove]);
-        stack.Controls.AddRange([modelRow, _modelInfo, modelButtons]);
+        stack.Controls.AddRange([modelRow, _modelInfo, _bestAccuracy]);
+        stack.Controls.Add(Hint($"The model above shows the live text; the full Whisper {SpeechModels.Accurate.Name} then writes each finished sentence, which is slower but more accurate, especially for Norwegian. Runs on the GPU as a second engine: about {SpeechModels.Accurate.SizeMB / 1000.0:N1} GB more to download and more memory while transcribing (probably 1–2 GB). Finished sentences can take a few seconds longer to appear.", indent: 36));
+        stack.Controls.Add(modelButtons);
         _model.Items.AddRange([.. SpeechModels.All]);
 
         stack.Controls.Add(Heading("Recording", indent: 20));
@@ -411,6 +414,7 @@ internal sealed class SettingsForm : Form
         _saveRecordings.Checked = c.SaveRecordings;
         _liveDrafts.Checked = c.LiveDrafts;
         _speakerRecognition.Checked = c.SpeakerRecognition;
+        _bestAccuracy.Checked = c.BestAccuracy;
 
         _startWithWindows.Checked = startWithWindows;
         UpdateEnabledState();
@@ -466,6 +470,7 @@ internal sealed class SettingsForm : Form
         c.SaveRecordings = _saveRecordings.Checked;
         c.LiveDrafts = _liveDrafts.Checked;
         c.SpeakerRecognition = _speakerRecognition.Checked;
+        c.BestAccuracy = _bestAccuracy.Checked;
         return c;
     }
 
@@ -506,7 +511,7 @@ internal sealed class SettingsForm : Form
             c.Enabled = _clipboardEnabled.Checked;
         _captureBox.Enabled = _autoSave.Enabled = _captureEnabled.Checked;
         _captureFolder.Enabled = _captureBrowse.Enabled = _captureEnabled.Checked && _autoSave.Checked;
-        foreach (Control c in new Control[] { _transcriptionBox, _language, _microphone, _computerAudio, _device, _transcriptFolder, _transcriptBrowse, _saveRecordings, _liveDrafts, _speakerRecognition })
+        foreach (Control c in new Control[] { _transcriptionBox, _language, _microphone, _computerAudio, _device, _transcriptFolder, _transcriptBrowse, _saveRecordings, _liveDrafts, _speakerRecognition, _bestAccuracy })
             c.Enabled = _transcriptionEnabled.Checked;
     }
 
@@ -515,10 +520,12 @@ internal sealed class SettingsForm : Form
     {
         var model = SelectedModel;
         bool speakersMissing = _speakerRecognition.Checked && !_speech.IsSpeakerRecognitionInstalled;
-        bool ready = _speech.IsReady(model) && !speakersMissing;
+        bool accurateMissing = _bestAccuracy.Checked && !_speech.IsModelInstalled(SpeechModels.Accurate);
+        bool ready = _speech.IsReady(model) && !speakersMissing && !accurateMissing;
         bool modelOnDisk = _speech.IsModelInstalled(model);
         long needMB = (_speech.IsRuntimeInstalled ? 0 : SpeechAssets.RuntimeDownloadBytes / 1_000_000) + (modelOnDisk ? 0 : model.SizeMB)
-                      + (speakersMissing ? (SpeechAssets.SpeakerDownloadBytes + SpeechAssets.OnnxReaderDownloadBytes) / 1_000_000 : 0);
+                      + (speakersMissing ? (SpeechAssets.SpeakerDownloadBytes + SpeechAssets.OnnxReaderDownloadBytes) / 1_000_000 : 0)
+                      + (accurateMissing ? SpeechModels.Accurate.SizeMB : 0);
         _modelStatus.Text = ready ? "✓ Downloaded" : $"Not downloaded ({needMB:N0} MB)";
         _modelStatus.ForeColor = ready ? Color.ForestGreen : SystemColors.GrayText;
         _modelInfo.Text = model.Description;
@@ -535,7 +542,8 @@ internal sealed class SettingsForm : Form
 
     private void DownloadModel()
     {
-        using var setup = new SpeechSetupForm(_speech, SelectedModel, _icon, includeSpeakers: _speakerRecognition.Checked);
+        using var setup = new SpeechSetupForm(_speech, SelectedModel, _icon, includeSpeakers: _speakerRecognition.Checked,
+                                              extraModel: _bestAccuracy.Checked ? SpeechModels.Accurate : null);
         setup.ShowDialog(this);
         UpdateModelStatus();
     }
@@ -615,6 +623,7 @@ internal sealed class SettingsForm : Form
         _printScreenNote.LinkClicked += (_, _) => WindowsShortcuts.OpenKeyboardSettings();
         _model.SelectedIndexChanged += (_, _) => UpdateModelStatus();
         _speakerRecognition.CheckedChanged += (_, _) => UpdateModelStatus();
+        _bestAccuracy.CheckedChanged += (_, _) => UpdateModelStatus();
         _download.Click += (_, _) => DownloadModel();
         _remove.Click += (_, _) => RemoveModel();
         _removeAll.Click += (_, _) => RemoveAll();

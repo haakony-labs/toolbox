@@ -51,6 +51,7 @@ public sealed class ConfigStoreTests : IDisposable
             RecordComputerAudio = false,
             TranscriptFolder = @"D:\Notes",
             SaveRecordings = true,
+            BestAccuracy = true,
         };
 
         store.Save(config);
@@ -83,6 +84,7 @@ public sealed class ConfigStoreTests : IDisposable
         Assert.False(c.RecordComputerAudio);
         Assert.Equal(@"D:\Notes", c.TranscriptFolder);
         Assert.True(c.SaveRecordings);
+        Assert.True(c.BestAccuracy);
     }
 
     [Fact]

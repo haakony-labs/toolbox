@@ -1,4 +1,5 @@
-# Regenerates src/HaakonyToolbox/app.ico (tray + exe icon).
+# Regenerates src/HaakonyToolbox/app.ico (tray + exe icon): the haakony.no mark (the site's favicon.svg),
+# drawn as vectors at every size so it stays sharp down to 16 px.
 # Sizes below 256 are stored as 32-bit DIBs, 256 as PNG, which every Windows icon loader accepts.
 param([string]$OutFile = (Join-Path $PSScriptRoot '..\src\HaakonyToolbox\app.ico'))
 
@@ -24,28 +25,22 @@ function New-IconBitmap([int]$s) {
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
     $g.Clear([System.Drawing.Color]::Transparent)
-    $u = $s / 16.0
+    $u = $s / 64.0 # favicon.svg uses a 64 x 64 viewBox
 
-    # Blue rounded square.
-    $bg = New-RoundedRect (0.5 * $u) (0.5 * $u) (15 * $u) (15 * $u) (3.5 * $u)
-    $full = [System.Drawing.RectangleF]::new(0, 0, $s, $s)
-    $grad = [System.Drawing.Drawing2D.LinearGradientBrush]::new($full,
-        [System.Drawing.Color]::FromArgb(255, 59, 130, 246),
-        [System.Drawing.Color]::FromArgb(255, 29, 78, 216), [single]90)
-    $g.FillPath($grad, $bg)
+    # <rect width="64" height="64" rx="13" fill="#0a0a0a"/>
+    $bg = New-RoundedRect 0 0 (64 * $u) (64 * $u) (13 * $u)
+    $g.FillPath([System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, 10, 10, 10)), $bg)
 
-    # Back window: outline.
-    $back = New-RoundedRect (2.8 * $u) (3 * $u) (7.6 * $u) (6.2 * $u) (1.1 * $u)
-    $pen = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb(215, 255, 255, 255), [single][math]::Max(1.0, 1.1 * $u))
-    $g.DrawPath($pen, $back)
+    # Two bars: <rect x="12|43" y="12" width="9" height="40" fill="#fff" fill-opacity=".9"/>
+    $bar = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(230, 255, 255, 255))
+    $g.FillRectangle($bar, [single](12 * $u), [single](12 * $u), [single](9 * $u), [single](40 * $u))
+    $g.FillRectangle($bar, [single](43 * $u), [single](12 * $u), [single](9 * $u), [single](40 * $u))
 
-    # Front window: filled, with a light title bar.
-    $front = New-RoundedRect (5.8 * $u) (6.6 * $u) (7.4 * $u) (6.2 * $u) (1.1 * $u)
-    $g.FillPath([System.Drawing.SolidBrush]::new([System.Drawing.Color]::White), $front)
-    $g.SetClip($front)
-    $g.FillRectangle([System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, 147, 197, 253)),
-        [single](5.8 * $u), [single](6.6 * $u), [single](7.4 * $u), [single](1.9 * $u))
-    $g.ResetClip()
+    # The green stroke: <path d="M21 34l22-10v8L21 42z" fill="#46f3a0"/>
+    $pts = [System.Drawing.PointF[]]@(
+        [System.Drawing.PointF]::new(21 * $u, 34 * $u), [System.Drawing.PointF]::new(43 * $u, 24 * $u),
+        [System.Drawing.PointF]::new(43 * $u, 32 * $u), [System.Drawing.PointF]::new(21 * $u, 42 * $u))
+    $g.FillPolygon([System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, 70, 243, 160)), $pts)
 
     $g.Dispose()
     return $bmp

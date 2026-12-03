@@ -58,8 +58,8 @@ internal sealed class TranscriptWindow : Form
         _tick.Tick += (_, _) => UpdateStatus();
 
         session.SegmentAdded += (_, _) => _view.SetSegments(_session.Transcript.Segments);
-        session.DraftChanged += (side, speaker, start, text) => _view.SetDraft(side, speaker, start, text);
-        session.SentenceFinished += side => _view.ClearDraft(side);
+        session.DraftChanged += (side, speaker, start, text, chunk) => _view.SetDraft(side, speaker, start, text, chunk);
+        session.SentenceFinished += (side, chunk) => _view.ClearDraft(side, chunk);
         session.SpeakersChanged += _view.RefreshNames;
         _view.DisplayName = _session.Transcript.DisplayName;
         _view.RenameRequested += Rename;
@@ -141,6 +141,7 @@ internal sealed class TranscriptWindow : Form
         else
         {
             if (_session.DeviceInUse != null) parts.Add(_session.DeviceInUse);
+            if (_session.FinalEngineInUse != null) parts.Add("final text: " + _session.FinalEngineInUse);
             if (_engineStatus.Length > 0 && !_stopped) parts.Add(_engineStatus);
             if (_session.Waiting > 0) parts.Add($"{_session.Waiting} waiting");
             if (_finished) parts.Add(_session.AudioPath != null ? "audio saved as " + Path.GetFileName(_session.AudioPath) : "transcript saved");

@@ -525,6 +525,24 @@ public class LiveDraftTests
     }
 
     [Fact]
+    public async Task WithTwoEnginesEachTakesOnlyItsOwnKind()
+    {
+        var q = new TranscriptionQueue();
+        q.AddDraft("Me", Chunk(2));
+        q.AddFinal("Them", Chunk(1));
+        Assert.False((await q.NextAsync(TranscriptionQueue.Kinds.Finals))!.Value.IsDraft);
+        Assert.True((await q.NextAsync(TranscriptionQueue.Kinds.Drafts))!.Value.IsDraft);
+        var waiting = q.NextAsync(TranscriptionQueue.Kinds.Drafts);
+        q.AddFinal("Me", Chunk(5));                       // not for the draft taker
+        await Task.Delay(50);
+        Assert.False(waiting.IsCompleted);
+        q.Complete();
+        Assert.Null(await waiting.WaitAsync(TimeSpan.FromSeconds(5)));                                  // drafts: done
+        Assert.Equal(5, (await q.NextAsync(TranscriptionQueue.Kinds.Finals))!.Value.Chunk.Id);         // finals still handed out
+        Assert.Null(await q.NextAsync(TranscriptionQueue.Kinds.Finals));
+    }
+
+    [Fact]
     public async Task NextWaitsForWork()
     {
         var q = new TranscriptionQueue();

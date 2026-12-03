@@ -243,17 +243,19 @@ internal sealed class TrayContext : ApplicationContext
         if (!_config.TranscriptionEnabled) return;
         var model = SpeechModels.Find(_config.SpeechModel);
         bool speakers = _config.SpeakerRecognition;
-        bool ready() => _speech.IsReady(model) && (!speakers || _speech.IsSpeakerRecognitionInstalled);
+        var finalModel = _config.BestAccuracy ? SpeechModels.Accurate : null;
+        bool ready() => _speech.IsReady(model) && (!speakers || _speech.IsSpeakerRecognitionInstalled)
+                        && (finalModel == null || _speech.IsModelInstalled(finalModel));
         if (!ready())
         {
             // Nothing is downloaded without asking: the dialog only downloads when Download is clicked.
-            using var setup = new SpeechSetupForm(_speech, model, _appIcon, includeSpeakers: speakers);
+            using var setup = new SpeechSetupForm(_speech, model, _appIcon, includeSpeakers: speakers, extraModel: finalModel);
             if (setup.ShowDialog() != DialogResult.OK || !ready()) return;
         }
 
         var session = new TranscriptionSession(new TranscriptionOptions(
             _speech, model, _config.SpeechDevice, _config.SpeechLanguage, _config.MicrophoneId,
-            _config.RecordComputerAudio, TranscriptFiles.ResolveFolder(_config.TranscriptFolder), _config.SaveRecordings, _config.LiveDrafts, speakers));
+            _config.RecordComputerAudio, TranscriptFiles.ResolveFolder(_config.TranscriptFolder), _config.SaveRecordings, _config.LiveDrafts, speakers, finalModel));
         try
         {
             session.Start();

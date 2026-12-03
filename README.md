@@ -206,6 +206,7 @@ start a transcription (or choose **Download…** on the Transcription tab in Set
 | Whisper Large v3 Turbo (default, best for Norwegian) | 475 MB |
 | Whisper Small / Base (faster, less accurate) | 245 MB / 81 MB |
 | Speaker recognition: WeSpeaker CAM++ voice model + OpenVINO's ONNX reader | 29 MB + 2 MB |
+| Best accuracy (optional): Whisper Large v3 for finished sentences | 1.5 GB |
 
 Files come from Intel's download server, the official [OpenVINO models on Hugging Face](https://huggingface.co/OpenVINO)
 and [WeSpeaker](https://huggingface.co/Wespeaker/wespeaker-voxceleb-campplus-LM) (Apache-2.0), are checked against
@@ -220,6 +221,15 @@ on the development laptop (recording works meanwhile; the text catches up once i
 compiled copy is kept (about 2.7 GB), later starts take about 2 seconds, and a 10-second sentence takes about 1.3
 seconds. From then on *Automatic* uses the NPU when a language is chosen in Settings. With **Detect automatically** it
 stays on the GPU: the NPU version of Whisper can't take the leading sentence that keeps detection on track.
+
+**Best accuracy (optional).** Turn on **Best accuracy** in Settings to have the full Whisper Large v3 write the finished
+sentences, while the chosen model (Large v3 Turbo) keeps showing the live text. Turbo is Large v3 with most of its
+decoder removed to make it fast; the full model is slower but generally more accurate, especially for languages like
+Norwegian. It runs as a second engine on the GPU, side by side with the live one, so drafts keep flowing while a
+sentence is finalised. It costs a 1.5 GB download (asked for when needed), more memory while transcribing, and finished
+sentences can take a few seconds longer to appear. It always uses the GPU (or the CPU if you chose CPU): preparing a
+model this size for the NPU would take hours, and the NPU can't take the leading sentence that keeps the language on
+track. If it can't start, the live model writes the finished sentences too.
 
 Recording other people? Let them know first; in many places it's required.
 
@@ -289,7 +299,8 @@ Settings are stored in `%APPDATA%\Haakony Toolbox\config.json`. You can also edi
   "transcriptFolder": "",
   "saveRecordings": false,
   "liveDrafts": true,
-  "speakerRecognition": true
+  "speakerRecognition": true,
+  "bestAccuracy": false
 }
 ```
 
