@@ -9,7 +9,7 @@ using NAudio.Wave;
 
 namespace HaakonyToolbox.Transcription;
 
-/// <summary>A microphone, or everything the PC plays (WASAPI loopback), delivered as 16 kHz mono.</summary>
+/// <summary>A microphone, or everything the PC plays (WASAPI loopback), delivered as mono at the chosen rate (16 kHz by default).</summary>
 internal sealed class AudioSource : IDisposable
 {
     private static readonly Guid FloatSubtype = new("00000003-0000-0010-8000-00aa00389b71");
@@ -22,14 +22,14 @@ internal sealed class AudioSource : IDisposable
     private readonly int _bytesPerSample;
     private readonly bool _isFloat;
 
-    /// <summary>16 kHz mono samples and the session time of the first one. Raised on a capture thread.</summary>
+    /// <summary>Mono samples at the chosen rate and the session time of the first one. Raised on a capture thread.</summary>
     public event Action<float[], TimeSpan>? SamplesAvailable;
     /// <summary>Recording ended on its own, e.g. the device was unplugged (null when stopped normally).</summary>
     public event Action<Exception?>? Stopped;
 
     public string DeviceName { get; }
 
-    private AudioSource(WasapiCapture capture, string deviceName, Stopwatch clock)
+    private AudioSource(WasapiCapture capture, string deviceName, Stopwatch clock, int rate)
     {
         _capture = capture;
         _clock = clock;
@@ -44,14 +44,14 @@ internal sealed class AudioSource : IDisposable
                      || (format is WaveFormatExtensible ext2 && ext2.SubFormat == PcmSubtype);
         if (!(_isFloat && _bytesPerSample == 4) && !(isPcm && _bytesPerSample is 2 or 3 or 4))
             throw new NotSupportedException($"{deviceName} uses an audio format this app can't read ({format}).");
-        _resampler = new Resampler(format.SampleRate);
+        _resampler = new Resampler(format.SampleRate, rate);
 
         capture.DataAvailable += OnData;
         capture.RecordingStopped += (_, e) => Stopped?.Invoke(e.Exception);
     }
 
     /// <summary>The chosen microphone, or the default communications microphone when <paramref name="deviceId"/> is empty or gone.</summary>
-    public static AudioSource Microphone(string? deviceId, Stopwatch clock)
+    public static AudioSource Microphone(string? deviceId, Stopwatch clock, int rate = Resampler.TargetRate)
     {
         using var enumerator = new MMDeviceEnumerator();
         MMDevice? device = null;
@@ -70,17 +70,17 @@ internal sealed class AudioSource : IDisposable
         device ??= enumerator.HasDefaultAudioEndpoint(DataFlow.Capture, Role.Communications)
             ? enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Communications)
             : throw new InvalidOperationException("No microphone found. Connect one, or check Windows sound settings.");
-        return new AudioSource(new WasapiCapture(device, useEventSync: true, 100), device.FriendlyName, clock);
+        return new AudioSource(new WasapiCapture(device, useEventSync: true, 100), device.FriendlyName, clock, rate);
     }
 
     /// <summary>What the default speakers/headphones play: the other side of a call, a video…</summary>
-    public static AudioSource ComputerAudio(Stopwatch clock)
+    public static AudioSource ComputerAudio(Stopwatch clock, int rate = Resampler.TargetRate)
     {
         using var enumerator = new MMDeviceEnumerator();
         if (!enumerator.HasDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia))
             throw new InvalidOperationException("No speakers or headphones found to record computer audio from.");
         var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
-        return new AudioSource(new WasapiLoopbackCapture(device), device.FriendlyName, clock);
+        return new AudioSource(new WasapiLoopbackCapture(device), device.FriendlyName, clock, rate);
     }
 
     /// <summary>Active microphones for Settings: (id, name).</summary>

@@ -4,14 +4,16 @@ using NAudio.Wave;
 namespace HaakonyToolbox.Transcription;
 
 /// <summary>
-/// Mixes several 16 kHz sources onto one timeline. Sources deliver at different moments, and
+/// Mixes several mono sources (same rate) onto one timeline. Sources deliver at different moments, and
 /// computer audio delivers nothing at all while nothing plays, so each block is placed by its
 /// timestamp; small timing jitter between consecutive blocks of one source is ignored so
 /// continuous audio stays gap- and click-free.
 /// </summary>
 internal sealed class AudioMixer
 {
-    private const int JitterSamples = Resampler.TargetRate / 20; // 50 ms
+    private readonly int _jitterSamples; // 50 ms
+
+    public AudioMixer(int rate = Resampler.TargetRate) => _jitterSamples = rate / 20;
 
     private readonly List<float> _pending = [];
     private readonly Dictionary<int, long> _expected = [];
@@ -22,7 +24,7 @@ internal sealed class AudioMixer
 
     public void Add(int source, ReadOnlySpan<float> samples, long start)
     {
-        if (_expected.TryGetValue(source, out long expected) && Math.Abs(start - expected) <= JitterSamples)
+        if (_expected.TryGetValue(source, out long expected) && Math.Abs(start - expected) <= _jitterSamples)
             start = expected;
         _expected[source] = start + samples.Length;
         _latestEnd = Math.Max(_latestEnd, start + samples.Length);

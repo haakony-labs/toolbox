@@ -1,8 +1,10 @@
 using System.Runtime.InteropServices;
+using HaakonyToolbox.App;
 using HaakonyToolbox.Capture;
 using HaakonyToolbox.Clips;
 using HaakonyToolbox.Config;
 using HaakonyToolbox.Native;
+using HaakonyToolbox.Recording;
 using HaakonyToolbox.Settings;
 using HaakonyToolbox.Switching;
 using HaakonyToolbox.Transcription;
@@ -23,19 +25,24 @@ internal sealed class TrayContext : ApplicationContext
     private readonly ToolStripMenuItem _takeScreenshotItem;
     private readonly ToolStripMenuItem _transcriptionItem;
     private readonly ToolStripMenuItem _transcribeItem;
+    private readonly ToolStripMenuItem _recordingItem;
+    private readonly ToolStripMenuItem _recordItem;
     private readonly ToolStripMenuItem _startupItem;
     private readonly SameAppSwitcher _switcher = new();
     private readonly ClipboardHistory _history;
     private readonly ClipboardMonitor _monitor;
     private readonly ClipboardPopup _popup = new();
+    private readonly SnippetStore _snippetStore = new(SnippetStore.DefaultPath);
+    private SnippetFolder _snippets;
     private readonly Paster _paster;
     private readonly SpeechAssets _speech = new(SpeechAssets.DefaultRoot);
 
     private AppConfig _config;
-    private SettingsForm? _settings;
+    private AppWindow? _settings;
     private AboutForm? _about;
     private CaptureOverlay? _overlay;
     private TranscriptWindow? _transcriptWindow;
+    private RecordingSession? _recording;
     private nint _pasteTarget;
     private bool _listening;
     private bool _hotkeysSuspended;
@@ -45,6 +52,7 @@ internal sealed class TrayContext : ApplicationContext
         MigrateFromOldName();
         var loaded = _store.Load();
         _config = loaded.Config;
+        _snippets = _snippetStore.Load();
 
         _hotkeys = new HotkeyManager(_window.Handle);
         _history = new ClipboardHistory(_config.HistorySize);
@@ -61,30 +69,37 @@ internal sealed class TrayContext : ApplicationContext
         _transcriptionItem = new ToolStripMenuItem("Transcription", null,
             (_, _) => ToggleFeature(c => c.TranscriptionEnabled, (c, on) => c.TranscriptionEnabled = on));
         _transcribeItem = new ToolStripMenuItem("Start transcription", null, (_, _) => ToggleTranscription());
+        _recordingItem = new ToolStripMenuItem("Screen recording", null,
+            (_, _) => ToggleFeature(c => c.ScreenRecordingEnabled, (c, on) => c.ScreenRecordingEnabled = on));
+        _recordItem = new ToolStripMenuItem("Record screen", null, (_, _) => BeginInvokeRecording());
         _startupItem = new ToolStripMenuItem("Start with Windows", null, (_, _) => ToggleStartup());
         _takeScreenshotItem = new ToolStripMenuItem("Take screenshot", null, (_, _) => BeginInvokeCapture());
+        var openItem = new ToolStripMenuItem("Open Haakony Toolbox", null, (_, _) => OpenApp(null));
         var settingsItem = new ToolStripMenuItem("Settings…", null, (_, _) => OpenSettings());
 
         var menu = new ContextMenuStrip();
         Ui.ThemedRenderer.Apply(menu);
         menu.Items.AddRange(
         [
-            settingsItem,
+            openItem,
             _takeScreenshotItem,
+            _recordItem,
             _transcribeItem,
             new ToolStripSeparator(),
             _switchingItem,
             _clipboardItem,
             _captureItem,
+            _recordingItem,
             _transcriptionItem,
             new ToolStripMenuItem("Clear clipboard history", null, (_, _) => _history.Clear()),
             new ToolStripSeparator(),
             _startupItem,
+            settingsItem,
             new ToolStripSeparator(),
             new ToolStripMenuItem("About Haakony Toolbox", null, (_, _) => OpenAbout()),
             new ToolStripMenuItem("Exit", null, (_, _) => Exit()),
         ]);
-        settingsItem.Font = new Font(menu.Font, FontStyle.Bold);
+        openItem.Font = new Font(menu.Font, FontStyle.Bold);
         menu.Opening += (_, _) => RefreshMenu();
 
         _tray = new NotifyIcon
@@ -96,13 +111,14 @@ internal sealed class TrayContext : ApplicationContext
         };
         _tray.MouseDoubleClick += (_, e) =>
         {
-            if (e.Button == MouseButtons.Left) OpenSettings();
+            if (e.Button == MouseButtons.Left) OpenApp(null);
         };
 
         _window.HotkeyPressed += OnHotkey;
         _window.ClipboardUpdated += _monitor.OnClipboardUpdate;
         _window.ShowSettingsRequested += OpenSettings;
         _popup.Picked += OnPicked;
+        _popup.SnippetPicked += OnSnippetPicked;
         _popup.Cancelled += () =>
         {
             if (NativeMethods.IsWindow(_pasteTarget)) WindowActivator.Activate(_pasteTarget);
@@ -172,6 +188,9 @@ internal sealed class TrayContext : ApplicationContext
             case HotkeyAction.Transcription:
                 ToggleTranscription();
                 break;
+            case HotkeyAction.ScreenRecording:
+                ToggleRecording();
+                break;
         }
     }
 
@@ -186,12 +205,18 @@ internal sealed class TrayContext : ApplicationContext
 
     private void StartCapture()
     {
-        if (!_config.ScreenCaptureEnabled || _overlay != null) return;
+        if (_config.ScreenCaptureEnabled) SelectArea(null, OpenEditor);
+    }
+
+    /// <summary>Freezes the screen and lets the user pick a region, window or monitor.</summary>
+    private void SelectArea(string? purpose, Action<Bitmap, Rectangle> selected)
+    {
+        if (_overlay != null) return;
         if (_popup.Visible) _popup.Hide();
 
         var screen = ScreenCapturer.CaptureVirtualScreen(out var bounds);
-        var overlay = new CaptureOverlay(screen, bounds, ScreenCapturer.GetWindowRectangles());
-        overlay.Captured += OpenEditor;
+        var overlay = new CaptureOverlay(screen, bounds, ScreenCapturer.GetWindowRectangles(), purpose);
+        overlay.Captured += selected;
         overlay.FormClosed += (_, _) =>
         {
             _overlay = null;
@@ -201,6 +226,61 @@ internal sealed class TrayContext : ApplicationContext
         overlay.Show();
         overlay.Activate();
         NativeMethods.SetForegroundWindow(overlay.Handle);
+    }
+
+    // ---- screen recording ----
+
+    /// <summary>From a menu or button: wait for it to close so it isn't in the frozen picture.</summary>
+    private async void BeginInvokeRecording()
+    {
+        await Task.Delay(250);
+        ToggleRecording();
+    }
+
+    private void ToggleRecording()
+    {
+        if (_recording != null)
+        {
+            _ = _recording.StopAsync(keep: true);
+            return;
+        }
+        if (_config.ScreenRecordingEnabled) SelectArea("Screen recording", (image, area) =>
+        {
+            image.Dispose(); // only the area is needed
+            StartRecording(area);
+        });
+    }
+
+    private void StartRecording(Rectangle area)
+    {
+        var options = new RecordingOptions(_config.RecordingFps, _config.RecordCursor, _config.RecordMicrophone,
+                                           _config.MicrophoneId, _config.RecordComputerSound);
+        var session = new RecordingSession(area, options, RecordingFiles.ResolveFolder(_config.RecordingFolder), _appIcon);
+        session.Finished += (path, error) =>
+        {
+            _recording = null;
+            session.Dispose();
+            _tray.Text = "Haakony Toolbox";
+            if (error != null) Notify("The recording failed", error, ToolTipIcon.Error);
+            else if (path != null)
+            {
+                Notify("Recording saved", Path.GetFileName(path) + "\nFind it under Captures in the app.", ToolTipIcon.Info);
+                OpenApp(AppWindow.CapturesPage);
+            }
+        };
+        try
+        {
+            session.Start();
+        }
+        catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException or ExternalException)
+        {
+            session.Dispose();
+            Notify("Couldn't start recording", ex.Message, ToolTipIcon.Error);
+            return;
+        }
+        _recording = session;
+        _tray.Text = "Haakony Toolbox - recording";
+        foreach (string warning in session.Warnings) Notify("Recording", warning, ToolTipIcon.Warning);
     }
 
     private void OpenEditor(Bitmap image, Rectangle area)
@@ -290,6 +370,7 @@ internal sealed class TrayContext : ApplicationContext
             window.Activate();
             await window.StopAsync();
         }
+        if (_recording != null) await _recording.StopAsync(keep: true); // save it rather than lose it
         ExitThread();
     }
 
@@ -312,7 +393,7 @@ internal sealed class TrayContext : ApplicationContext
             return;
         }
         _pasteTarget = NativeMethods.GetForegroundWindow();
-        _popup.ShowAt(_history.Items, GetPopupAnchor(_pasteTarget));
+        _popup.ShowAt(_history.Items, _snippets, GetPopupAnchor(_pasteTarget));
     }
 
     private Point GetPopupAnchor(nint target)
@@ -342,6 +423,43 @@ internal sealed class TrayContext : ApplicationContext
         catch (ExternalException ex)
         {
             Notify("Couldn't paste", $"The clipboard is busy ({ex.Message}). Try again.", ToolTipIcon.Warning);
+        }
+    }
+
+    private async void OnSnippetPicked(Snippet snippet)
+    {
+        string? clipboard = null;
+        try
+        {
+            if (snippet.Text.Contains("{clipboard", StringComparison.OrdinalIgnoreCase) && Clipboard.ContainsText())
+                clipboard = Clipboard.GetText();
+        }
+        catch (ExternalException)
+        {
+            // busy: {clipboard} becomes empty rather than failing the paste
+        }
+        var (text, cursorBack) = SnippetText.Expand(snippet.Text, DateTime.Now, clipboard);
+        try
+        {
+            await _paster.PasteSnippetAsync(text, cursorBack, _pasteTarget);
+        }
+        catch (ExternalException ex)
+        {
+            Notify("Couldn't paste", $"The clipboard is busy ({ex.Message}). Try again.", ToolTipIcon.Warning);
+        }
+    }
+
+    /// <summary>Snippets were changed in the app window: keep them and save.</summary>
+    private void SaveSnippets(SnippetFolder snippets)
+    {
+        _snippets = snippets;
+        try
+        {
+            _snippetStore.Save(snippets);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Notify("Couldn't save snippets", ex.Message, ToolTipIcon.Error);
         }
     }
 
@@ -416,22 +534,35 @@ internal sealed class TrayContext : ApplicationContext
         }
     }
 
-    private void OpenSettings()
+    private void OpenSettings() => OpenApp("General");
+
+    /// <summary>Opens (or brings back) the app window, on <paramref name="page"/> when given.</summary>
+    private void OpenApp(string? page)
     {
-        if (_settings is { IsDisposed: false })
+        if (_settings is not { IsDisposed: false })
         {
-            if (_settings.WindowState == FormWindowState.Minimized) _settings.WindowState = FormWindowState.Normal;
-            _settings.Activate();
-            return;
+            var services = new AppServices(
+                History: _history,
+                CopyToClipboard: _paster.CopyToClipboard,
+                Snippets: () => _snippets,
+                SaveSnippets: SaveSnippets,
+                TranscriptFolder: () => TranscriptFiles.ResolveFolder(_config.TranscriptFolder),
+                ScreenshotFolder: () => CaptureFiles.ResolveFolder(_config.CaptureFolder),
+                RecordingFolder: () => RecordingFiles.ResolveFolder(_config.RecordingFolder),
+                TakeScreenshot: BeginInvokeCapture,
+                StartRecording: BeginInvokeRecording,
+                StartTranscription: ToggleTranscription);
+            _settings = new AppWindow(_config, StartupRegistration.IsEnabled(), _appIcon, ApplySettings, SetHotkeysSuspended,
+                                      _speech, () => IsTranscribing, services);
+            _settings.FormClosed += (_, _) =>
+            {
+                _settings = null;
+                SetHotkeysSuspended(false);
+            };
+            _settings.Show();
         }
-        _settings = new SettingsForm(_config, StartupRegistration.IsEnabled(), _appIcon, ApplySettings, SetHotkeysSuspended,
-                                     _speech, () => IsTranscribing);
-        _settings.FormClosed += (_, _) =>
-        {
-            _settings = null;
-            SetHotkeysSuspended(false);
-        };
-        _settings.Show();
+        if (_settings.WindowState == FormWindowState.Minimized) _settings.WindowState = FormWindowState.Normal;
+        if (page != null) _settings.ShowPage(page);
         _settings.Activate();
     }
 
@@ -457,8 +588,11 @@ internal sealed class TrayContext : ApplicationContext
         _captureItem.Checked = _config.ScreenCaptureEnabled;
         _transcriptionItem.Checked = _config.TranscriptionEnabled;
         // The Settings window holds its own copy of these; avoid two sources of truth while it's open.
-        _switchingItem.Enabled = _clipboardItem.Enabled = _captureItem.Enabled = _transcriptionItem.Enabled = _settings == null;
+        _recordingItem.Checked = _config.ScreenRecordingEnabled;
         _takeScreenshotItem.Enabled = _config.ScreenCaptureEnabled;
+        _recordItem.Text = _recording != null ? "Stop recording" : "Record screen";
+        _recordItem.Enabled = _config.ScreenRecordingEnabled || _recording != null;
+        _recordItem.ShortcutKeyDisplayString = _config.RecordingHotkey.IsEmpty ? "" : _config.RecordingHotkey.ToDisplayString();
         _takeScreenshotItem.ShortcutKeyDisplayString = _config.CaptureHotkey.IsEmpty ? "" : _config.CaptureHotkey.ToDisplayString();
         _transcribeItem.Text = IsTranscribing ? "Stop transcription" : "Start transcription";
         _transcribeItem.Enabled = _config.TranscriptionEnabled || IsTranscribing;
@@ -482,6 +616,7 @@ internal sealed class TrayContext : ApplicationContext
         _config = next;
         Save();
         ApplyRuntimeSettings();
+        _settings?.ReloadSettings(_config, StartupRegistration.IsEnabled()); // the app window shows the change too
     }
 
     private void ToggleStartup()
@@ -530,6 +665,7 @@ internal sealed class TrayContext : ApplicationContext
         _overlay?.Close();
         foreach (var editor in Application.OpenForms.OfType<CaptureEditor>().ToList()) editor.Close(); // auto-saves
         _transcriptWindow?.Close(); // already stopped by Exit(); the file is saved as it goes
+        _recording?.Dispose();
         Application.ThreadException -= OnThreadException;
         _switcher.Dispose();
         _hotkeys.UnregisterAll();

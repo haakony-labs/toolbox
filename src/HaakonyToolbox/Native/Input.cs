@@ -25,6 +25,14 @@ internal static unsafe class Input
     public static void SendCtrlV() =>
         Send([(VK_CONTROL, false), (VK_V, false), (VK_V, true), (VK_CONTROL, true)]);
 
+    private const ushort VK_LEFT = 0x25;
+
+    /// <summary>Moves the text cursor left by <paramref name="count"/> characters (for a snippet's {cursor}).</summary>
+    public static void SendLeft(int count)
+    {
+        for (int i = 0; i < count; i++) Send([(VK_LEFT, false), (VK_LEFT, true)]);
+    }
+
     private static void Send(ReadOnlySpan<(ushort Vk, bool Up)> keys)
     {
         INPUT* inputs = stackalloc INPUT[keys.Length];

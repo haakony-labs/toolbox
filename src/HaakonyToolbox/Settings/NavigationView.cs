@@ -10,7 +10,10 @@ internal sealed class NavigationView : Control
     private readonly Panel _host = new() { Dock = DockStyle.Fill };
     private readonly List<Page> _pages = [];
 
-    private sealed record Page(string Title, string Glyph, Panel Panel);
+    /// <summary>A page, or (Panel null) a section heading in the list.</summary>
+    private sealed record Page(string Title, string Glyph, Panel? Panel);
+
+    private bool IsHeading(int index) => _pages[index].Panel == null;
 
     public NavigationView()
     {
@@ -23,6 +26,41 @@ internal sealed class NavigationView : Control
     public event Action? SelectedIndexChanged;
 
     public int SelectedIndex { get; private set; } = -1;
+
+    /// <summary>A small heading in the list ("Settings") above the pages added after it.</summary>
+    public void AddHeading(string title)
+    {
+        _pages.Add(new Page(title, "", null));
+        _list.Invalidate();
+    }
+
+    /// <summary>A page whose content fills the area below its title (lists, editors) instead of scrolling as a column.</summary>
+    public void AddFillPage(string title, string glyph, Control content)
+    {
+        var panel = new Panel
+        {
+            Dock = DockStyle.Fill,
+            Padding = new Padding(LogicalToDeviceUnits(24), LogicalToDeviceUnits(18), LogicalToDeviceUnits(16), LogicalToDeviceUnits(16)),
+            BackColor = Theme.Colors.Window,
+            Visible = false,
+        };
+        content.Dock = DockStyle.Fill;
+        panel.Controls.Add(content);
+        panel.Controls.Add(new Label
+        {
+            Text = title,
+            Font = Fonts.Title,
+            UseMnemonic = false,
+            AutoSize = false,
+            Dock = DockStyle.Top,
+            Height = Fonts.Title.Height + LogicalToDeviceUnits(14),
+            ForeColor = Theme.Colors.Text,
+        });
+        _host.Controls.Add(panel);
+        _pages.Add(new Page(title, glyph, panel));
+        if (SelectedIndex < 0) Select(_pages.Count - 1);
+        _list.Invalidate();
+    }
 
     public void AddPage(string title, string glyph, Control content)
     {
@@ -40,6 +78,7 @@ internal sealed class NavigationView : Control
         {
             Text = title,
             Font = Fonts.Title,
+            UseMnemonic = false, // "Screenshots & recording" shows its "&"
             AutoSize = true,
             ForeColor = Theme.Colors.Text,
             Margin = new Padding(0, 0, 0, LogicalToDeviceUnits(12)),
@@ -56,17 +95,17 @@ internal sealed class NavigationView : Control
         panel.Controls.Add(stack);
         _host.Controls.Add(panel);
         _pages.Add(new Page(title, glyph, panel));
-        if (SelectedIndex < 0) Select(0);
+        if (SelectedIndex < 0) Select(_pages.Count - 1);
         _list.Invalidate();
     }
 
     public void Select(int index)
     {
-        if (index < 0 || index >= _pages.Count || index == SelectedIndex) return;
-        if (SelectedIndex >= 0) _pages[SelectedIndex].Panel.Visible = false;
+        if (index < 0 || index >= _pages.Count || index == SelectedIndex || IsHeading(index)) return;
+        if (SelectedIndex >= 0) _pages[SelectedIndex].Panel!.Visible = false;
         SelectedIndex = index;
-        _pages[index].Panel.Visible = true;
-        _pages[index].Panel.BringToFront();
+        _pages[index].Panel!.Visible = true;
+        _pages[index].Panel!.BringToFront();
         _list.Invalidate();
         SelectedIndexChanged?.Invoke();
     }
@@ -74,11 +113,20 @@ internal sealed class NavigationView : Control
     /// <summary>Shows the page that contains <paramref name="control"/>.</summary>
     public void Reveal(Control control)
     {
-        int index = _pages.FindIndex(p => p.Panel.Contains(control));
+        int index = _pages.FindIndex(p => p.Panel?.Contains(control) == true);
         if (index >= 0) Select(index);
     }
 
-    public int IndexOf(string title) => _pages.FindIndex(p => p.Title == title);
+    public int IndexOf(string title) => _pages.FindIndex(p => p.Title == title && p.Panel != null);
+
+    public string? SelectedTitle => SelectedIndex >= 0 ? _pages[SelectedIndex].Title : null;
+
+    /// <summary>Whether the selected page comes after <paramref name="heading"/> (e.g. is a settings page).</summary>
+    public bool SelectedIsUnder(string heading)
+    {
+        int h = _pages.FindIndex(p => p.Panel == null && p.Title == heading);
+        return h >= 0 && SelectedIndex > h;
+    }
 
     private sealed class NavList : Control
     {
@@ -90,7 +138,7 @@ internal sealed class NavigationView : Control
             _owner = owner;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint
                      | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
-            Width = LogicalToDeviceUnits(200);
+            Width = LogicalToDeviceUnits(240);
             TabStop = true;
             Cursor = Cursors.Hand;
         }
@@ -98,13 +146,20 @@ internal sealed class NavigationView : Control
         private int ItemHeight => LogicalToDeviceUnits(38);
         private int Top0 => LogicalToDeviceUnits(12);
 
-        private Rectangle ItemRect(int i) =>
-            new(LogicalToDeviceUnits(8), Top0 + i * (ItemHeight + LogicalToDeviceUnits(2)), Width - LogicalToDeviceUnits(16), ItemHeight);
+        private int HeadingHeight => LogicalToDeviceUnits(34);
+
+        /// <summary>Rows stack from the top; headings are shorter and sit lower, like Windows 11 Settings' group labels.</summary>
+        private Rectangle ItemRect(int i)
+        {
+            int y = Top0;
+            for (int k = 0; k < i; k++) y += (_owner.IsHeading(k) ? HeadingHeight : ItemHeight) + LogicalToDeviceUnits(2);
+            return new Rectangle(LogicalToDeviceUnits(8), y, Width - LogicalToDeviceUnits(16), _owner.IsHeading(i) ? HeadingHeight : ItemHeight);
+        }
 
         private int HitTest(Point p)
         {
             for (int i = 0; i < _owner._pages.Count; i++)
-                if (ItemRect(i).Contains(p)) return i;
+                if (!_owner.IsHeading(i) && ItemRect(i).Contains(p)) return i;
             return -1;
         }
 
@@ -130,8 +185,14 @@ internal sealed class NavigationView : Control
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
-            if (e.KeyCode == Keys.Up) _owner.Select(Math.Max(0, _owner.SelectedIndex - 1));
-            if (e.KeyCode == Keys.Down) _owner.Select(Math.Min(_owner._pages.Count - 1, _owner.SelectedIndex + 1));
+            int step = e.KeyCode == Keys.Up ? -1 : e.KeyCode == Keys.Down ? 1 : 0;
+            if (step == 0) return;
+            for (int i = _owner.SelectedIndex + step; i >= 0 && i < _owner._pages.Count; i += step)
+            {
+                if (_owner.IsHeading(i)) continue; // headings are labels, not stops
+                _owner.Select(i);
+                return;
+            }
         }
 
         protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
@@ -148,6 +209,12 @@ internal sealed class NavigationView : Control
             {
                 var page = _owner._pages[i];
                 var r = ItemRect(i);
+                if (page.Panel == null)
+                {
+                    var label = Rectangle.FromLTRB(r.X + LogicalToDeviceUnits(12), r.Y + LogicalToDeviceUnits(12), r.Right, r.Bottom);
+                    TextRenderer.DrawText(g, page.Title, Fonts.BodyStrong, label, c.SubtleText, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+                    continue;
+                }
                 bool selected = i == _owner.SelectedIndex;
                 if (selected || i == _hover)
                 {
@@ -173,7 +240,7 @@ internal sealed class NavigationView : Control
                 TextRenderer.DrawText(g, page.Glyph, icons, iconRect, c.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
                 var textRect = new Rectangle(iconRect.Right + LogicalToDeviceUnits(12), r.Y, r.Right - iconRect.Right, r.Height);
                 TextRenderer.DrawText(g, page.Title, selected ? Fonts.BodyStrong : Fonts.Body, textRect, c.Text,
-                                      TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+                                      TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }
         }
     }

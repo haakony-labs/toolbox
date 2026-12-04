@@ -37,8 +37,12 @@ internal sealed class CaptureOverlay : Form
     /// <summary>Raised with the cropped image and its screen rectangle. The overlay closes right after.</summary>
     public event Action<Bitmap, Rectangle>? Captured;
 
-    public CaptureOverlay(Bitmap screen, Rectangle virtualBounds, IEnumerable<Rectangle> windows)
+    private readonly string? _purpose;
+
+    /// <param name="purpose">Shown before the help text, e.g. "Screen recording" when picking an area to record.</param>
+    public CaptureOverlay(Bitmap screen, Rectangle virtualBounds, IEnumerable<Rectangle> windows, string? purpose = null)
     {
+        _purpose = purpose;
         _screen = screen;
         _virtual = virtualBounds;
         _windows = windows
@@ -240,7 +244,7 @@ internal sealed class CaptureOverlay : Form
 
         foreach (var monitor in _monitors)
         {
-            const string help = "Drag to select  ·  Click a window  ·  Enter: whole screen  ·  Esc: cancel";
+            string help = (_purpose != null ? _purpose + ":  " : "") + "Drag to select  ·  Click a window  ·  Enter: whole screen  ·  Esc: cancel";
             var size = TextRenderer.MeasureText(help, _font);
             var box = new Rectangle(monitor.X + (monitor.Width - size.Width - 24) / 2, monitor.Y + 16, size.Width + 24, size.Height + 12);
             if (box.IntersectsWith(clip)) DrawPill(g, help, box);

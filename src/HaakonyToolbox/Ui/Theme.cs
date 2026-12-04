@@ -144,6 +144,7 @@ internal static class Fonts
     public static Font ReadingItalic { get; } = new(Family, 11f, FontStyle.Italic);
     public static Font Title { get; } = new(DisplayFamily, 16f, FontStyle.Bold);
     public static Font Subtitle { get; } = new(DisplayFamily, 12f, FontStyle.Bold);
+    public static Font Mono { get; } = new(Installed("Cascadia Mono") ? "Cascadia Mono" : "Consolas", 10f); // snippet editor
 
     private static readonly string IconFamily = Installed("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
     private static readonly Dictionary<float, Font> IconFonts = [];
@@ -177,4 +178,18 @@ internal static class Glyphs
     public const string Info = "";
     public const string Download = "";
     public const string Delete = "";
+    public const string ChevronDown = "";
+    public const string ChevronRight = "";
+    public const string FolderClosed = "";
+    public const string Snippet = "";
+    public const string Add = "";
+    public const string NewFolder = "";
+    public const string Rename = "";
+    public const string Search = "";
+    public const string Video = "";
+    public const string Record = "";
+    public const string Play = "";
+    public const string Refresh = "";
+    public const string Clock = "";
+    public const string Pin = "";
 }

@@ -1,7 +1,7 @@
 namespace HaakonyToolbox.Transcription;
 
 /// <summary>
-/// Streaming mono resampler to Whisper's 16 kHz. When downsampling it first low-pass filters
+/// Streaming mono resampler, to Whisper's 16 kHz by default (48 kHz for screen recordings). When downsampling it first low-pass filters
 /// (windowed-sinc FIR, cutoff just under 8 kHz) so higher frequencies don't fold back into the
 /// speech band, then interpolates linearly between the filtered samples.
 /// </summary>
@@ -16,19 +16,23 @@ internal sealed class Resampler
     private readonly List<float> _pending = [];
     private double _position;          // index into _pending of the next output sample
 
-    public Resampler(int inputRate)
+    public Resampler(int inputRate, int outputRate = TargetRate)
     {
         if (inputRate <= 0) throw new ArgumentOutOfRangeException(nameof(inputRate));
+        if (outputRate <= 0) throw new ArgumentOutOfRangeException(nameof(outputRate));
         InputRate = inputRate;
-        _step = inputRate / (double)TargetRate;
-        if (inputRate > TargetRate) _filter = LowPass(7_200.0 / inputRate);
+        OutputRate = outputRate;
+        _step = inputRate / (double)outputRate;
+        // Cut just under the new Nyquist frequency (7.2 kHz for 16 kHz output).
+        if (inputRate > outputRate) _filter = LowPass(0.45 * outputRate / inputRate);
     }
 
     public int InputRate { get; }
+    public int OutputRate { get; }
 
     public float[] Process(ReadOnlySpan<float> input)
     {
-        if (InputRate == TargetRate) return input.ToArray();
+        if (InputRate == OutputRate) return input.ToArray();
 
         if (_filter == null)
             foreach (float s in input) _pending.Add(s);

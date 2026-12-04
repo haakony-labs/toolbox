@@ -12,7 +12,7 @@ internal sealed class Paster(ClipboardMonitor monitor)
     /// </summary>
     public async Task PasteAsync(ClipEntry entry, nint target, bool sendPaste)
     {
-        SetClipboard(entry);
+        CopyToClipboard(entry);
         if (target == 0 || !NativeMethods.IsWindow(target)) return;
 
         WindowActivator.Activate(target);
@@ -27,7 +27,18 @@ internal sealed class Paster(ClipboardMonitor monitor)
         if (WindowActivator.IsForeground(target)) Input.SendCtrlV();
     }
 
-    private void SetClipboard(ClipEntry entry)
+    /// <summary>Pastes a snippet's text into <paramref name="target"/>, then moves the cursor back
+    /// <paramref name="cursorBack"/> characters so it lands where the snippet's {cursor} was.</summary>
+    public async Task PasteSnippetAsync(string text, int cursorBack, nint target)
+    {
+        await PasteAsync(new TextEntry(text), target, sendPaste: true);
+        if (cursorBack <= 0 || !WindowActivator.IsForeground(target)) return;
+        await Task.Delay(60); // let the target finish handling the paste first
+        if (WindowActivator.IsForeground(target)) Input.SendLeft(Math.Min(cursorBack, 2000));
+    }
+
+    /// <summary>Puts an entry on the clipboard (without adding it to the history again).</summary>
+    public void CopyToClipboard(ClipEntry entry)
     {
         var data = new DataObject();
         Bitmap? bitmap = null;

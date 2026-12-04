@@ -59,9 +59,22 @@ internal sealed class AppConfig
     /// <summary>Finished sentences by the full Whisper Large v3 (a second engine) while the chosen model does the live drafts.</summary>
     public bool BestAccuracy { get; set; }
 
+    public Hotkey RecordingHotkey { get; set; } = Defaults.ScreenRecording;
+    public bool ScreenRecordingEnabled { get; set; } = true;
+    /// <summary>Empty means Videos\Haakony Toolbox.</summary>
+    public string RecordingFolder { get; set; } = "";
+    public bool RecordMicrophone { get; set; }
+    public bool RecordComputerSound { get; set; } = true;
+    public int RecordingFps { get; set; } = 30;
+    public bool RecordCursor { get; set; } = true;
+
     public AppConfig Clone() => (AppConfig)MemberwiseClone();
 
-    public void Normalize() => HistorySize = Math.Clamp(HistorySize, MinHistorySize, MaxHistorySize);
+    public void Normalize()
+    {
+        HistorySize = Math.Clamp(HistorySize, MinHistorySize, MaxHistorySize);
+        if (!Recording.RecordingOptions.FrameRates.Contains(RecordingFps)) RecordingFps = 30;
+    }
 }
 
 internal static class Defaults
@@ -78,6 +91,8 @@ internal static class Defaults
     public static Hotkey PrintScreen => new(HotkeyModifiers.None, Keys.PrintScreen);
     // Not Ctrl+Shift+T: browsers use that to reopen a closed tab.
     public static Hotkey Transcription => new(HotkeyModifiers.Control | HotkeyModifiers.Alt, Keys.T);
+    // Not Ctrl+Shift+R: browsers use that to reload; Win+Alt+R is the Xbox Game Bar's.
+    public static Hotkey ScreenRecording => new(HotkeyModifiers.Control | HotkeyModifiers.Alt, Keys.R);
 
     private static Keys ResolveAboveTabKey()
     {

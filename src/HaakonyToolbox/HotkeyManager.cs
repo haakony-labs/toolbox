@@ -12,6 +12,7 @@ internal enum HotkeyAction
     ClipboardPopup = 3,
     ScreenCapture = 4,
     Transcription = 5,
+    ScreenRecording = 6,
 }
 
 /// <summary>Registers the configured shortcuts with Windows.</summary>
@@ -26,6 +27,7 @@ internal sealed class HotkeyManager(nint hwnd)
         HotkeyAction.ClipboardPopup => "Open clipboard history",
         HotkeyAction.ScreenCapture => "Take a screenshot",
         HotkeyAction.Transcription => "Start/stop transcription",
+        HotkeyAction.ScreenRecording => "Start/stop screen recording",
         _ => action.ToString(),
     };
 
@@ -36,6 +38,7 @@ internal sealed class HotkeyManager(nint hwnd)
         HotkeyAction.ClipboardPopup => config.ClipboardHotkey,
         HotkeyAction.ScreenCapture => config.CaptureHotkey,
         HotkeyAction.Transcription => config.TranscriptionHotkey,
+        HotkeyAction.ScreenRecording => config.RecordingHotkey,
         _ => Hotkey.None,
     };
 
@@ -44,6 +47,7 @@ internal sealed class HotkeyManager(nint hwnd)
         HotkeyAction.ClipboardPopup => config.ClipboardHistoryEnabled,
         HotkeyAction.ScreenCapture => config.ScreenCaptureEnabled,
         HotkeyAction.Transcription => config.TranscriptionEnabled,
+        HotkeyAction.ScreenRecording => config.ScreenRecordingEnabled,
         _ => config.WindowSwitchingEnabled,
     };
 

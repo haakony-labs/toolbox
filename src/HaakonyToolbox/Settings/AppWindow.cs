@@ -1,22 +1,35 @@
 using System.Diagnostics;
 using HaakonyToolbox.Capture;
 using HaakonyToolbox.Config;
+using HaakonyToolbox.App;
 using HaakonyToolbox.Transcription;
 using HaakonyToolbox.Ui;
 
 namespace HaakonyToolbox.Settings;
 
-/// <summary>Settings dialog, one tab per feature. Changes take effect when OK or Apply succeeds.</summary>
-internal sealed class SettingsForm : Form
+/// <summary>
+/// The app's main window: Clipboard (history and snippets), Transcriptions and Captures, and below a
+/// "Settings" heading a page per feature. Settings take effect when Save succeeds.
+/// </summary>
+internal sealed class AppWindow : Form
 {
     public delegate IReadOnlyDictionary<HotkeyAction, string> ApplyHandler(AppConfig config, bool startWithWindows);
+
+    public const string ClipboardPage = "Clipboard";
+    public const string TranscriptionsPage = "Transcriptions";
+    public const string CapturesPage = "Captures";
+    private const string SettingsHeading = "Settings";
 
     private readonly ApplyHandler _apply;
     private readonly Action<bool> _setHotkeysSuspended;
     private readonly SpeechAssets _speech;
     private readonly Func<bool> _isTranscribing;
     private readonly Icon _icon;
-    private readonly AppConfig _base;
+    private readonly AppServices _services;
+    private readonly Panel _footer = new();
+    private readonly ModernButton _save = new("Save", ButtonKind.Accent);
+    private AppConfig _base;
+    private bool _baseStartWithWindows;
 
     private readonly NavigationView _nav = new();
 
@@ -25,6 +38,16 @@ internal sealed class SettingsForm : Form
     private readonly HotkeyBox _clipboardBox = new() { Width = 200 };
     private readonly HotkeyBox _captureBox = new() { Width = 200 };
     private readonly HotkeyBox _transcriptionBox = new() { Width = 200 };
+    private readonly HotkeyBox _recordingBox = new() { Width = 200 };
+
+    // Screen recording
+    private readonly CheckBox _recordingEnabled = new ToggleSwitch("Screen recording");
+    private readonly TextBox _recordingFolder = new() { Width = 280, Anchor = AnchorStyles.Left };
+    private readonly ModernButton _recordingBrowse = new("Browse…") { Anchor = AnchorStyles.Left };
+    private readonly CheckBox _recordMicrophone = NewCheck("Record the microphone", indent: true);
+    private readonly CheckBox _recordComputerSound = NewCheck("Record the computer's sound", indent: true);
+    private readonly CheckBox _recordCursor = NewCheck("Show the mouse pointer", indent: true);
+    private readonly ComboBox _recordingFps = NewCombo(300);
 
     // General
     private readonly CheckBox _startWithWindows = new ToggleSwitch("Start Haakony Toolbox when I sign in to Windows");
@@ -90,27 +113,27 @@ internal sealed class SettingsForm : Form
     private bool _isActive;
     private bool _hotkeyBoxFocused;
 
-    public SettingsForm(AppConfig config, bool startWithWindows, Icon icon, ApplyHandler apply, Action<bool> setHotkeysSuspended,
-                        SpeechAssets speech, Func<bool> isTranscribing)
+    public AppWindow(AppConfig config, bool startWithWindows, Icon icon, ApplyHandler apply, Action<bool> setHotkeysSuspended,
+                     SpeechAssets speech, Func<bool> isTranscribing, AppServices services)
     {
         _apply = apply;
         _setHotkeysSuspended = setHotkeysSuspended;
         _speech = speech;
         _isTranscribing = isTranscribing;
         _icon = icon;
+        _services = services;
         _base = config.Clone();
+        _baseStartWithWindows = startWithWindows;
         _errors = new ErrorProvider(this) { BlinkStyle = ErrorBlinkStyle.NeverBlink };
 
-        Text = "Haakony Toolbox Settings";
+        Text = "Haakony Toolbox";
         Icon = icon;
         Theme.Apply(this);
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.Sizable;
-        MaximizeBox = false;
-        MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(LogicalToDeviceUnits(820), LogicalToDeviceUnits(620));
-        MinimumSize = new Size(LogicalToDeviceUnits(640), LogicalToDeviceUnits(420));
+        ClientSize = new Size(LogicalToDeviceUnits(1040), LogicalToDeviceUnits(700));
+        MinimumSize = new Size(LogicalToDeviceUnits(780), LogicalToDeviceUnits(480));
 
         BuildLayout();
         LoadValues(config, startWithWindows);
@@ -122,14 +145,31 @@ internal sealed class SettingsForm : Form
     /// <summary>Opens Settings on the Transcription page, e.g. when its files are missing.</summary>
     public void ShowTranscriptionTab() => _nav.Select(_nav.IndexOf("Transcription"));
 
+    /// <summary>Shows a page by its title (an app page or a settings page).</summary>
+    public void ShowPage(string title) => _nav.Select(_nav.IndexOf(title));
+
+    /// <summary>The tray changed a setting (turned a feature on or off): show it, unless the user has
+    /// unsaved changes here, which stay as they are.</summary>
+    public void ReloadSettings(AppConfig config, bool startWithWindows)
+    {
+        if (HasUnsavedChanges()) return;
+        _base = config.Clone();
+        _baseStartWithWindows = startWithWindows;
+        LoadValues(config, startWithWindows);
+    }
+
     // ---- layout ----
 
     private void BuildLayout()
     {
+        _nav.AddFillPage(ClipboardPage, Glyphs.Paste, new ClipboardPage(_services));
+        _nav.AddFillPage(TranscriptionsPage, Glyphs.Microphone, new TranscriptionsPage(_services));
+        _nav.AddFillPage(CapturesPage, Glyphs.Camera, new CapturesPage(_services));
+        _nav.AddHeading(SettingsHeading);
         _nav.AddPage("General", Glyphs.Settings, BuildGeneral());
         _nav.AddPage("Window switching", Glyphs.SwitchApps, BuildSwitching());
-        _nav.AddPage("Clipboard", Glyphs.Paste, BuildClipboard());
-        _nav.AddPage("Screenshots", Glyphs.Camera, BuildScreenshots());
+        _nav.AddPage("Clipboard history", Glyphs.Paste, BuildClipboard());
+        _nav.AddPage("Screenshots & recording", Glyphs.Camera, BuildScreenshots());
         _nav.AddPage("Transcription", Glyphs.Microphone, BuildTranscription());
 
         var buttons = new FlowLayoutPanel
@@ -140,41 +180,65 @@ internal sealed class SettingsForm : Form
             WrapContents = false,
             Margin = new Padding(0),
         };
-        var apply = new ModernButton("Apply");
-        var cancel = new ModernButton("Cancel");
-        var ok = new ModernButton("OK", ButtonKind.Accent);
-        buttons.Controls.AddRange([apply, cancel, ok]);
+        var revert = new ModernButton("Revert");
+        buttons.Controls.AddRange([_save, revert]);
         _status.Dock = DockStyle.Fill;
         _status.AutoSize = false;
         _status.TextAlign = ContentAlignment.MiddleLeft;
 
-        // Footer: status on the left, buttons on the right, on a slightly raised bar.
-        var footer = new Panel
-        {
-            Dock = DockStyle.Bottom,
-            Height = LogicalToDeviceUnits(58),
-            Padding = new Padding(LogicalToDeviceUnits(20), LogicalToDeviceUnits(12), LogicalToDeviceUnits(14), LogicalToDeviceUnits(12)),
-            BackColor = Theme.Colors.Surface,
-        };
-        footer.Controls.Add(_status);
-        footer.Controls.Add(buttons);
+        // Footer (settings pages only): status on the left, buttons on the right, on a slightly raised bar.
+        _footer.Dock = DockStyle.Bottom;
+        _footer.Height = LogicalToDeviceUnits(58);
+        _footer.Padding = new Padding(LogicalToDeviceUnits(20), LogicalToDeviceUnits(12), LogicalToDeviceUnits(14), LogicalToDeviceUnits(12));
+        _footer.BackColor = Theme.Colors.Surface;
+        _footer.Controls.Add(_status);
+        _footer.Controls.Add(buttons);
         _nav.Dock = DockStyle.Fill;
 
         Controls.Add(_nav);
-        Controls.Add(footer);
+        Controls.Add(_footer);
 
-        apply.Click += (_, _) =>
+        _save.Click += (_, _) =>
         {
             if (TryApply()) ShowStatus("Settings saved.", error: false);
         };
-        ok.Click += (_, _) =>
+        revert.Click += (_, _) =>
         {
-            if (TryApply()) Close();
+            _errors.Clear();
+            LoadValues(_base, _baseStartWithWindows);
+            ShowStatus("Changes undone.", error: false);
         };
-        // The form is modeless, so a button's DialogResult wouldn't close it; Esc maps to this via CancelButton.
-        cancel.Click += (_, _) => Close();
-        AcceptButton = ok;
-        CancelButton = cancel;
+        _nav.SelectedIndexChanged += UpdateFooter;
+        UpdateFooter();
+    }
+
+    /// <summary>Save/Revert only belong to the settings pages; Enter saves only there too.</summary>
+    private void UpdateFooter()
+    {
+        bool settings = _nav.SelectedIsUnder(SettingsHeading);
+        _footer.Visible = settings;
+        AcceptButton = settings ? _save : null;
+    }
+
+    private bool HasUnsavedChanges() =>
+        _startWithWindows.Checked != _baseStartWithWindows
+        || System.Text.Json.JsonSerializer.Serialize(Collect(), ConfigJsonContext.Default.AppConfig)
+           != System.Text.Json.JsonSerializer.Serialize(_base, ConfigJsonContext.Default.AppConfig);
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (e.CloseReason == CloseReason.UserClosing && HasUnsavedChanges())
+        {
+            var answer = MessageBox.Show(this, "Save your changes to the settings?", "Haakony Toolbox",
+                                         MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            if (answer == DialogResult.Cancel || (answer == DialogResult.Yes && !TryApply()))
+            {
+                e.Cancel = true;
+                if (answer == DialogResult.Yes) _nav.Reveal(_status); // show the problem
+                return;
+            }
+        }
+        base.OnFormClosing(e);
     }
 
     private Control BuildGeneral()
@@ -192,6 +256,7 @@ internal sealed class SettingsForm : Form
             _clipboardBox.Value = Defaults.ClipboardPopup;
             _captureBox.Value = Defaults.ScreenCapture;
             _transcriptionBox.Value = Defaults.Transcription;
+            _recordingBox.Value = Defaults.ScreenRecording;
             _errors.Clear();
             UpdatePrintScreenNote();
         };
@@ -242,6 +307,20 @@ internal sealed class SettingsForm : Form
         _captureFolder.PlaceholderText = CaptureFiles.DefaultFolder;
         _toolTip.SetToolTip(_captureFolder, "Leave empty to use " + CaptureFiles.DefaultFolder);
         stack.Controls.AddRange([folderRow, _printScreenNote]);
+
+        stack.Controls.Add(Heading("Screen recording"));
+        stack.Controls.Add(Hint("Record a region, a window or the whole screen to an MP4, with sound if you like. Turn a recording into a GIF on the Captures page."));
+        stack.Controls.Add(_recordingEnabled);
+        stack.Controls.Add(HotkeyTable((HotkeyAction.ScreenRecording, _recordingBox)));
+        var recordingFolderRow = Row(20);
+        recordingFolderRow.Controls.AddRange([_recordingFolder, _recordingBrowse]);
+        _recordingFolder.PlaceholderText = Recording.RecordingFiles.DefaultFolder;
+        _toolTip.SetToolTip(_recordingFolder, "Leave empty to use " + Recording.RecordingFiles.DefaultFolder);
+        stack.Controls.Add(recordingFolderRow);
+        stack.Controls.AddRange([_recordMicrophone, _recordComputerSound, _recordCursor]);
+        stack.Controls.Add(Labelled("Frame rate:", _recordingFps));
+        _recordingFps.Items.AddRange(["15 frames a second (smallest files)", "30 frames a second", "60 frames a second (smoothest)"]);
+        stack.Controls.Add(Hint("The microphone is the one chosen on the Transcription page. The control bar and red frame never show up in the video.", indent: 20));
         return stack;
     }
 
@@ -391,6 +470,13 @@ internal sealed class SettingsForm : Form
         _clipboardBox.Value = c.ClipboardHotkey;
         _captureBox.Value = c.CaptureHotkey;
         _transcriptionBox.Value = c.TranscriptionHotkey;
+        _recordingBox.Value = c.RecordingHotkey;
+        _recordingEnabled.Checked = c.ScreenRecordingEnabled;
+        _recordingFolder.Text = c.RecordingFolder;
+        _recordMicrophone.Checked = c.RecordMicrophone;
+        _recordComputerSound.Checked = c.RecordComputerSound;
+        _recordCursor.Checked = c.RecordCursor;
+        _recordingFps.SelectedIndex = Math.Max(0, Array.IndexOf(Recording.RecordingOptions.FrameRates, c.RecordingFps));
         _switchingEnabled.Checked = c.WindowSwitchingEnabled;
         _includeMinimized.Checked = c.IncludeMinimizedWindows;
         _clipboardEnabled.Checked = c.ClipboardHistoryEnabled;
@@ -449,6 +535,13 @@ internal sealed class SettingsForm : Form
         c.ClipboardHotkey = _clipboardBox.Value;
         c.CaptureHotkey = _captureBox.Value;
         c.TranscriptionHotkey = _transcriptionBox.Value;
+        c.RecordingHotkey = _recordingBox.Value;
+        c.ScreenRecordingEnabled = _recordingEnabled.Checked;
+        c.RecordingFolder = _recordingFolder.Text.Trim();
+        c.RecordMicrophone = _recordMicrophone.Checked;
+        c.RecordComputerSound = _recordComputerSound.Checked;
+        c.RecordCursor = _recordCursor.Checked;
+        c.RecordingFps = Recording.RecordingOptions.FrameRates[Math.Max(0, _recordingFps.SelectedIndex)];
         c.WindowSwitchingEnabled = _switchingEnabled.Checked;
         c.IncludeMinimizedWindows = _includeMinimized.Checked;
         c.ClipboardHistoryEnabled = _clipboardEnabled.Checked;
@@ -479,8 +572,14 @@ internal sealed class SettingsForm : Form
     private bool TryApply()
     {
         _errors.Clear();
-        var problems = _apply(Collect(), _startWithWindows.Checked);
-        if (problems.Count == 0) return true;
+        var next = Collect();
+        var problems = _apply(next, _startWithWindows.Checked);
+        if (problems.Count == 0)
+        {
+            _base = next.Clone(); // what's saved now; Revert and the unsaved-changes check compare against it
+            _baseStartWithWindows = _startWithWindows.Checked;
+            return true;
+        }
 
         foreach (var (action, message) in problems) _errors.SetError(BoxFor(action), message);
         var first = problems.First();
@@ -495,6 +594,7 @@ internal sealed class SettingsForm : Form
         HotkeyAction.PreviousWindow => _previousBox,
         HotkeyAction.ScreenCapture => _captureBox,
         HotkeyAction.Transcription => _transcriptionBox,
+        HotkeyAction.ScreenRecording => _recordingBox,
         _ => _clipboardBox,
     };
 
@@ -511,6 +611,8 @@ internal sealed class SettingsForm : Form
             c.Enabled = _clipboardEnabled.Checked;
         _captureBox.Enabled = _autoSave.Enabled = _captureEnabled.Checked;
         _captureFolder.Enabled = _captureBrowse.Enabled = _captureEnabled.Checked && _autoSave.Checked;
+        foreach (Control c in new Control[] { _recordingBox, _recordingFolder, _recordingBrowse, _recordMicrophone, _recordComputerSound, _recordCursor, _recordingFps })
+            c.Enabled = _recordingEnabled.Checked;
         foreach (Control c in new Control[] { _transcriptionBox, _language, _microphone, _computerAudio, _device, _transcriptFolder, _transcriptBrowse, _saveRecordings, _liveDrafts, _speakerRecognition, _bestAccuracy })
             c.Enabled = _transcriptionEnabled.Checked;
     }
@@ -628,7 +730,9 @@ internal sealed class SettingsForm : Form
         _remove.Click += (_, _) => RemoveModel();
         _removeAll.Click += (_, _) => RemoveAll();
 
-        foreach (var box in new[] { _nextBox, _previousBox, _clipboardBox, _captureBox, _transcriptionBox })
+        _recordingEnabled.CheckedChanged += (_, _) => UpdateEnabledState();
+        _recordingBrowse.Click += (_, _) => BrowseForFolder(_recordingFolder, "Folder for screen recordings", Recording.RecordingFiles.ResolveFolder(_recordingFolder.Text));
+        foreach (var box in new[] { _nextBox, _previousBox, _clipboardBox, _captureBox, _transcriptionBox, _recordingBox })
         {
             box.Enter += (_, _) => { _hotkeyBoxFocused = true; UpdateSuspension(); };
             box.Leave += (_, _) => { _hotkeyBoxFocused = false; UpdateSuspension(); };

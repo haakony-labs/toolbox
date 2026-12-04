@@ -1,16 +1,19 @@
 # Haakony Toolbox
 
-A small Windows tray app that adds four things Windows should have had all along:
+A small Windows tray app that adds the things Windows should have had all along:
 
 - **Switch between windows of the same app** with <kbd>Alt</kbd>+<kbd>|</kbd>, the way <kbd>Cmd</kbd>+<kbd>`</kbd> works on macOS.
-- **Clipboard history**: your last 10 copies (text, images and files) one shortcut away, in the spirit of ArsClip.
+- **Clipboard history and snippets**: your last 10 copies (text, images and files) one shortcut away, in the spirit of
+  ArsClip, plus saved snippets in folders, with placeholders like the date or the clipboard.
 - **Screenshots with annotations**: grab a region, window or screen, then add arrows, boxes, labels, numbered steps,
   highlights and blur so it looks professional.
+- **Screen recording**: record a region, window or screen to MP4, with sound if you like, and turn it into a GIF.
 - **Live transcription** of meetings and calls, on your own PC: your microphone and the computer's sound are written
-  down as "Me" and "Them" with Whisper, running on the laptop's GPU or NPU. Nothing is sent anywhere.
+  down with Whisper, running on the laptop's GPU or NPU, with each speaker labelled. Nothing is sent anywhere.
 
-It lives in the system tray. There is no main window, and everything is configurable from a Settings window. Every
-window follows Windows' light or dark app mode and your accent colour.
+It lives in the system tray. Double-click the icon to open the app window: your clipboard history and snippets, a
+browser for your transcripts, your screenshots and recordings, and all the settings. Every window follows Windows'
+light or dark app mode and your accent colour.
 
 ## Download
 
@@ -99,6 +102,27 @@ What gets kept:
 - Copies that the source app marks as private are **not recorded**. Password managers use this to keep passwords out of
   clipboard history.
 - History is kept **in memory only**. Nothing is written to disk, and it is empty after a restart or when you exit.
+
+### Snippets
+
+Snippets are texts you paste again and again: a sign-off, an address, a template. They live in folders, and show up at
+the bottom of the picker: press <kbd>Tab</kbd> (or click **Snippets**) to open them, <kbd>→</kbd>/<kbd>←</kbd> to open and
+close folders, <kbd>Enter</kbd> to paste. **Typing in the picker searches** both the history and every snippet, by name
+and text; <kbd>Esc</kbd> clears the search, and the digit shortcuts work again once it's empty.
+
+Make and edit them on the **Clipboard** page of the app window: **New snippet**, **New folder**, drag snippets and folders
+into other folders, or pick a copy in the history and choose **Save as snippet**. Changes are saved as you type, to
+`%APPDATA%\Haakony Toolbox\snippets.json`. A few examples come with the app.
+
+Placeholders are filled in when a snippet is pasted:
+
+| Placeholder | Becomes |
+| --- | --- |
+| `{date}`, `{time}`, `{datetime}` | Now, in your regional format |
+| `{date:yyyy-MM-dd}`, `{time:HH.mm}`… | Now, in the format you give ([.NET date format](https://learn.microsoft.com/dotnet/standard/base-types/custom-date-and-time-format-strings)) |
+| `{clipboard}` | The text on the clipboard |
+| `{cursor}` | Nothing; the text cursor ends up here after pasting |
+| `{{` and `}}` | A literal `{` or `}` |
 
 ### Screenshots
 
@@ -233,29 +257,59 @@ track. If it can't start, the live model writes the finished sentences too.
 
 Recording other people? Let them know first; in many places it's required.
 
+**Browsing transcripts.** The **Transcriptions** page of the app window lists every transcript, newest first, with its
+length, speakers and first line. Search finds words in all of them (the matches are highlighted), and each one can be
+read right there, opened, played back when its audio was saved, shown in Explorer, or moved to the Recycle Bin.
+
+### Screen recording
+
+Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd> (or **Record screen** in the tray menu, or **New recording** on the
+Captures page). The screen freezes like for a screenshot: drag a region, click a window, or press <kbd>Enter</kbd> for the
+whole monitor. Recording starts right away: a thin red frame marks the area, and a small bar next to it shows the time
+with **Stop** and a discard button. Press the shortcut again or **Stop** to save. The frame and the bar never show up in
+the video.
+
+- Recordings are saved as MP4 (H.264, hardware-encoded when the PC can) to `Videos\Haakony Toolbox`, named by date.
+- **Sound**: the computer's sound and/or your microphone (the one chosen for transcription), mixed, in AAC. Set them in
+  Settings, along with the frame rate (15, 30 or 60 a second) and whether the mouse pointer is shown.
+- **GIF**: on the Captures page, pick a recording and choose **Make GIF**. It keeps 10 frames a second, scales to at most
+  800 pixels wide and takes the first minute; each frame only stores what changed, so screen recordings stay small.
+
+### The app window
+
+Double-click the tray icon, or choose **Open Haakony Toolbox**:
+
+- **Clipboard**: the recent copies (copy one again, save it as a snippet, delete, clear) and the snippet editor.
+- **Transcriptions**: the transcript browser, and **New transcription**.
+- **Captures**: thumbnails of your auto-saved screenshots and your recordings and GIFs, with **New screenshot**,
+  **New recording**, Open, Copy (a picture, or the files for pasting into a chat), **Make GIF**, Show in folder and
+  Delete (to the Recycle Bin).
+- **Settings**: a page per feature (below).
+
 ### Tray menu
 
 Right-click the tray icon for:
 
-- **Settings…** (or double-click the icon, or launch the exe again while it's running)
-- **Take screenshot**
-- **Start transcription** / **Stop transcription**
-- **Window switching** / **Clipboard history** / **Screen capture** / **Transcription**: turn each feature on or off.
-  Turning clipboard history off also clears it.
+- **Open Haakony Toolbox** (or double-click the icon, or launch the exe again while it's running)
+- **Take screenshot**, **Record screen** / **Stop recording**, **Start transcription** / **Stop transcription**
+- **Window switching** / **Clipboard history** / **Screen capture** / **Screen recording** / **Transcription**: turn each
+  feature on or off. Turning clipboard history off also clears it.
 - **Clear clipboard history**
-- **Start with Windows**
+- **Start with Windows**, **Settings…**
 - **About Haakony Toolbox**
-- **Exit** (finishes a running transcription first)
+- **Exit** (finishes a running transcription or recording first)
 
 ### Settings
 
-Settings has a page per feature in a menu on the left, each with that feature's on/off switch, shortcuts and options:
+Settings are the last pages of the app window, one per feature, each with that feature's on/off switch, shortcuts and
+options:
 
 - **General**: start with Windows; reset all shortcuts to their defaults; open the settings folder.
 - **Window switching**: shortcuts for next and previous window, and whether to include minimized windows.
-- **Clipboard**: shortcut; how many entries to keep (5–30); whether to keep images and copied files; where the picker
-  appears; and whether picking an entry pastes it right away or only puts it on the clipboard.
-- **Screenshots**: shortcut; whether to auto-save every screenshot, and to which folder.
+- **Clipboard history**: shortcut; how many entries to keep (5–30); whether to keep images and copied files; where the
+  picker appears; and whether picking an entry pastes it right away or only puts it on the clipboard.
+- **Screenshots & recording**: screenshot shortcut, and whether to auto-save every screenshot and to which folder;
+  recording shortcut, folder, microphone, computer sound, mouse pointer and frame rate.
 - **Transcription**: shortcut; speech model (with its download status, **Download…** and **Remove**); spoken language;
   microphone; whether to record the computer's sound; GPU, NPU or CPU; transcript folder; whether to save the audio by
   default; and the space the speech files use, with **Remove all speech files**.
@@ -264,7 +318,8 @@ To change a shortcut, click its box and press the keys you want. It needs at lea
 (except <kbd>Print Screen</kbd> and <kbd>F13</kbd>–<kbd>F24</kbd>, which work alone). <kbd>Backspace</kbd> clears it
 (the action then has no shortcut).
 
-**OK** or **Apply** takes effect immediately. If a shortcut is already used by Windows or another program, or two
+**Save** takes effect immediately, and **Revert** undoes unsaved changes; closing the window with unsaved changes asks
+first. If a shortcut is already used by Windows or another program, or two
 actions share the same shortcut, the box is flagged with the reason and nothing is saved.
 
 ### Config file
@@ -300,13 +355,22 @@ Settings are stored in `%APPDATA%\Haakony Toolbox\config.json`. You can also edi
   "saveRecordings": false,
   "liveDrafts": true,
   "speakerRecognition": true,
-  "bestAccuracy": false
+  "bestAccuracy": false,
+  "recordingHotkey": "Ctrl+Alt+R",
+  "screenRecordingEnabled": true,
+  "recordingFolder": "",
+  "recordMicrophone": false,
+  "recordComputerSound": true,
+  "recordingFps": 30,
+  "recordCursor": true
 }
 ```
 
 `speechModel` is `large-v3-turbo`, `small` or `base`. `speechLanguage` is `auto` or a Whisper language code such as `no`
 or `en`. `speechDevice` is `Auto`, `Npu`, `Gpu` or `Cpu`. An empty `microphoneId` means the Windows default microphone,
-and an empty `transcriptFolder` means `Documents\Transcripts\Haakony Toolbox`.
+and an empty `transcriptFolder` means `Documents\Transcripts\Haakony Toolbox`. An empty `recordingFolder` means
+`Videos\Haakony Toolbox`, and `recordingFps` is 15, 30 or 60. Snippets are kept in their own file next to it,
+`snippets.json`.
 
 Shortcuts are modifiers (`Ctrl`, `Alt`, `Shift`, `Win`) plus one key name from .NET's
 [`Keys`](https://learn.microsoft.com/dotnet/api/system.windows.forms.keys) enum, such as `V`, `F12`, `D1`, `OemPipe` or
@@ -341,6 +405,10 @@ defaults. If the file can't be read, the app starts with defaults, shows a notif
   music and call audio sound worse until recording stops. The laptop's built-in microphone or a USB one avoids that.
 - Transcription needs x64 Windows (the speech runtime has no ARM build). It uses Intel's OpenVINO, so the GPU and NPU
   options are for Intel graphics and NPUs with a recent driver; elsewhere it falls back to the slower CPU.
+- Screen recordings have mono sound (the microphone and computer sound mixed). The recording bar and frame are left out
+  of the video on Windows 10 version 2004 and later; on older versions they show up in it.
+- A GIF covers at most the first minute of a recording, at 10 frames a second and up to 800 pixels wide. GIFs have 256
+  colours per frame, so photos and gradients look grainier than in the MP4.
 - Whisper sometimes invents a short line from noise; the most common ones ("Thank you.", "Takk for at du så på!") are
   filtered out.
 
@@ -349,8 +417,9 @@ defaults. If the file can't be read, the app starts with defaults, shows a notif
 1. Right-click the tray icon, untick **Start with Windows**, then choose **Exit**.
 2. Delete the exe (or the install folder, e.g. `%LOCALAPPDATA%\Programs\Haakony Toolbox`).
 3. Optionally delete your settings (`%APPDATA%\Haakony Toolbox`), the speech files (`%LOCALAPPDATA%\Haakony Toolbox`,
-   or **Remove all speech files** in Settings first), saved screenshots (`Pictures\Screenshots\Haakony Toolbox`) and
-   transcripts (`Documents\Transcripts\Haakony Toolbox`).
+   or **Remove all speech files** in Settings first), saved screenshots (`Pictures\Screenshots\Haakony Toolbox`),
+   recordings (`Videos\Haakony Toolbox`) and transcripts (`Documents\Transcripts\Haakony Toolbox`). Your snippets are in
+   the settings folder, as `snippets.json`.
 
 ## Development
 
@@ -364,10 +433,12 @@ dotnet run --project src/HaakonyToolbox
 | --- | --- |
 | `src/HaakonyToolbox/TrayContext.cs` | Tray icon and menu; wires hotkeys, settings and features together |
 | `src/HaakonyToolbox/Switching/` | Finding the app's windows and cycling through them |
-| `src/HaakonyToolbox/Clips/` | Clipboard capture, history, the picker and pasting |
+| `src/HaakonyToolbox/App/` | The app window's Clipboard, Transcriptions and Captures pages |
+| `src/HaakonyToolbox/Clips/` | Clipboard capture, history, snippets, the picker and pasting |
 | `src/HaakonyToolbox/Capture/` | Screen grab, the selection overlay, the annotation editor and its shapes |
+| `src/HaakonyToolbox/Recording/` | Screen recording (Media Foundation H.264/AAC), the recording bar, and the GIF encoder |
 | `src/HaakonyToolbox/Transcription/` | Audio capture, speech chunking, the downloads, the speech worker process and the transcript window |
-| `src/HaakonyToolbox/Settings/` | Settings window, its page navigation and the shortcut capture box |
+| `src/HaakonyToolbox/Settings/` | The app window with its settings pages, the page navigation and the shortcut capture box |
 | `src/HaakonyToolbox/Ui/` | Theme (light/dark, accent colour, fonts) and the app's own buttons, switches, cards and menu renderer |
 | `src/HaakonyToolbox/Config/` | Shortcut parsing and the JSON config file |
 | `src/HaakonyToolbox/Native/` | Win32 interop |
@@ -376,4 +447,4 @@ dotnet run --project src/HaakonyToolbox
 | `tools/make-icon.ps1` | Regenerates `app.ico` |
 
 Only one copy runs at a time. Exit the tray copy before running a debug build, otherwise the debug build just opens the
-tray copy's Settings and exits.
+tray copy's window and exits.
