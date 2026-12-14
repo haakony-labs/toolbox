@@ -25,8 +25,8 @@ two files; both are the same app:
 
 | File | Size | Needs |
 | --- | --- | --- |
-| `HaakonyToolbox-standalone.exe` | 49 MB | Nothing, .NET is built in. **Pick this if you're not sure.** |
-| `HaakonyToolbox.exe` | 0.4 MB | The [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) installed |
+| `HaakonyToolbox-standalone.exe` | 57 MB | Nothing, .NET is built in. **Pick this if you're not sure.** |
+| `HaakonyToolbox.exe` | 17 MB | The [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) installed |
 
 Works on Windows 10 and 11.
 
@@ -263,6 +263,33 @@ Recording other people? Let them know first; in many places it's required.
 **Browsing transcripts.** The **Transcriptions** page of the app window lists every transcript, newest first, with its
 length, speakers and first line. Search finds words in all of them (the matches are highlighted), and each one can be
 read right there, opened, played back when its audio was saved, shown in Explorer, or moved to the Recycle Bin.
+
+### Call assistant
+
+For helpdesk calls. Turn on **Call assistant** in Settings, and the transcription window (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd>)
+opens wider: the transcript on the left and, on the right, what the assistant makes of the call. It's asked again
+after every finished sentence:
+
+- **What we know**: the problem, when it started, what's affected and what has been tried.
+- **Suggested fixes**, most likely first, each with why it fits what the caller said, steps to read out and **Copy steps**.
+- **Ask next**: questions that would narrow the problem down.
+- **Ticket notes** to copy into the ticket, shown at the top once the caller confirms it's solved.
+
+Nothing it writes is saved. Where the language model runs is up to you (Settings → Call assistant):
+
+| Choice | Where the call's text goes |
+| --- | --- |
+| **On this PC** (default): Qwen3 4B, run by the same Intel OpenVINO runtime as Whisper, on the GPU | Nowhere. A one-time 2.3 GB download, asked for when needed, pinned and checksum-verified like the Whisper models. |
+| **Ollama**, on this PC or a server on your network | To that server. Ollama only listens to its own PC unless started with `OLLAMA_HOST=0.0.0.0`. |
+| **Claude** (Anthropic), with your API key | To Anthropic, while the assistant is on. |
+| **OpenAI**, with your API key | To OpenAI, while the assistant is on. |
+
+Only the transcript text is sent, never the audio. The window says where it goes, and the **Assistant** switch at its top
+stops all sending, for example while the caller gives personal details. API keys are kept in Windows Credential Manager,
+not in the settings file. **Try it** in Settings sends a short made-up call to check the setup.
+
+**Your help articles (optional).** Point Settings at a folder of your own `.md` and `.txt` articles. The sections that
+best match the call (by shared words, BM25) go to the model with the transcript, so suggestions follow your routines.
 
 ### Screen recording
 

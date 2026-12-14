@@ -1,8 +1,8 @@
 # Publishes a Release build to a fixed per-user folder (default: %LOCALAPPDATA%\Programs\Haakony Toolbox).
 # Stops a running copy first (its exe would be locked) and starts the new one afterwards if it was running.
 #
-# Default: framework-dependent single file (~0.4 MB), needs the .NET 10 Desktop Runtime installed.
-# -SelfContained: bundles .NET into the exe (~50 MB, compressed), runs without any .NET install.
+# Default: framework-dependent single file (~17 MB), needs the .NET 10 Desktop Runtime installed.
+# -SelfContained: bundles .NET into the exe (~57 MB, compressed), runs without any .NET install.
 param(
     [string]$OutDir = (Join-Path $env:LOCALAPPDATA 'Programs\Haakony Toolbox'),
     [switch]$SelfContained,
