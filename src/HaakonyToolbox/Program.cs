@@ -10,6 +10,8 @@ internal static class Program
         // The same exe doubles as the speech worker process (see SpeechWorker).
         if (args.Length > 0 && args[0] == SpeechWorker.Argument)
             return SpeechWorker.Run(args[1..]);
+        if (args.Length > 0 && args[0] == Assistant.AssistantWorker.Argument)
+            return Assistant.AssistantWorker.Run(args[1..]);
 
         using var mutex = new Mutex(initiallyOwned: true, @"Local\HaakonyToolbox.SingleInstance", out bool isFirstInstance);
         if (!isFirstInstance)

@@ -10,6 +10,9 @@ A small Windows tray app that adds the things Windows should have had all along:
 - **Screen recording**: record a region, window or screen to MP4, with sound if you like, and turn it into a GIF.
 - **Live transcription** of meetings and calls, on your own PC: your microphone and the computer's sound are written
   down with Whisper, running on the laptop's GPU or NPU, with each speaker labelled. Nothing is sent anywhere.
+- **Call assistant** for helpdesk calls (off until you turn it on): beside the live transcript it suggests likely fixes
+  with steps, questions to ask next and notes for the ticket, optionally using your own help articles. It runs on the
+  PC (Qwen3 4B), on your own Ollama server, or, if you choose, with Claude or OpenAI, which then get the call's text.
 
 It lives in the system tray. Double-click the icon to open the app window: your clipboard history and snippets, a
 browser for your transcripts, your screenshots and recordings, and all the settings. Every window follows Windows'
