@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using HaakonyToolbox.App;
+using HaakonyToolbox.Assistant;
 using HaakonyToolbox.Capture;
 using HaakonyToolbox.Clips;
 using HaakonyToolbox.Config;
@@ -332,6 +333,12 @@ internal sealed class TrayContext : ApplicationContext
             using var setup = new SpeechSetupForm(_speech, model, _appIcon, includeSpeakers: speakers, extraModel: finalModel);
             if (setup.ShowDialog() != DialogResult.OK || !ready()) return;
         }
+        bool withAssistant = _config.AssistantEnabled;
+        if (withAssistant && _config.AssistantProvider == AssistantProvider.Local && !_speech.IsReady(AssistantBackends.LocalModel))
+        {
+            using var setup = new SpeechSetupForm(_speech, AssistantBackends.LocalModel, _appIcon);
+            withAssistant = setup.ShowDialog() == DialogResult.OK && _speech.IsReady(AssistantBackends.LocalModel);
+        }
 
         var session = new TranscriptionSession(new TranscriptionOptions(
             _speech, model, _config.SpeechDevice, _config.SpeechLanguage, _config.MicrophoneId,
@@ -348,12 +355,26 @@ internal sealed class TrayContext : ApplicationContext
             return;
         }
 
-        var window = new TranscriptWindow(session, _appIcon);
+        CallAssistant? assistant = null;
+        if (withAssistant)
+        {
+            try
+            {
+                assistant = new CallAssistant(AssistantBackends.Create(_config, _speech), session.Transcript, _config.KnowledgeFolder);
+            }
+            catch (Exception ex) when (ex is AssistantException or InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                Notify("The call assistant is off for this call", ex.Message, ToolTipIcon.Warning);
+            }
+        }
+
+        var window = new TranscriptWindow(session, _appIcon, assistant);
         window.StopFinished += () => _tray.Text = "Haakony Toolbox";
         window.FormClosed += async (_, _) =>
         {
             if (_transcriptWindow == window) _transcriptWindow = null;
             await session.DisposeAsync();
+            if (assistant != null) await assistant.DisposeAsync();
             window.Dispose();
         };
         _transcriptWindow = window;

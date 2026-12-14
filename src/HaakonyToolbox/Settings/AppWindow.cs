@@ -2,6 +2,7 @@ using System.Diagnostics;
 using HaakonyToolbox.Capture;
 using HaakonyToolbox.Config;
 using HaakonyToolbox.App;
+using HaakonyToolbox.Assistant;
 using HaakonyToolbox.Transcription;
 using HaakonyToolbox.Ui;
 
@@ -106,6 +107,29 @@ internal sealed class AppWindow : Form
     private readonly Label _diskUse = new() { AutoSize = true, MaximumSize = new Size(470, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(20, 3, 3, 3) };
     private readonly ModernButton _removeAll = new("Remove all speech files", ButtonKind.Standard, Glyphs.Delete) { Anchor = AnchorStyles.Left };
 
+    // Call assistant
+    private readonly CheckBox _assistantEnabled = new ToggleSwitch("Call assistant");
+    private readonly RadioButton _useLocal = NewRadio($"On this PC ({AssistantBackends.LocalModel.Name})");
+    private readonly RadioButton _useOllama = NewRadio("Ollama, on this PC or a server on your network");
+    private readonly RadioButton _useClaude = NewRadio("Claude (Anthropic)");
+    private readonly RadioButton _useOpenAi = NewRadio("OpenAI");
+    private readonly Label _localStatus = new() { AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(8, 7, 3, 3) };
+    private readonly ModernButton _localDownload = new("Download…", ButtonKind.Accent, Glyphs.Download) { Anchor = AnchorStyles.Left };
+    private readonly ModernButton _localRemove = new("Remove", ButtonKind.Standard, Glyphs.Delete) { Anchor = AnchorStyles.Left };
+    private readonly TextBox _ollamaUrl = new() { Width = 300, Anchor = AnchorStyles.Left };
+    private readonly ComboBox _ollamaModel = NewEditableCombo();
+    private readonly TextBox _claudeKey = new() { Width = 300, Anchor = AnchorStyles.Left, UseSystemPasswordChar = true };
+    private readonly ComboBox _claudeModel = NewEditableCombo();
+    private readonly TextBox _openAiKey = new() { Width = 300, Anchor = AnchorStyles.Left, UseSystemPasswordChar = true };
+    private readonly ComboBox _openAiModel = NewEditableCombo();
+    private readonly ModernButton _forgetClaudeKey = new("Forget key") { Anchor = AnchorStyles.Left };
+    private readonly ModernButton _forgetOpenAiKey = new("Forget key") { Anchor = AnchorStyles.Left };
+    private readonly TextBox _knowledgeFolder = new() { Width = 280, Anchor = AnchorStyles.Left };
+    private readonly ModernButton _knowledgeBrowse = new("Browse…") { Anchor = AnchorStyles.Left };
+    private readonly ModernButton _tryAssistant = new("Try it", ButtonKind.Standard, Glyphs.Play) { Anchor = AnchorStyles.Left };
+    private readonly Label _tryResult = new() { AutoSize = true, MaximumSize = new Size(450, 0), Margin = new Padding(20, 3, 3, 8) };
+    private readonly List<Control> _localControls = [], _ollamaControls = [], _claudeControls = [], _openAiControls = [];
+
     private readonly Label _status = new() { AutoSize = true, Margin = new Padding(3, 8, 3, 0) };
     private readonly ErrorProvider _errors;
     private readonly ToolTip _toolTip = new();
@@ -171,6 +195,7 @@ internal sealed class AppWindow : Form
         _nav.AddPage("Clipboard history", Glyphs.Paste, BuildClipboard());
         _nav.AddPage("Screenshots & recording", Glyphs.Camera, BuildScreenshots());
         _nav.AddPage("Transcription", Glyphs.Microphone, BuildTranscription());
+        _nav.AddPage("Call assistant", Glyphs.Info, BuildAssistant());
 
         var buttons = new FlowLayoutPanel
         {
@@ -222,6 +247,7 @@ internal sealed class AppWindow : Form
 
     private bool HasUnsavedChanges() =>
         _startWithWindows.Checked != _baseStartWithWindows
+        || _claudeKey.Text.Trim().Length > 0 || _openAiKey.Text.Trim().Length > 0
         || System.Text.Json.JsonSerializer.Serialize(Collect(), ConfigJsonContext.Default.AppConfig)
            != System.Text.Json.JsonSerializer.Serialize(_base, ConfigJsonContext.Default.AppConfig);
 
@@ -374,6 +400,238 @@ internal sealed class AppWindow : Form
         return stack;
     }
 
+    private Control BuildAssistant()
+    {
+        var stack = NewStack();
+        stack.Controls.Add(Hint("For helpdesk calls: while you transcribe a call, the right side of the window suggests likely fixes with steps to read out, questions to ask next and notes for the ticket. They're updated after every finished sentence and aren't saved."));
+        stack.Controls.Add(_assistantEnabled);
+
+        stack.Controls.Add(Heading("Where the language model runs", indent: 20));
+
+        stack.Controls.Add(_useLocal);
+        var localRow = Row(52);
+        localRow.Controls.AddRange([_localDownload, _localRemove, _localStatus]);
+        var localHint = Hint($"Nothing leaves the PC. Runs with the same Intel OpenVINO runtime as Whisper, on the graphics chip: a {AssistantBackends.LocalModel.SizeMB / 1000.0:N1} GB download and about 3 GB of memory during a call. Slower and less knowledgeable than the cloud models.", indent: 52);
+        stack.Controls.AddRange([localHint, localRow]);
+        _localControls.AddRange([localHint, localRow]);
+
+        stack.Controls.Add(_useOllama);
+        var ollamaUrl = Labelled("Server:", _ollamaUrl, 52);
+        var ollamaModel = ModelRow(_ollamaModel, AssistantProvider.Ollama);
+        _ollamaUrl.PlaceholderText = AssistantBackends.DefaultOllamaUrl;
+        var ollamaHint = Hint("Your own Ollama. On another machine the call is sent there over your network, in plain text unless the address starts with https. Ollama only listens to this PC unless it's started with OLLAMA_HOST=0.0.0.0.", indent: 52);
+        stack.Controls.AddRange([ollamaUrl, ollamaModel, ollamaHint]);
+        _ollamaControls.AddRange([ollamaUrl, ollamaModel, ollamaHint]);
+
+        stack.Controls.Add(_useClaude);
+        var claudeKey = KeyRow(_claudeKey, _forgetClaudeKey);
+        var claudeModel = ModelRow(_claudeModel, AssistantProvider.Claude);
+        var claudeHint = Hint("The transcript of the call is sent to Anthropic while the assistant is on. Create an API key at console.anthropic.com; it's kept in Windows Credential Manager.", indent: 52);
+        stack.Controls.AddRange([claudeKey, claudeModel, claudeHint]);
+        _claudeControls.AddRange([claudeKey, claudeModel, claudeHint]);
+
+        stack.Controls.Add(_useOpenAi);
+        var openAiKey = KeyRow(_openAiKey, _forgetOpenAiKey);
+        var openAiModel = ModelRow(_openAiModel, AssistantProvider.OpenAi);
+        var openAiHint = Hint("The transcript of the call is sent to OpenAI while the assistant is on. Create an API key at platform.openai.com; it's kept in Windows Credential Manager.", indent: 52);
+        stack.Controls.AddRange([openAiKey, openAiModel, openAiHint]);
+        _openAiControls.AddRange([openAiKey, openAiModel, openAiHint]);
+
+        stack.Controls.Add(Hint("In a call you can switch the assistant off with the Assistant switch at the top of the window, for example while the caller gives personal details: nothing is sent while it's off.", indent: 20));
+
+        stack.Controls.Add(Heading("Your help articles", indent: 20));
+        var folderRow = Row(20);
+        folderRow.Controls.AddRange([_knowledgeFolder, _knowledgeBrowse]);
+        _knowledgeFolder.PlaceholderText = "No folder";
+        stack.Controls.Add(folderRow);
+        stack.Controls.Add(Hint("Optional: a folder of your own .md and .txt articles. The sections that best match the call go to the model with the transcript, so suggestions follow your own routines.", indent: 36));
+
+        stack.Controls.Add(Heading("Check it", indent: 20));
+        _tryAssistant.Margin = new Padding(20, 3, 3, 3);
+        stack.Controls.Add(_tryAssistant);
+        stack.Controls.Add(_tryResult);
+        stack.Controls.Add(Hint("Sends a short made-up call (Outlook asking for a password after a password change) with the settings above, saved or not.", indent: 20));
+        return stack;
+    }
+
+    private FlowLayoutPanel KeyRow(TextBox key, ModernButton forget)
+    {
+        var row = Labelled("API key:", key, 52);
+        row.Controls.Add(forget);
+        _toolTip.SetToolTip(forget, "Delete the saved key from Windows Credential Manager");
+        return row;
+    }
+
+    private FlowLayoutPanel ModelRow(ComboBox combo, AssistantProvider provider)
+    {
+        var row = Labelled("Model:", combo, 52);
+        var load = new ModernButton("Load list", ButtonKind.Standard, Glyphs.Refresh) { Anchor = AnchorStyles.Left };
+        _toolTip.SetToolTip(load, "Fetch the models you can use");
+        load.Click += async (_, _) => await LoadModelListAsync(provider, combo, load);
+        row.Controls.Add(load);
+        return row;
+    }
+
+    private async Task LoadModelListAsync(AssistantProvider provider, ComboBox combo, Button button)
+    {
+        string input = provider switch
+        {
+            AssistantProvider.Claude => KeyFor(_claudeKey, CredentialStore.ClaudeKey),
+            AssistantProvider.OpenAi => KeyFor(_openAiKey, CredentialStore.OpenAiKey),
+            _ => _ollamaUrl.Text.Trim().Length > 0 ? _ollamaUrl.Text.Trim() : AssistantBackends.DefaultOllamaUrl,
+        };
+        if (input.Length == 0)
+        {
+            ShowTryResult("Enter the API key first.", error: true);
+            return;
+        }
+        button.Enabled = false;
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var models = await AssistantBackends.ListModelsAsync(provider, input, cts.Token);
+            string current = combo.Text;
+            combo.Items.Clear();
+            combo.Items.AddRange([.. models]);
+            combo.Text = current;
+            combo.DroppedDown = models.Count > 0;
+            ShowTryResult(models.Count > 0 ? "" : "No models found.", error: models.Count == 0);
+        }
+        catch (Exception ex) when (ex is AssistantException or HttpRequestException or OperationCanceledException
+                                       or System.Text.Json.JsonException or KeyNotFoundException or InvalidOperationException
+                                       or Anthropic.Exceptions.AnthropicException)
+        {
+            ShowTryResult("Couldn't fetch the models: " + ex.Message, error: true);
+        }
+        finally
+        {
+            button.Enabled = true;
+        }
+    }
+
+    /// <summary>The key typed in the box, else the saved one.</summary>
+    private static string KeyFor(TextBox box, string target) =>
+        box.Text.Trim().Length > 0 ? box.Text.Trim() : CredentialStore.Read(target) ?? "";
+
+    private async Task TryAssistantAsync()
+    {
+        var config = Collect();
+        if (config.AssistantProvider == AssistantProvider.Local && !_speech.IsReady(AssistantBackends.LocalModel))
+        {
+            ShowTryResult("Download the model first.", error: true);
+            return;
+        }
+        _tryAssistant.Enabled = false;
+        ShowTryResult(config.AssistantProvider == AssistantProvider.Local ? "Loading the model and asking it (the first time takes a minute or two)…" : "Asking…", error: false);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            await using var backend = AssistantBackends.Create(config, _speech, KeyFor(_claudeKey, CredentialStore.ClaudeKey), KeyFor(_openAiKey, CredentialStore.OpenAiKey));
+            var sample = AssistantPrompt.SampleCall();
+            var knowledge = await Task.Run(() => KnowledgeBase.Load(config.KnowledgeFolder));
+            using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+            string answer = await Task.Run(() => backend.CompleteAsync(AssistantPrompt.System,
+                AssistantPrompt.BuildUser(sample, knowledge.Search(AssistantPrompt.RecentText(sample))), cts.Token));
+            var insight = CallInsight.Parse(answer);
+            string top = insight.Fixes.Count > 0 ? $"first suggestion: \"{insight.Fixes[0].Title}\"" : "no fixes suggested";
+            string articles = knowledge.FileCount > 0 ? $" Read {knowledge.FileCount} help articles." : "";
+            ShowTryResult($"✓ Works: {backend.Name} answered in {watch.Elapsed.TotalSeconds:N0} s, {top}.{articles}", error: false);
+        }
+        catch (Exception ex) when (ex is AssistantException or InvalidOperationException or OperationCanceledException
+                                       or System.ComponentModel.Win32Exception or Anthropic.Exceptions.AnthropicException)
+        {
+            ShowTryResult("Didn't work: " + ex.Message, error: true);
+        }
+        finally
+        {
+            _tryAssistant.Enabled = true;
+        }
+    }
+
+    private void ShowTryResult(string text, bool error)
+    {
+        _tryResult.ForeColor = error ? Theme.Colors.Danger : SystemColors.GrayText;
+        _tryResult.Text = text;
+    }
+
+    private AssistantProvider SelectedProvider =>
+        _useOllama.Checked ? AssistantProvider.Ollama
+        : _useClaude.Checked ? AssistantProvider.Claude
+        : _useOpenAi.Checked ? AssistantProvider.OpenAi
+        : AssistantProvider.Local;
+
+    private void UpdateAssistantState()
+    {
+        bool on = _assistantEnabled.Checked;
+        foreach (var radio in new[] { _useLocal, _useOllama, _useClaude, _useOpenAi }) radio.Enabled = on;
+        _knowledgeFolder.Enabled = _knowledgeBrowse.Enabled = on;
+        var provider = SelectedProvider;
+        foreach (var (controls, p) in new[] { (_localControls, AssistantProvider.Local), (_ollamaControls, AssistantProvider.Ollama),
+                                              (_claudeControls, AssistantProvider.Claude), (_openAiControls, AssistantProvider.OpenAi) })
+            foreach (var control in controls) control.Visible = provider == p;
+
+        bool ready = _speech.IsReady(AssistantBackends.LocalModel);
+        bool onDisk = _speech.IsModelInstalled(AssistantBackends.LocalModel);
+        long needMB = (_speech.IsRuntimeInstalled ? 0 : SpeechAssets.RuntimeDownloadBytes / 1_000_000) + (onDisk ? 0 : AssistantBackends.LocalModel.SizeMB);
+        _localStatus.Text = ready ? "✓ Downloaded" : $"Not downloaded ({needMB:N0} MB)";
+        _localStatus.ForeColor = ready ? Color.ForestGreen : SystemColors.GrayText;
+        _localDownload.Visible = !ready;
+        _localRemove.Visible = onDisk;
+        _localRemove.Enabled = !_isTranscribing();
+
+        bool claudeSaved = CredentialStore.Exists(CredentialStore.ClaudeKey);
+        bool openAiSaved = CredentialStore.Exists(CredentialStore.OpenAiKey);
+        _claudeKey.PlaceholderText = claudeSaved ? "Saved (type to replace)" : "sk-ant-…";
+        _openAiKey.PlaceholderText = openAiSaved ? "Saved (type to replace)" : "sk-…";
+        _forgetClaudeKey.Visible = claudeSaved;
+        _forgetOpenAiKey.Visible = openAiSaved;
+    }
+
+    /// <summary>Typed keys go to Windows Credential Manager when the settings are saved.</summary>
+    private void SaveKeys()
+    {
+        foreach (var (box, target) in new[] { (_claudeKey, CredentialStore.ClaudeKey), (_openAiKey, CredentialStore.OpenAiKey) })
+        {
+            string key = box.Text.Trim();
+            if (key.Length == 0) continue;
+            CredentialStore.Write(target, key);
+            box.Clear();
+        }
+        UpdateAssistantState();
+    }
+
+    private void ForgetKey(string target, string name)
+    {
+        if (MessageBox.Show(this, $"Delete the saved {name} API key from this PC?", "Call assistant",
+                            MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+        CredentialStore.Delete(target);
+        UpdateAssistantState();
+    }
+
+    private void DownloadAssistantModel()
+    {
+        using var setup = new SpeechSetupForm(_speech, AssistantBackends.LocalModel, _icon);
+        setup.ShowDialog(this);
+        UpdateAssistantState();
+        UpdateModelStatus();
+    }
+
+    private void RemoveAssistantModel()
+    {
+        var model = AssistantBackends.LocalModel;
+        if (MessageBox.Show(this, $"Delete the {model.Name} assistant model ({model.SizeMB:N0} MB)? You can download it again later.",
+                            "Remove assistant model", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+        TryDelete(() => _speech.RemoveModel(model));
+        UpdateAssistantState();
+    }
+
+    private static ComboBox NewEditableCombo() => new()
+    {
+        DropDownStyle = ComboBoxStyle.DropDown,
+        Width = 300,
+        Anchor = AnchorStyles.Left,
+    };
+
     private TableLayoutPanel HotkeyTable(params (HotkeyAction Action, HotkeyBox Box)[] rows)
     {
         var table = new TableLayoutPanel
@@ -415,9 +673,9 @@ internal sealed class AppWindow : Form
         Margin = new Padding(indent, 2, 3, 2),
     };
 
-    private static FlowLayoutPanel Labelled(string text, Control control)
+    private static FlowLayoutPanel Labelled(string text, Control control, int indent = 20)
     {
-        var row = Row(20);
+        var row = Row(indent);
         row.Controls.Add(new Label { Text = text, AutoSize = true, MinimumSize = new Size(130, 0), Anchor = AnchorStyles.Left, Margin = new Padding(0, 6, 6, 0) });
         row.Controls.Add(control);
         return row;
@@ -502,6 +760,20 @@ internal sealed class AppWindow : Form
         _speakerRecognition.Checked = c.SpeakerRecognition;
         _bestAccuracy.Checked = c.BestAccuracy;
 
+        _assistantEnabled.Checked = c.AssistantEnabled;
+        _useLocal.Checked = c.AssistantProvider == AssistantProvider.Local;
+        _useOllama.Checked = c.AssistantProvider == AssistantProvider.Ollama;
+        _useClaude.Checked = c.AssistantProvider == AssistantProvider.Claude;
+        _useOpenAi.Checked = c.AssistantProvider == AssistantProvider.OpenAi;
+        _ollamaUrl.Text = c.OllamaUrl;
+        _ollamaModel.Text = c.OllamaModel;
+        _claudeModel.Text = c.ClaudeModel;
+        _openAiModel.Text = c.OpenAiModel;
+        _claudeKey.Clear();
+        _openAiKey.Clear();
+        _knowledgeFolder.Text = c.KnowledgeFolder;
+        UpdateAssistantState();
+
         _startWithWindows.Checked = startWithWindows;
         UpdateEnabledState();
         UpdatePrintScreenNote();
@@ -564,6 +836,13 @@ internal sealed class AppWindow : Form
         c.LiveDrafts = _liveDrafts.Checked;
         c.SpeakerRecognition = _speakerRecognition.Checked;
         c.BestAccuracy = _bestAccuracy.Checked;
+        c.AssistantEnabled = _assistantEnabled.Checked;
+        c.AssistantProvider = SelectedProvider;
+        c.OllamaUrl = _ollamaUrl.Text.Trim();
+        c.OllamaModel = _ollamaModel.Text.Trim();
+        c.ClaudeModel = _claudeModel.Text.Trim();
+        c.OpenAiModel = _openAiModel.Text.Trim();
+        c.KnowledgeFolder = _knowledgeFolder.Text.Trim();
         return c;
     }
 
@@ -576,6 +855,15 @@ internal sealed class AppWindow : Form
         var problems = _apply(next, _startWithWindows.Checked);
         if (problems.Count == 0)
         {
+            try
+            {
+                SaveKeys();
+            }
+            catch (IOException ex)
+            {
+                ShowStatus(ex.Message, error: true);
+                return false;
+            }
             _base = next.Clone(); // what's saved now; Revert and the unsaved-changes check compare against it
             _baseStartWithWindows = _startWithWindows.Checked;
             return true;
@@ -729,6 +1017,17 @@ internal sealed class AppWindow : Form
         _download.Click += (_, _) => DownloadModel();
         _remove.Click += (_, _) => RemoveModel();
         _removeAll.Click += (_, _) => RemoveAll();
+
+        _assistantEnabled.CheckedChanged += (_, _) => UpdateAssistantState();
+        foreach (var radio in new[] { _useLocal, _useOllama, _useClaude, _useOpenAi })
+            radio.CheckedChanged += (_, _) => { if (radio.Checked) { UpdateAssistantState(); ShowTryResult("", error: false); } };
+        _localDownload.Click += (_, _) => DownloadAssistantModel();
+        _localRemove.Click += (_, _) => RemoveAssistantModel();
+        _forgetClaudeKey.Click += (_, _) => ForgetKey(CredentialStore.ClaudeKey, "Anthropic");
+        _forgetOpenAiKey.Click += (_, _) => ForgetKey(CredentialStore.OpenAiKey, "OpenAI");
+        _knowledgeBrowse.Click += (_, _) => BrowseForFolder(_knowledgeFolder, "Folder with your help articles",
+            _knowledgeFolder.Text.Trim().Length > 0 ? _knowledgeFolder.Text.Trim() : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
+        _tryAssistant.Click += async (_, _) => await TryAssistantAsync();
 
         _recordingEnabled.CheckedChanged += (_, _) => UpdateEnabledState();
         _recordingBrowse.Click += (_, _) => BrowseForFolder(_recordingFolder, "Folder for screen recordings", Recording.RecordingFiles.ResolveFolder(_recordingFolder.Text));
