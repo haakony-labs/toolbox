@@ -1,0 +1,46 @@
+'use strict'
+// The practice recordings pan the agent left and the caller right. Split by silence,
+// measure the louder channel and pass real PCM to Whisper only as it plays.
+class PracticeStream {
+  constructor(buffer, emit) {
+    this.left = buffer.getChannelData(0)
+    this.right = buffer.getChannelData(1)
+    this.rate = buffer.sampleRate
+    this.emit = emit
+    this.offset = this.start = this.last = 0
+    this.leftEnergy = this.rightEnergy = 0
+    this.talking = false
+  }
+  advance(seconds) {
+    const end = Math.min(this.left.length, Math.floor(seconds * this.rate))
+    while (this.offset < end) {
+      const from = this.offset
+      this.offset = Math.min(from + 128, end)
+      let l = 0, r = 0
+      for (let i = from; i < this.offset; i++) {
+        l += this.left[i] ** 2
+        r += this.right[i] ** 2
+      }
+      if (Math.max(l,r) > 0.000025 * (this.offset - from)) {
+        if (!this.talking) this.start = Math.max(0, from - Math.round(this.rate * .16))
+        this.talking = true
+        this.last = this.offset
+        this.leftEnergy += l
+        this.rightEnergy += r
+      }
+      if (this.talking && (this.offset - this.last >= this.rate * 1.25 || this.offset - this.start >= this.rate * 12))
+        this.flush()
+    }
+  }
+  flush() {
+    if (!this.talking) return
+    const caller = this.rightEnergy > this.leftEnergy
+    const end = Math.min(this.offset, this.last + Math.round(.32 * this.rate))
+    const pcm = (caller ? this.right : this.left).slice(this.start,end)
+    this.talking = false
+    this.leftEnergy = this.rightEnergy = 0
+    if (pcm.length >= .3 * this.rate)
+      this.emit({ start:this.start / this.rate, speaker:caller ? 'Customer' : 'Wattn support', pcm })
+  }
+}
+if (typeof module !== 'undefined') module.exports = { PracticeStream }

@@ -1,0 +1,26 @@
+[Desktop Entry]
+Type=Application
+Name=Haakony Toolbox
+Comment=Manage snippets, screenshots, recordings and transcripts
+Exec=haakony-toolbox
+Icon=haakony-toolbox
+Terminal=false
+Categories=Utility;
+StartupWMClass=haakony-toolbox
+Actions=Clipboard;Screenshot;Record;Transcribe;
+
+[Desktop Action Clipboard]
+Name=Open clipboard
+Exec=haakony-toolbox --clipboard
+
+[Desktop Action Screenshot]
+Name=Take screenshot
+Exec=haakony-toolbox --screenshot
+
+[Desktop Action Record]
+Name=Start or stop recording
+Exec=haakony-toolbox --record
+
+[Desktop Action Transcribe]
+Name=Start or stop transcription
+Exec=haakony-toolbox --transcribe

@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: toolbox:; media-src 'self' blob: toolbox:; connect-src 'self' toolbox:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Haakony Toolbox</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="workspace.css">
+  <script src="ui.js" defer></script>
+  <script src="settings.js" defer></script>
+  <script src="library.js" defer></script>
+  <script src="inputs.js" defer></script>
+  <script src="editor.js" defer></script>
+  <script src="capture.js" defer></script>
+  <script src="speech.js" defer></script>
+  <script src="audio-worklet.js" defer></script>
+  <script src="conversation.js" defer></script>
+  <script src="practice-stream.js" defer></script>
+  <script src="practice.js" defer></script>
+</head>
+<body>
+<aside>
+  <header><img src="generated/icon.png" alt=""><div>Haakony<br><strong>Toolbox</strong></div></header>
+  <nav aria-label="Tools">
+    <button data-tab="clipboard" class="current"><svg viewBox="0 0 24 24"><path d="M8 5H5v16h14V5h-3M8 3h8v5H8zM9 12h6M9 16h4"/></svg>Clipboard</button>
+    <button data-tab="captures"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/></svg>Captures</button>
+    <button data-tab="transcripts"><svg viewBox="0 0 24 24"><path d="M3 10v4m4-9v14m5-16v18m5-14v10m4-7v4"/></svg>Transcripts</button>
+    <button data-tab="settings"><svg viewBox="0 0 24 24"><path d="M3 7h5m5 0h8M3 17h9m5 0h4"/><circle cx="10" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg>Settings</button>
+  </nav>
+  <div class="spacer"></div>
+  <button id="discardVideo" hidden>Discard recording</button>
+  <button id="pause" hidden>Pause recording</button>
+  <button id="stop" hidden>Stop</button>
+  <button id="quit">Quit Toolbox</button>
+  <div id="version"></div>
+</aside>
+<main>
+  <section id="clipboard">
+    <div class="line"><h1>Clipboard</h1><button id="quick">Quick picker</button><button id="add" class="primary">＋ New snippet</button></div>
+    <input type="search" id="search" placeholder="Search history and snippets" aria-label="Search history and snippets">
+    <div class="line"><h2>Recent copies</h2><button class="quiet" id="clear">Clear history</button></div>
+    <div id="copies" class="list"></div>
+    <div class="line"><h2>Snippets</h2><div class="tools"><button id="addFolder">New folder</button><button id="editFolder" hidden>Edit folder</button><select id="folders" aria-label="Filter by folder"></select></div></div>
+    <div id="folderStrip" aria-label="Move snippets or folders"></div>
+    <div id="snippets" class="list"></div>
+    <p id="pasteHelp"></p>
+  </section>
+  <section id="captures" hidden>
+    <div class="line"><h1>Captures</h1><button class="primary" id="shot">Take screenshot</button><button id="record">Record screen</button></div>
+    <div class="options">
+      <label><input type="checkbox" id="region"> Select region</label>
+      <label><input type="checkbox" id="mic"> Microphone</label>
+      <label><input type="checkbox" id="computer"> Computer sound</label>
+      <span class="spacer"></span><select id="fps" aria-label="Recording frame rate"><option value="15">15 fps</option><option value="30">30 fps</option><option value="60">60 fps</option></select>
+    </div>
+    <p id="recordHint">Toolbox minimizes during recording. Reopen it to pause or stop.</p>
+    <div id="editor" hidden>
+      <div class="tools">
+        <select id="tool" aria-label="Annotation tool">
+          <option>Select</option><option selected>Arrow</option><option>Box</option><option>Highlight</option><option>Step</option>
+          <option>Text</option><option>Blur</option><option>Redact</option><option>Crop</option>
+        </select>
+        <input id="color" type="color" aria-label="Annotation color" value="#f33d50">
+        <select id="width" aria-label="Stroke size"><option value="0.65">Thin</option><option value="1" selected>Medium</option><option value="1.7">Thick</option></select>
+        <button hidden id="removeMark">Delete</button><button id="undo">Undo</button><button id="redo">Redo</button>
+        <div class="spacer"></div>
+        <button id="copyImage">Copy</button><button id="saveImage" class="primary">Save PNG</button><button id="saveAs">Save as…</button><button id="closeEditor" aria-label="Close editor">×</button>
+      </div>
+      <p id="hint"></p>
+      <div class="stage"><canvas id="canvas"></canvas></div>
+    </div>
+    <div class="line"><h2>Saved captures</h2>
+      <select id="kind" aria-label="Filter captures"><option value="">All types</option><option value="png">Screenshots</option><option value="video">Videos</option><option value="gif">GIFs</option></select><button class="quiet folder" data-kind="Screenshot">Pictures ↗</button><button class="quiet folder" data-kind="Recording">Videos ↗</button></div>
+    <div id="media" class="gallery"></div>
+  </section>
+  <section id="transcripts" hidden>
+    <div class="callView">
+      <div class="line callTitle">
+        <h1>Transcripts</h1>
+        <button id="libraryLink" class="quiet" data-icon="folder">Saved transcripts</button>
+        <input type="file" id="audioFile" accept="audio/*,.weba" hidden>
+        <button id="openAudio" data-icon="open">Open audio</button>
+        <button id="demo" data-icon="headset">Sample calls</button>
+        <button id="newText" data-icon="plus">New</button>
+        <button class="primary" id="listen">Start transcription</button>
+      </div>
+      <div class="callTools">
+        <div class="status"><strong id="sessionState">Ready</strong><small id="speechInfo"></small></div>
+        <div class="inputs">
+          <label><input type="checkbox" id="speechMic" checked>Microphone</label>
+          <label><input type="checkbox" id="speechComputer">Computer</label>
+          <label><input type="checkbox" id="saveLive">Save text</label>
+          <label><input type="checkbox" id="saveAudio">Save audio</label>
+        </div>
+        <button id="setup" class="quiet gear" data-icon="settings" aria-label="Speech settings" title="Speech settings"></button>
+      </div>
+      <div id="practiceBar" hidden>
+        <div class="status"><strong id="practiceName"></strong><small id="practiceStatus" role="status"></small></div>
+        <button id="practicePause" disabled>Pause</button>
+        <progress id="practiceProgress" value="0" max="1" aria-label="Call position"></progress>
+        <span id="practiceTime"></span>
+        <audio id="practiceAudio" preload="auto"></audio>
+      </div>
+      <div id="workspace">
+        <div class="sheet transcript">
+          <div class="sheetTitle">
+            <h2 data-icon="wave">Transcript</h2>
+            <button id="editText" class="quiet" data-icon="edit">Edit</button>
+            <button id="copyText" data-icon="copy">Copy</button>
+            <button id="saveText" data-icon="save">Save</button>
+          </div>
+          <div id="player" hidden>
+            <div class="line"><strong id="recordingName"></strong><span id="recordingKind"></span><button class="quiet" id="rerun">Transcribe again</button></div>
+            <audio id="playback" controls preload="metadata"></audio>
+            <div id="chapters" hidden>
+              <button data-second="4">Bill</button><button data-second="31">Cabin</button>
+              <button data-second="48">Renewal</button><button data-second="57">Deadline</button>
+              <button data-second="">Full call</button>
+            </div>
+          </div>
+          <div class="scroll" id="conversation" hidden tabindex="0" aria-label="Speaker turns"></div>
+          <div id="welcome" class="intro">
+            <div class="illustration" data-icon="wave"></div><h2>Ready to transcribe</h2>
+            <p>Choose your microphone, computer audio or both, then start transcription. Audio and text stay on this device.</p>
+            <button id="example" data-icon="play">Try a sample recording</button>
+            <button id="pasteText" class="quiet">Paste a transcript</button>
+          </div>
+          <textarea id="text" hidden placeholder="Type or paste a transcript here…" aria-label="Transcript"></textarea>
+          <div id="draft" aria-live="polite"></div>
+          <div class="sheetFoot">
+            <small id="wordCount">0 words</small><button id="latest" hidden>Latest ↓</button>
+            <button class="quiet" id="copyLine" hidden>Copy line</button>
+            <button class="quiet" id="rename" disabled>Rename speaker</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="line" id="savedCalls"><h2>Saved transcripts</h2><button class="quiet folder" data-kind="Transcript" data-icon="folder">Open folder</button></div>
+    <input type="search" id="transcriptSearch" placeholder="Search saved transcripts by word, speaker or date" aria-label="Find a transcript">
+    <div class="list" id="texts"></div>
+  </section>
+  <section id="settings" hidden>
+    <div class="line"><h1>Settings</h1><small id="saveStatus" role="status">Changes save automatically</small></div>
+    <div class="options" id="settingsTabs" aria-label="Settings categories">
+      <button data-page="general" data-icon="settings">General</button>
+      <button data-page="shortcuts" data-icon="keys">Shortcuts</button>
+      <button data-page="clip" data-icon="clip">Clipboard</button>
+      <button data-page="capture" data-icon="camera">Captures</button>
+      <button data-page="speech" data-icon="wave">Speech</button>
+      <button data-page="storage" data-icon="folder">Storage</button>
+    </div>
+    <div id="generalPage">
+      <h2>Startup</h2>
+      <div class="list">
+        <label class="row"><span>Start at login<small id="loginHelp">Launch Toolbox when you sign in.</small></span><input id="login" type="checkbox"></label>
+        <label class="row"><span>Keep running when the window closes<small>Reopen from the tray, menu bar or launcher.</small></span><input id="background" type="checkbox"></label>
+      </div>
+    </div>
+    <div id="shortcutsPage" hidden>
+      <div class="line"><h2>Keyboard shortcuts</h2><button class="quiet" id="resetKeys">Reset shortcuts</button></div>
+      <div class="list">
+        <label class="row">Enable global shortcuts<input id="shortcuts" type="checkbox"></label>
+        <div id="keys"></div>
+      </div>
+      <p id="shortcutHelp"></p>
+      <h2>Same-app windows</h2>
+      <div class="list">
+        <div class="row"><span id="windowInfo"></span><button id="windowKeys" hidden>GNOME shortcuts</button></div>
+        <label class="row" id="minimizedRow">Include minimized windows<input type="checkbox" id="minimized"></label>
+      </div>
+    </div>
+    <div id="storagePage" hidden>
+      <h2>Local files</h2>
+      <div class="list">
+        <div class="row"><span>Default library<small id="root"></small></span><button id="changeFolder">Choose folder</button><button class="folder">Open ↗</button></div>
+        <div id="folderPaths"></div>
+        <div class="row"><span>Existing files stay where they are.</span><button id="resetPaths">Use default for all</button></div>
+        <div class="row">Preferences and snippets<button id="config">Open folder ↗</button></div>
+      </div>
+    </div>
+    <div id="clipPage" hidden>
+      <h2>History</h2>
+      <div class="list">
+        <label class="row"><span>Remember copies in memory<small>Starts with your current clipboard. Turning this off clears history.</small></span><input id="history" type="checkbox"></label>
+        <label class="row">Maximum copies<input id="capacity" type="number" min="5" max="30"></label>
+        <label class="row">Keep images<input id="keepImages" type="checkbox"></label>
+        <label class="row" id="centerRow">Center quick picker on the active display<input type="checkbox" id="center"></label>
+        <label class="row">Keep copied files<input id="keepFiles" type="checkbox"></label>
+        <div class="row" id="waylandRow" hidden><span>Background clipboard on Wayland<small id="portalStatus"></small></span><button id="portal">Connect</button></div>
+        <label class="row"><span>Paste after selecting in the quick picker<small id="pasteInfo"></small></span><input id="paste" type="checkbox"></label>
+      </div>
+      <p>History skips recognized private clipboard formats. Other sensitive text may appear.</p>
+    </div>
+    <div id="capturePage" hidden>
+      <h2>Screenshots and video</h2>
+      <div class="list">
+        <label class="row"><span>Save PNG on editor close<small>Applies when closing or replacing an unsaved screenshot in the editor.</small></span><input id="autoSave" type="checkbox"></label>
+        <label class="row"><span>Include mouse pointer<small>Some capture sources and desktop portals control this setting.</small></span><input id="cursor" type="checkbox" checked></label>
+        <label class="row"><span>Export MP4 after recording<small>Keep the original WebM and create an MP4 with FFmpeg.</small></span><input id="autoMp4" type="checkbox"></label>
+        <div class="row"><span>FFmpeg<small id="ffmpegStatus">Checking…</small></span><button id="checkTools">Check again</button></div>
+      </div>
+      <p>Choose the frame rate, sound and capture area on the Captures page.</p>
+    </div>
+    <div id="speechPage" hidden>
+      <div class="line"><h2>Transcription hardware</h2><button id="scanDevices">Refresh devices</button></div>
+      <div class="list" id="hardware">
+        <label class="row"><span>Processing device<small id="deviceDetail"></small></span>
+          <select id="computeDevice" aria-label="Processing device" disabled></select></label>
+        <label class="row"><span>CPU threads<small id="threadDetail"></small></span>
+          <select id="cpuThreads" aria-label="CPU threads" disabled></select></label>
+        <div class="row"><span id="npuStatus" class="badge">NPU</span><small id="npuDetail"></small></div>
+        <div class="row"><span id="testResult" role="status"></span><button id="testDevice" disabled>Test device</button></div>
+      </div>
+      <div class="line"><h2>Speech recognition</h2><span class="badge" id="speechReady"></span></div>
+      <div class="list">
+        <div class="row"><span>Whisper<small id="cliStatus"></small></span><button id="checkSpeech">Check again</button></div>
+        <label class="row">Spoken language<select id="language">
+        <option value="auto">Detect automatically</option><option value="no">Norwegian</option>
+        <option value="en">English</option><option value="sv">Swedish</option><option value="da">Danish</option>
+        <option value="de">German</option><option value="fr">French</option><option value="es">Spanish</option>
+      </select></label>
+        <div class="row"><span>Active model<small id="modelPath"></small></span><button id="model">Choose .bin file</button></div>
+        <div class="row"><select id="models" aria-label="Whisper model"></select><button id="forget" hidden>Remove</button><button class="primary" id="download">Download</button></div>
+        <div class="row" id="downloadRow" hidden><progress id="progress" max="100"></progress><button id="cancelDownload">Cancel</button></div>
+      </div>
+      <div class="line"><small id="spaceUsed"></small><button id="clearSpeech">Remove speech downloads</button></div>
+      <p>Downloads are verified locally. Choose a smaller model for speed or Turbo for Norwegian.</p>
+      <h2>During transcription</h2>
+      <div class="list">
+        <label class="row"><span>Live drafts<small>Show temporary words every two seconds. Only finished lines are saved.</small></span><input type="checkbox" id="drafts"></label>
+        <div class="row"><span>Tell speakers apart<small>WeSpeaker · 29 MB. Voice profiles stay in memory for this session.</small></span>
+          <button id="speakerModel">Download</button><button id="forgetSpeaker" hidden>Remove</button><input type="checkbox" id="speakers" aria-label="Tell speakers apart"></div>
+        <div class="row"><span>Best accuracy<small>Use slower Large v3 for finished lines. Stopping may take longer.</small></span>
+          <button id="largeModel">Download 1.08 GB</button><input type="checkbox" id="accuracy" aria-label="Best accuracy"></div>
+        <label class="row"><span>Save audio by default<small>Starts each new session with text and audio saving selected.</small></span><input type="checkbox" id="saveSound"></label>
+
+      </div>
+      <div class="line"><h2>Audio sources</h2><button id="refreshInputs">Find devices</button></div>
+      <div class="list">
+        <label class="row">Microphone<select id="microphone"><option value="">System default</option></select></label>
+        <label class="row">Computer sound<select id="output"></select></label>
+      </div>
+      <p id="soundInfo"></p>
+    </div>
+  </section>
+</main>
+<dialog id="practiceDialog" aria-labelledby="practiceHeading">
+  <div class="line"><h2 id="practiceHeading">Sample calls</h2><button id="closePractice" aria-label="Close sample calls">Close</button></div>
+  <p>Norwegian · Synthetic voices · Whisper transcribes the audio as you listen. Your microphone stays off.</p>
+  <div id="callChoices">
+    <button data-call="01-regning"><span data-icon="play"></span><span>Spot price on the bill<small>Norgespris and an unexpected charge</small></span><time>1:06</time></button>
+    <button data-call="02-hytte"><span data-icon="play"></span><span>A second meter<small>Cabin usage and the monthly limit</small></span><time>1:01</time></button>
+    <button data-call="03-faktura"><span data-icon="play"></span><span>Missing invoice<small>Finding the bill and setting up payment</small></span><time>1:02</time></button>
+    <button data-call="04-nyttaar"><span data-icon="play"></span><span>Renewal after New Year<small>Dates and a planned trip</small></span><time>1:00</time></button>
+  </div>
+  <p id="practiceModel"></p>
+  <button class="quiet" id="guided">Replay with a prepared transcript</button>
+</dialog>
+<dialog id="regionDialog">
+  <div class="line"><h2>Drag to select an area</h2><span id="dimensions"></span><button id="cancelRegion">Cancel</button><button class="primary" disabled id="useRegion">Use selection</button></div>
+  <canvas id="regionCanvas"></canvas>
+</dialog>
+<dialog id="previewDialog"><div id="preview"></div><button id="closePreview">Close</button></dialog>
+<dialog id="folderDialog">
+  <form id="folderForm"><h2 id="folderTitle">New folder</h2>
+    <label>Folder path<input id="folderPath" required maxlength="240" placeholder="Support / Replies"></label>
+    <p>Use a slash to nest folders. Renaming or moving a folder keeps its contents.</p>
+    <div class="tools"><button id="deleteFolder" type="button">Delete empty folder</button>
+      <button id="cancelFolder" type="button">Cancel</button><button class="primary">Save</button></div>
+  </form>
+</dialog>
+<dialog id="renameDialog"><form id="renameForm"><h2>Rename speaker</h2><label>Speaker<select id="speaker"></select></label><label>New name<input type="text" id="newName" maxlength="50" required pattern="[^:]+"></label><button class="primary">Rename all lines</button> <button type="button" id="cancelRename">Cancel</button></form></dialog>
+<dialog id="snippetDialog">
+  <form id="snippetForm">
+    <h2 id="snippetTitle">New snippet</h2>
+    <label>Name<input type="text" id="name" required maxlength="120"></label>
+    <label>Folder<input type="text" id="group" list="folderNames" placeholder="Work / Mail"></label>
+    <datalist id="folderNames"></datalist>
+    <label>Text<textarea id="body" required rows="6"></textarea></label>
+    <p>Use {date}, {time}, {date:yyyy-MM-dd}, {time:HH:mm} or {clipboard}. Automatic paste also supports {cursor}.</p>
+    <div class="line"><button type="button" id="delete">Delete</button><span class="spacer"></span><button type="button" id="cancel">Cancel</button><button class="primary">Save snippet</button></div>
+  </form>
+</dialog>
+<dialog id="picker"><h2>Choose what to capture</h2><div id="choices"></div><button id="cancelPick">Cancel</button></dialog>
+<dialog id="labelDialog"><form id="labelForm"><label>Annotation<textarea id="label" required rows="3"></textarea></label><button class="primary">Add text</button></form></dialog>
+<div role="status" id="toast" hidden></div>
+</body>
+</html>

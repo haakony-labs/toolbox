@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <link rel="stylesheet" href="style.css">
+  <title>Quick picker</title>
+  <script defer src="picker.js"></script>
+</head>
+<body class="quick">
+  <input type="search" placeholder="Search copies and snippets" aria-label="Search copies and snippets" autofocus>
+  <div class="switch"><button id="all">Recent</button><button id="tree">Snippets · Tab</button></div>
+  <div class="list"></div>
+  <footer>↑ ↓ Navigate · Enter to copy · Del to remove · Esc to close</footer>
+</body>
+</html>

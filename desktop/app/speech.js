@@ -1,0 +1,271 @@
+'use strict'
+const aliases = new Map()
+api.speechWarningEvent(notify)
+$('latest').onclick = () => {
+  const node = $('text').hidden ? $('conversation') : $('text')
+  node.scrollTo({ top: node.scrollHeight, behavior: 'smooth' })
+}
+$('text').onscroll = () => {
+  const text = $('text')
+  $('latest').hidden = text.scrollTop + text.clientHeight >= text.scrollHeight - 24
+}
+$('copyLine').onclick = async () => {
+  const text = $('text')
+  const line = text.value.slice(text.value.lastIndexOf('\n', text.selectionStart - 1) + 1).split('\n')[0]
+  if (line) { await api.copyText(line); notify('Line copied') }
+}
+let stopSpeech, savedTranscript = '', liveSession = false
+window.addEventListener('beforeunload', event => {
+  if (editor.dirty() || $('folderDialog').open || $('snippetDialog').open || $('text').value !== savedTranscript) {
+    event.preventDefault()
+    event.returnValue = false
+  }
+})
+
+function updateCount() {
+  const count = displayedText().replace(/^\[\d+:\d\d:\d\d\] [^:\n]{1,50}: /gm,'').match(/\S+/g)?.length || 0
+  renderConversation()
+  $('wordCount').textContent = count + ' words' + ($('text').value !== savedTranscript ? ' · Unsaved changes' : '')
+}
+function openTranscript(text, options = {}) {
+  if (activity) return notify('Finish the current session first.')
+  if ($('text').value !== savedTranscript && !confirm('Replace the unsaved transcript?')) return
+  resetConversation(options)
+  $('text').value = savedTranscript = text
+  $('text').scrollTop = 0
+  document.querySelector('main').scrollTop = 0
+  updateCount()
+  $('conversation').scrollTop = 0
+  return true
+}
+$('newText').onclick = () => openTranscript('')
+$('text').oninput = updateCount
+$('rename').onclick = () => {
+  const names = [...new Set(Array.from($('text').value.matchAll(/^\[\d+:\d\d:\d\d\] ([^:\n]{1,50}): /gm), m => m[1]))]
+  if (!names.length) return notify('No labelled speakers in this transcript.')
+  $('speaker').replaceChildren(...names.map(name => new Option(name,name)))
+  $('newName').value = ''
+  $('renameDialog').showModal()
+}
+$('cancelRename').onclick = () => $('renameDialog').close()
+$('renameForm').onsubmit = async e => {
+  e.preventDefault()
+  const name = $('newName').value.trim()
+  if (!name) return
+  const oldName = $('speaker').value
+  for (const [id, alias] of aliases) if (alias === oldName) aliases.set(id, name)
+  aliases.set(oldName, name)
+  $('text').value = $('text').value.replace(/^(\[\d+:\d\d:\d\d\] )([^:\n]{1,50}): /gm,
+    (all, time, old) => old === $('speaker').value ? time + name + ': ' : all)
+  $('renameDialog').close()
+  updateCount()
+  if (activity === 'transcribe' && liveSession && $('saveLive').checked) {
+    const saved = $('text').value
+    await api.replaceTranscript(saved)
+    savedTranscript = saved
+    updateCount()
+  }
+}
+function timecode(seconds) {
+  return [seconds / 3600, seconds / 60 % 60, seconds % 60].map(n => String(Math.floor(n)).padStart(2,'0')).join(':')
+}
+function echo(mic, system) {
+  const words = text => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []
+  const local = words(mic)
+  const remote = words(system)
+  let overlap = 0
+  for (const word of local) {
+    const index = remote.indexOf(word)
+    if (index !== -1) { overlap++; remote.splice(index, 1) }
+  }
+  return local.length >= 2 && overlap >= local.length * 0.6
+}
+
+// Record the same opted-in inputs that feed Whisper, with no playback through local speakers.
+async function keepAudio(sound, fail) {
+  const mix = sound.context.createMediaStreamDestination()
+  for (const {source} of sound.sources) source.connect(mix)
+  const recording = new MediaRecorder(mix.stream, { mimeType: 'audio/webm;codecs=opus' })
+  let writes = Promise.resolve()
+  recording.ondataavailable = event => {
+    if (event.data.size) writes = writes
+      .then(async () => api.appendAudio(new Uint8Array(await event.data.arrayBuffer())))
+      .catch(fail)
+  }
+  recording.onerror = e => fail(e.error)
+  await api.beginAudio()
+  const stopped = new Promise(resolve => { recording.onstop = resolve })
+  recording.start(1000)
+  return async () => {
+    if (recording.state !== 'inactive') recording.stop()
+    await stopped
+    await writes
+    release(mix.stream)
+  }
+}
+$('saveAudio').onchange = () => {
+  if ($('saveAudio').checked) {
+    $('saveLive').checked = true
+    notify('Audio and text will be saved for this session.')
+  }
+}
+$('saveLive').addEventListener('change', () => {
+  if (!$('saveLive').checked) $('saveAudio').checked = false
+})
+
+async function listen() {
+  if (activity === 'practice') return endPractice()
+  if (stopSpeech) return stopSpeech()
+  if (activity) return
+  if (!data.settings.model || !tools.speech) {
+    $('setup').click()
+    return notify('Check the speech runtime and choose a model first.')
+  }
+  if (!$('speechMic').checked && !$('speechComputer').checked) return notify('Choose at least one audio source.')
+  if (data.mac && $('speechComputer').checked && !data.settings.output &&
+      !confirm('Choose a screen to share system audio. Toolbox will immediately stop the video track and transcribe audio only.')) return
+  if ($('text').value && !confirm('Start a fresh transcript? This replaces the text in the editor.')) return
+  $('playback').pause()
+  setActivity('starting')
+  const saveAudio = $('saveAudio').checked
+  const live = $('saveLive').checked || saveAudio
+  let sound, finishAudio
+  function fail(err) {
+    failure(err)
+    stopSpeech?.()
+  }
+  try {
+    await api.speech()
+    sound = await inputs($('speechMic').checked, $('speechComputer').checked, fail, 16000)
+    const {context, sources} = sound
+    await context.audioWorklet.addModule('audio-worklet.js')
+    const header = 'Transcript ' + new Date().toLocaleString() + '\n\n'
+    if (live) await api.startText(header)
+    if (saveAudio) finishAudio = await keepAudio(sound, fail)
+    resetConversation()
+    $('text').value = header
+    savedTranscript = live ? header : ''
+    liveSession = true
+    updateCount()
+    let queue = Promise.resolve(), stopping = false, pending = 0, drafting = false, revision = 0
+    const node = new AudioWorkletNode(context, 'chunks', {
+      numberOfInputs: sources.length, channelCount: 1, channelCountMode: 'explicit',
+      processorOptions: { drafts: data.settings.drafts }
+    })
+    function clearDraft() {
+      revision++
+      $('draft').textContent = ''
+      if (drafting) api.cancelDraft()
+    }
+    async function recognize(samples, preview, version) {
+      const lines = {}
+      for (const [index, audio] of samples.entries()) {
+        if (preview && (stopping || revision !== version)) return {}
+        if (audio.length < 4000 || !audio.some(v => Math.abs(v) > 0.01)) continue
+        const line = (await api.speech(audio, preview)).trim().replace(/\s+/g, ' ')
+        if (line && !/^(thanks? for watching|thank you|takk for at du så på|please subscribe|\[silence\])[.! ]*$/i.test(line))
+          lines[sources[index].label] = { line, audio }
+      }
+      if (lines.Me && lines.Them && echo(lines.Me.line, lines.Them.line)) delete lines.Me
+      return lines
+    }
+    async function preview(samples, version) {
+      drafting = true
+      try {
+        const lines = await recognize(samples, true, version)
+        if (revision === version && !stopping) $('draft').textContent = Object.entries(lines)
+          .map(([side, {line}]) => (aliases.get(side) || side) + ' · ' + line).join('\n')
+      } finally { drafting = false }
+    }
+    async function processPair(start, samples) {
+      const lines = await recognize(samples, false)
+      const text = $('text')
+      for (const [side, {line, audio}] of Object.entries(lines)) {
+        const id = await api.identify(side, audio)
+        const position = text.scrollTop
+        const bottom = position + text.clientHeight >= text.scrollHeight - 24
+        const entry = '[' + timecode(start / 16000) + '] ' + (aliases.get(id) || id) + ': ' + line + '\n'
+        text.value += entry
+        text.scrollTop = bottom ? text.scrollHeight : position
+        if (live) { const saved = text.value; await api.addLine(entry); savedTranscript = saved }
+        updateCount()
+      }
+    }
+    function showQueue() {
+      const info = $('speechInfo')
+      if (!pending || (!stopping && pending < 2)) renderTools()
+      else info.textContent = (stopping ? 'Finishing' : 'Transcribing') + ' · ' + pending +
+        (pending === 1 ? ' phrase left' : ' phrases left')
+    }
+    let done
+    const flushed = new Promise(resolve => { done = resolve })
+    node.port.onmessage = ({ data: packet }) => {
+      if (!packet) return done()
+      const { samples, start, draft } = packet
+      if (draft) {
+        if (!stopping && !pending && !drafting) preview(samples, revision).catch(failure)
+        return
+      }
+      clearDraft()
+      queue = queue.then(() => processPair(start, samples)).catch(fail).finally(() => { pending--; showQueue() })
+      pending++
+      showQueue()
+      if (pending > 12) fail(Error('Whisper fell behind. Finishing with the audio collected so far.'))
+    }
+    sources.forEach(({source}, index) => source.connect(node, 0, index))
+    node.connect(context.destination)
+    stopSpeech = async () => {
+      if (stopping) return
+      stopping = true
+      $('rename').disabled = true
+      $('listen').disabled = $('stop').disabled = true
+      $('listen').textContent = 'Finishing…'
+      showQueue()
+      try {
+        clearDraft()
+        for (const {source} of sources) source.disconnect(node)
+        node.port.postMessage('flush')
+        await flushed
+        node.disconnect()
+        await finishAudio?.()
+        await sound.close()
+        await queue
+      } finally {
+        await api.finishText()
+        liveSession = false
+        $('saveAudio').checked = data.settings.saveSound
+        $('saveLive').checked = data.settings.saveLive || data.settings.saveSound
+        stopSpeech = null
+        $('stop').disabled = false
+        setActivity('')
+        renderConversation()
+        refreshLibrary()
+      }
+    }
+    setActivity('transcribe')
+  } catch (err) {
+    await finishAudio?.()
+    await sound?.close()
+    await api.finishText()
+    liveSession = false
+    setActivity('')
+    failure(err)
+  }
+}
+$('listen').onclick = listen
+$('copyText').onclick = async () => {
+  if (!$('text').value) return notify('The transcript is empty.')
+  await api.copyText(displayedText())
+  notify('Transcript copied')
+}
+$('saveText').onclick = async () => {
+  if (!$('text').value) return notify('The transcript is empty.')
+  if (!practiceExportable && savedTranscript === $('text').value) return notify('Already saved')
+  const text = $('text').value
+  await api.saveText(text)
+  practiceExportable = false
+  savedTranscript = text
+  updateCount()
+  notify('Transcript saved')
+  refreshLibrary()
+}

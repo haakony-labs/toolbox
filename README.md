@@ -1,5 +1,8 @@
 # Haakony Toolbox
 
+**Fedora and macOS** have a separate [desktop app](desktop/README.md) with Clipboard, Captures and
+local transcription. The call assistant, downloads and shortcuts described below apply to the original Windows app.
+
 A small Windows tray app that adds the things Windows should have had all along:
 
 - **Switch between windows of the same app** with <kbd>Alt</kbd>+<kbd>|</kbd>, the way <kbd>Cmd</kbd>+<kbd>`</kbd> works on macOS.

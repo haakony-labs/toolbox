@@ -1,0 +1,12 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos, arm64-macos ]
+install-name: '@loader_path/libwhisper.dylib'
+exports:
+  - targets: [ x86_64-macos, arm64-macos ]
+    symbols: [ _ggml_backend_dev_count, _ggml_backend_dev_get, _ggml_backend_dev_get_props,
+               _whisper_log_set, _whisper_context_default_params, _whisper_free,
+               _whisper_init_with_params, _whisper_init_from_file_with_params,
+               _whisper_full_default_params, _whisper_full, _whisper_full_n_segments,
+               _whisper_full_get_segment_text ]
+...

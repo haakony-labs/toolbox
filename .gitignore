@@ -3,3 +3,13 @@ obj/
 .vs/
 *.user
 TestResults/
+
+# Fedora and macOS
+desktop/node_modules/
+desktop/dist/
+desktop/app/generated/
+
+# Local service credentials
+.env
+.env.*
+!.env.example
