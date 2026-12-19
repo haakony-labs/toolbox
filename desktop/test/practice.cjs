@@ -79,6 +79,10 @@ app.once('browser-window-created', (_,win) => {
       assert.equal(await js("$('toast').textContent"),'Transcript saved')
       await js("$('newText').click()")
       assert.ok(await js("!displayedText() && !timeline.children.length"))
+      // The finished sample call stays in the conversation list.
+      assert.equal(await js("calls.length"), 2)
+      await js("[...document.querySelectorAll('.callTab')].at(-1).querySelector('button').click()")
+      assert.equal(await js("timeline.children.length"), count)
       console.log('Local sample call passed with',count,'turns, no network or microphone')
       app.exit(0)
     } catch(error) { console.error(error); app.exit(1) }

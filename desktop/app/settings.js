@@ -1,6 +1,6 @@
 'use strict'
 const fields = ['cursor','center','minimized','history', 'capacity', 'background', 'shortcuts', 'language', 'drafts', 'speakers', 'accuracy', 'saveSound',
-  'login','keepImages','keepFiles','paste','fps','microphone','output','autoSave','autoMp4','saveLive']
+  'login','keepImages','keepFiles','paste','fps','microphone','output','autoSave','autoMp4','saveLive','splitAfter']
 const keyNames = { nextWindow: 'Next window of this app', previousWindow: 'Previous window of this app', clipboard: 'Quick picker', screenshot: 'Take screenshot', record: 'Record screen', transcribe: 'Transcribe' }
 let tools = {}, binding, lastSound
 
@@ -298,6 +298,7 @@ function renderSettings() {
   $('accuracy').disabled = !!activity || !large
   $('models').onchange()
   renderTools()
+  renderHelpdeskSettings()
 }
 $('models').onchange = () => {
   const cached = data.models.find(m => m.id === $('models').value)?.cached

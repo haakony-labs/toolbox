@@ -105,8 +105,18 @@ int main(int argc, char **argv) try {
     options.print_realtime = options.print_progress = options.print_timestamps = options.print_special = false;
     puts("READY");
     fflush(stdout);
+    // A count of 0xFFFFFFFF starts a prompt frame: uint32 byte length, then UTF-8 glossary text.
+    std::string prompt;
     uint32_t n;
     while (fread(&n, sizeof(n), 1, stdin) == 1) {
+        if (n == 0xFFFFFFFFu) {
+            uint32_t bytes;
+            if (fread(&bytes, sizeof(bytes), 1, stdin) != 1 || bytes > 4096) return 6;
+            prompt.assign(bytes, '\0');
+            if (bytes && fread(prompt.data(), 1, bytes, stdin) != bytes) return 6;
+            options.initial_prompt = prompt.empty() ? nullptr : prompt.c_str();
+            continue;
+        }
         if (!n || n > 30 * 16000) return 6;
         std::vector<float> samples(n);
         if (fread(samples.data(), sizeof(float), n, stdin) != n) return 6;

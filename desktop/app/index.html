@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="workspace.css">
   <script src="ui.js" defer></script>
   <script src="settings.js" defer></script>
+  <script src="helpdesk.js" defer></script>
   <script src="library.js" defer></script>
   <script src="inputs.js" defer></script>
   <script src="editor.js" defer></script>
@@ -15,6 +16,7 @@
   <script src="speech.js" defer></script>
   <script src="audio-worklet.js" defer></script>
   <script src="conversation.js" defer></script>
+  <script src="calls.js" defer></script>
   <script src="practice-stream.js" defer></script>
   <script src="practice.js" defer></script>
 </head>
@@ -27,6 +29,7 @@
     <button data-tab="transcripts"><svg viewBox="0 0 24 24"><path d="M3 10v4m4-9v14m5-16v18m5-14v10m4-7v4"/></svg>Transcripts</button>
     <button data-tab="settings"><svg viewBox="0 0 24 24"><path d="M3 7h5m5 0h8M3 17h9m5 0h4"/><circle cx="10" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg>Settings</button>
   </nav>
+  <div id="callList"><h2>Conversations</h2><div id="calls" role="list" aria-label="Conversations"></div></div>
   <div class="spacer"></div>
   <button id="discardVideo" hidden>Discard recording</button>
   <button id="pause" hidden>Pause recording</button>
@@ -86,6 +89,8 @@
       </div>
       <div class="callTools">
         <div class="status"><strong id="sessionState">Ready</strong><small id="speechInfo"></small></div>
+        <span id="helpdeskChip" class="linkChip" data-state="off">HelpDesk: av</span>
+        <span id="phoneChip" class="linkChip" hidden></span>
         <div class="inputs">
           <label><input type="checkbox" id="speechMic" checked>Microphone</label>
           <label><input type="checkbox" id="speechComputer">Computer</label>
@@ -133,6 +138,17 @@
             <button class="quiet" id="rename" disabled>Rename speaker</button>
           </div>
         </div>
+        <div class="sheet" id="helpdeskPanel" hidden aria-label="HelpDesk">
+          <div class="sheetTitle"><h2 data-icon="headset">HelpDesk</h2></div>
+          <div class="panelBody">
+            <div><small>Link</small><strong id="helpdeskState"></strong></div>
+            <div><small>Samtale</small><code id="helpdeskCall"></code></div>
+            <button id="helpdeskOpen" class="primary" disabled>Åpne i HelpDesk</button>
+            <label class="pauseRow"><input type="checkbox" id="pauseAI" disabled> Pause AI</label>
+            <p id="helpdeskPaused" class="paused" hidden>New lines are shown in HelpDesk but not sent to the model.</p>
+            <p>Answers, solutions and chat are in HelpDesk. Only text is sent, never audio.</p>
+          </div>
+        </div>
       </div>
     </div>
     <div class="line" id="savedCalls"><h2>Saved transcripts</h2><button class="quiet folder" data-kind="Transcript" data-icon="folder">Open folder</button></div>
@@ -147,6 +163,7 @@
       <button data-page="clip" data-icon="clip">Clipboard</button>
       <button data-page="capture" data-icon="camera">Captures</button>
       <button data-page="speech" data-icon="wave">Speech</button>
+      <button data-page="helpdesk" data-icon="headset">HelpDesk</button>
       <button data-page="storage" data-icon="folder">Storage</button>
     </div>
     <div id="generalPage">
@@ -232,6 +249,8 @@
           <button id="speakerModel">Download</button><button id="forgetSpeaker" hidden>Remove</button><input type="checkbox" id="speakers" aria-label="Tell speakers apart"></div>
         <div class="row"><span>Best accuracy<small>Use slower Large v3 for finished lines. Stopping may take longer.</small></span>
           <button id="largeModel">Download 1.08 GB</button><input type="checkbox" id="accuracy" aria-label="Best accuracy"></div>
+        <label class="row"><span>New conversation after a pause<small>Starts the next conversation, and the next HelpDesk call, when nobody has spoken for this long.</small></span>
+          <select id="splitAfter"><option value="0">Off</option><option value="30">30 seconds</option><option value="60">1 minute</option><option value="120">2 minutes</option><option value="300">5 minutes</option></select></label>
         <label class="row"><span>Save audio by default<small>Starts each new session with text and audio saving selected.</small></span><input type="checkbox" id="saveSound"></label>
 
       </div>
@@ -239,8 +258,25 @@
       <div class="list">
         <label class="row">Microphone<select id="microphone"><option value="">System default</option></select></label>
         <label class="row">Computer sound<select id="output"></select></label>
+        <div class="row" id="phoneRow"><span>Phone device<small id="phoneInfo"></small></span>
+          <select id="phoneDevice" aria-label="Phone device"><option value="">None</option></select><button id="findPhones">Find</button></div>
       </div>
       <p id="soundInfo"></p>
+      <p>A phone device is the headset or USB phone the call plays through. Its input becomes the agent and its output the caller.</p>
+    </div>
+    <div id="helpdeskPage" hidden>
+      <h2>HelpDesk link</h2>
+      <div class="list">
+        <label class="row"><span>Send calls to HelpDesk<small>While on, transcript text and call details go to the server below. Audio is never sent.</small></span><input id="helpdeskEnabled" type="checkbox"></label>
+        <label class="row"><span>Server address</span><input id="helpdeskUrl" type="url" placeholder="wss://helpdesk.example/ws/toolbox" spellcheck="false" autocomplete="off"></label>
+        <p id="helpdeskWarning" class="warning" hidden></p>
+        <label class="row"><span>Agent id</span><input id="helpdeskAgent" placeholder="kari" spellcheck="false" autocomplete="off" maxlength="64"></label>
+        <div class="row"><span>Agent token<small id="helpdeskTokenState"></small></span>
+          <input id="helpdeskToken" type="password" autocomplete="off" placeholder="Paste token" aria-label="Agent token"><button id="helpdeskSaveToken">Save</button><button id="helpdeskForget" hidden>Forget</button></div>
+        <div class="row"><span id="helpdeskTestResult" role="status">Test uses the address, agent id and token above.</span><button id="helpdeskTest">Test connection</button></div>
+        <div class="row"><span>Status<small id="helpdeskStatus"></small></span></div>
+      </div>
+      <p>Sent: call start and end, live drafts, finished lines with channel, speaker and times, speaker renames and Pause AI. Never sent: audio, files, API keys or the caller's number.</p>
     </div>
   </section>
 </main>

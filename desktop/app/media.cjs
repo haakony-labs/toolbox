@@ -27,7 +27,7 @@ function wav(samples) {
   return bytes
 }
 
-async function transcribe(model, language, samples, signal, threads = defaultThreads) {
+async function transcribe(model, language, samples, signal, threads = defaultThreads, prompt = '') {
   if (!model || !fs.existsSync(model)) throw Error('Download or choose a Whisper model in Settings first.')
   if (!samples) {
     await run(cli, ['--help'], { timeout: 10000 }).catch(() => {
@@ -37,7 +37,8 @@ async function transcribe(model, language, samples, signal, threads = defaultThr
   }
   if (!(samples instanceof Float32Array) || samples.length > 16000 * 30) throw Error('Invalid audio chunk.')
   // The unused output prefix prevents newer whisper-cli versions treating stdin as an output file.
-  const job = run(cli, ['-m', model, '-l', language, '-t', String(threads), '-ng', '-np', '-nt', '-of', '/dev/null', '-f', '-'],
+  const job = run(cli, ['-m', model, '-l', language, '-t', String(threads), '-ng', '-np', '-nt', '-of', '/dev/null',
+    ...(prompt ? ['--prompt', prompt] : []), '-f', '-'],
     { timeout: 120000, signal })
   job.child.stdin.on('error', () => {}) // Early termination is reported by execFile.
   job.child.stdin.end(wav(samples))

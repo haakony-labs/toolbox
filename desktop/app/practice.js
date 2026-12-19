@@ -47,6 +47,8 @@ function enqueuePractice(session, { start, speaker, pcm }) {
     const line = (await api.speech(pcm)).trim().replace(/\s+/g,' ')
     if (!line) return
     const name = aliases.get(speaker) || speaker
+    helpdeskFinal(speaker === 'Customer' ? 'Them' : 'Me', name, start, start + pcm.length / 16000, line)
+    helpdeskPhraseDone()
     $('text').value += '[' + timecode(start) + '] ' + name + ': ' + line + '\n'
     if (!aliases.size) savedTranscript = $('text').value
     updateCount()
@@ -63,7 +65,6 @@ async function startPractice(id, name) {
     $('setup').click()
     return notify('Choose a multilingual Whisper model first.')
   }
-  if ($('text').value !== savedTranscript && !confirm('Replace the unsaved transcript?')) return
   const session = practice = { pending: 0, queue: Promise.resolve() }
   tab('transcripts')
   setActivity('practice')
@@ -79,10 +80,11 @@ async function startPractice(id, name) {
     const offline = new OfflineAudioContext(2,1,16000)
     const buffer = await offline.decodeAudioData(bytes)
     session.stream = new PracticeStream(buffer, turn => enqueuePractice(session, turn))
-    resetConversation()
-    $('text').value = savedTranscript = ''
+    session.call = beginConversation('Sample · ' + name)
+    session.call.live = true
     liveSession = true
     updateCount()
+    helpdeskStart(['Me', 'Them'], 'Sample call · ' + name)
     practiceAudio.src = session.url
     await practiceAudio.play()
     session.timer = setInterval(updatePractice, 100)
@@ -109,8 +111,10 @@ async function endPractice() {
     }
     updatePractice()
     await session.queue
+    helpdeskEnd()
     await api.finishText()
   } finally {
+    if (session.call) session.call.live = false
     if (session.stream) liveSession = false
     if (session.url) URL.revokeObjectURL(session.url)
     practiceAudio.removeAttribute('src')

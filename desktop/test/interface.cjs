@@ -48,7 +48,7 @@ app.once('browser-window-created', (_,win) => {
       assert.ok(!(await js("Object.keys(api)")).some(name => removed.test(name)))
       assert.ok(!(await js("[...document.querySelectorAll('[id]')].map(el=>el.id)")).some(name=>removed.test(name)))
       assert.deepEqual(await js("[...document.querySelectorAll('#settingsTabs button')].map(e=>e.dataset.page)"),
-        ['general','shortcuts','clip','capture','speech','storage'])
+        ['general','shortcuts','clip','capture','speech','helpdesk','storage'])
       await js("tab('settings'); page('speech'); $('language').value='en'; saveSettings()")
       const saved = JSON.parse(fs.readFileSync(config, 'utf8'))
       assert.equal(saved.language,'en')

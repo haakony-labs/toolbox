@@ -16,7 +16,6 @@ function renderSession() {
 function resetConversation({ title, url, demo, file } = {}) {
   aliases.clear()
   callAudio.pause()
-  if (recordedFile) URL.revokeObjectURL(callAudio.src)
   recordedFile = file
   practiceExportable = activity === 'practice'
   bundledTranscript = !!demo && !importing
@@ -205,7 +204,6 @@ async function importCall(file) {
     return notify('Choose a Whisper model to transcribe audio.')
   }
   if (file && file.size > 128 * 1024 * 1024) return notify('Choose an audio clip under 128 MB.')
-  if ($('text').value !== savedTranscript && !confirm('Replace the unsaved transcript?')) return
   importing = true
   setActivity('import')
   callAudio.pause()
@@ -220,9 +218,8 @@ async function importCall(file) {
     }
     await api.speech()
     if (!importing) return
-    resetConversation(file ? { title:file.name, file, url:URL.createObjectURL(file) } :
+    beginConversation(file ? file.name : 'Wattn · Norgespris', file ? { title:file.name, file, url:URL.createObjectURL(file) } :
       { title:'Wattn · Norgespris', url:'samples/wattn/call.wav', demo:true })
-    $('text').value = savedTranscript = ''
     updateCount()
     for (const { start, samples:[samples] } of audioPhrases(audio)) {
       if (!importing) break

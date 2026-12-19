@@ -141,6 +141,14 @@ function worker(device, model, language, threads, cache, testing) {
   let queue = ready
   return {
     ready, stop,
+    // Glossary text for Whisper's initial prompt, applied from the next phrase on.
+    prompt(text) {
+      const bytes = Buffer.from(text, 'utf8')
+      const header = Buffer.alloc(8)
+      header.writeUInt32LE(0xFFFFFFFF)
+      header.writeUInt32LE(bytes.length, 4)
+      queue = queue.then(() => { if (!stopped) child.stdin.write(Buffer.concat([header, bytes])) }).catch(() => {})
+    },
     run(samples, signal) {
       const job = queue.then(async () => {
         if (signal?.aborted) return ''
@@ -165,8 +173,13 @@ function session(settings, inventory, cache, warn) {
   let stopped = false
   const failed = new Set()
   const language = settings.language
+  let prompt = ''
   return {
     get stopped() { return stopped },
+    setPrompt(text) {
+      prompt = String(text || '').slice(0, 1000)
+      for (const processor of workers.values()) processor.prompt(prompt)
+    },
     async run(model, samples, signal) {
       if (stopped) throw Error('Transcription finished.')
       if (!model || !fs.existsSync(model)) throw Error('Download or choose a Whisper model in Settings first.')
@@ -176,7 +189,10 @@ function session(settings, inventory, cache, warn) {
       if (!failed.has(model) && (current.kind !== 'cpu' || fallback)) {
         try {
           if (fallback) throw Error('Selected processor unavailable for ' + path.basename(model) + '.')
-          if (!workers.has(model)) workers.set(model, worker(current, model, language, threads, cache, !warn))
+          if (!workers.has(model)) {
+            workers.set(model, worker(current, model, language, threads, cache, !warn))
+            if (prompt) workers.get(model).prompt(prompt)
+          }
           const processor = workers.get(model)
           await processor.ready
           return samples ? await processor.run(samples, signal) : undefined
@@ -187,7 +203,7 @@ function session(settings, inventory, cache, warn) {
           warn(error.message + ' Using CPU for this model.', model)
         }
       }
-      return transcribe(model, language, samples, signal || lifetime.signal, threads)
+      return transcribe(model, language, samples, signal || lifetime.signal, threads, prompt)
     },
     stop() {
       stopped = true

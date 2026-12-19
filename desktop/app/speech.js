@@ -14,9 +14,9 @@ $('copyLine').onclick = async () => {
   const line = text.value.slice(text.value.lastIndexOf('\n', text.selectionStart - 1) + 1).split('\n')[0]
   if (line) { await api.copyText(line); notify('Line copied') }
 }
-let stopSpeech, savedTranscript = '', liveSession = false
+let stopSpeech, splitSpeech, savedTranscript = '', liveSession = false
 window.addEventListener('beforeunload', event => {
-  if (editor.dirty() || $('folderDialog').open || $('snippetDialog').open || $('text').value !== savedTranscript) {
+  if (editor.dirty() || $('folderDialog').open || $('snippetDialog').open || unsavedCalls().length) {
     event.preventDefault()
     event.returnValue = false
   }
@@ -25,12 +25,12 @@ window.addEventListener('beforeunload', event => {
 function updateCount() {
   const count = displayedText().replace(/^\[\d+:\d\d:\d\d\] [^:\n]{1,50}: /gm,'').match(/\S+/g)?.length || 0
   renderConversation()
+  renderCalls()
   $('wordCount').textContent = count + ' words' + ($('text').value !== savedTranscript ? ' · Unsaved changes' : '')
 }
 function openTranscript(text, options = {}) {
   if (activity) return notify('Finish the current session first.')
-  if ($('text').value !== savedTranscript && !confirm('Replace the unsaved transcript?')) return
-  resetConversation(options)
+  beginConversation(options.title || 'New transcript', options)
   $('text').value = savedTranscript = text
   $('text').scrollTop = 0
   document.querySelector('main').scrollTop = 0
@@ -38,7 +38,8 @@ function openTranscript(text, options = {}) {
   $('conversation').scrollTop = 0
   return true
 }
-$('newText').onclick = () => openTranscript('')
+// During a live session New starts the next call without stopping transcription.
+$('newText').onclick = () => activity === 'transcribe' ? splitSpeech?.() : openTranscript('')
 $('text').oninput = updateCount
 $('rename').onclick = () => {
   const names = [...new Set(Array.from($('text').value.matchAll(/^\[\d+:\d\d:\d\d\] ([^:\n]{1,50}): /gm), m => m[1]))]
@@ -53,6 +54,7 @@ $('renameForm').onsubmit = async e => {
   const name = $('newName').value.trim()
   if (!name) return
   const oldName = $('speaker').value
+  if (activity === 'transcribe' || activity === 'practice') helpdeskRename(oldName, name)
   for (const [id, alias] of aliases) if (alias === oldName) aliases.set(id, name)
   aliases.set(oldName, name)
   $('text').value = $('text').value.replace(/^(\[\d+:\d\d:\d\d\] )([^:\n]{1,50}): /gm,
@@ -121,33 +123,64 @@ async function listen() {
     $('setup').click()
     return notify('Check the speech runtime and choose a model first.')
   }
-  if (!$('speechMic').checked && !$('speechComputer').checked) return notify('Choose at least one audio source.')
-  if (data.mac && $('speechComputer').checked && !data.settings.output &&
+  const phone = !data.mac && data.settings.phone
+  if (!phone && !$('speechMic').checked && !$('speechComputer').checked) return notify('Choose at least one audio source.')
+  if (!phone && data.mac && $('speechComputer').checked && !data.settings.output &&
       !confirm('Choose a screen to share system audio. Toolbox will immediately stop the video track and transcribe audio only.')) return
-  if ($('text').value && !confirm('Start a fresh transcript? This replaces the text in the editor.')) return
   $('playback').pause()
   setActivity('starting')
   const saveAudio = $('saveAudio').checked
   const live = $('saveLive').checked || saveAudio
-  let sound, finishAudio
+  let sound, finishAudio, call
   function fail(err) {
     failure(err)
     stopSpeech?.()
   }
   try {
     await api.speech()
-    sound = await inputs($('speechMic').checked, $('speechComputer').checked, fail, 16000)
+    sound = phone ? await inputs(true, true, fail, 16000, undefined, phone)
+      : await inputs($('speechMic').checked, $('speechComputer').checked, fail, 16000)
     const {context, sources} = sound
     await context.audioWorklet.addModule('audio-worklet.js')
-    const header = 'Transcript ' + new Date().toLocaleString() + '\n\n'
+    const heading = () => 'Transcript ' + new Date().toLocaleString() + '\n\n'
+    let header = heading()
     if (live) await api.startText(header)
     if (saveAudio) finishAudio = await keepAudio(sound, fail)
-    resetConversation()
+    const title = phone ? 'Call' : 'Live transcript'
+    call = beginConversation(title)
+    call.live = true
     $('text').value = header
     savedTranscript = live ? header : ''
     liveSession = true
     updateCount()
+    const device = phone ? phone.label : sources.map(s => s.label === 'Me' ? 'Microphone' : 'Computer sound').join(' + ')
+    helpdeskStart(sources.map(s => s.label), device)
     let queue = Promise.resolve(), stopping = false, pending = 0, drafting = false, revision = 0
+    // Times are counted from the start of the current conversation; a new call restarts them.
+    let callStart = 0, heard = 0, lastLineEnd = null
+    async function nextCall(at) {
+      helpdeskEnd()
+      await finishAudio?.()
+      finishAudio = null
+      header = heading()
+      if (live) await api.splitText(header)
+      if (saveAudio) finishAudio = await keepAudio(sound, fail)
+      call.live = false
+      call = beginConversation(title)
+      call.live = true
+      $('text').value = header
+      savedTranscript = live ? header : ''
+      callStart = at
+      lastLineEnd = null
+      updateCount()
+      renderCalls()
+      helpdeskStart(sources.map(s => s.label), device)
+    }
+    splitSpeech = () => {
+      if (stopping) return
+      queue = queue.then(() => nextCall(heard)).catch(fail)
+      notify('New conversation started')
+    }
     const node = new AudioWorkletNode(context, 'chunks', {
       numberOfInputs: sources.length, channelCount: 1, channelCountMode: 'explicit',
       processorOptions: { drafts: data.settings.drafts }
@@ -173,23 +206,31 @@ async function listen() {
       drafting = true
       try {
         const lines = await recognize(samples, true, version)
-        if (revision === version && !stopping) $('draft').textContent = Object.entries(lines)
+        if (revision !== version || stopping) return
+        $('draft').textContent = Object.entries(lines)
           .map(([side, {line}]) => (aliases.get(side) || side) + ' · ' + line).join('\n')
+        for (const [side, {line}] of Object.entries(lines)) helpdeskDraft(side, line)
       } finally { drafting = false }
     }
     async function processPair(start, samples) {
       const lines = await recognize(samples, false)
+      const pause = data.settings.splitAfter
+      if (pause && lastLineEnd !== null && Object.keys(lines).length && (start - lastLineEnd) / 16000 >= pause)
+        await nextCall(start)
       const text = $('text')
       for (const [side, {line, audio}] of Object.entries(lines)) {
         const id = await api.identify(side, audio)
         const position = text.scrollTop
         const bottom = position + text.clientHeight >= text.scrollHeight - 24
-        const entry = '[' + timecode(start / 16000) + '] ' + (aliases.get(id) || id) + ': ' + line + '\n'
+        const entry = '[' + timecode((start - callStart) / 16000) + '] ' + (aliases.get(id) || id) + ': ' + line + '\n'
         text.value += entry
         text.scrollTop = bottom ? text.scrollHeight : position
+        helpdeskFinal(side, aliases.get(id) || id, (start - callStart) / 16000, (start + audio.length - callStart) / 16000, line)
+        lastLineEnd = start + audio.length
         if (live) { const saved = text.value; await api.addLine(entry); savedTranscript = saved }
         updateCount()
       }
+      helpdeskPhraseDone()
     }
     function showQueue() {
       const info = $('speechInfo')
@@ -202,6 +243,7 @@ async function listen() {
     node.port.onmessage = ({ data: packet }) => {
       if (!packet) return done()
       const { samples, start, draft } = packet
+      heard = Math.max(heard, start + samples[0].length)
       if (draft) {
         if (!stopping && !pending && !drafting) preview(samples, revision).catch(failure)
         return
@@ -231,7 +273,11 @@ async function listen() {
         await sound.close()
         await queue
       } finally {
+        helpdeskEnd()
         await api.finishText()
+        call.live = false
+        splitSpeech = null
+        renderCalls()
         liveSession = false
         $('saveAudio').checked = data.settings.saveSound
         $('saveLive').checked = data.settings.saveLive || data.settings.saveSound
@@ -244,6 +290,9 @@ async function listen() {
     }
     setActivity('transcribe')
   } catch (err) {
+    helpdeskEnd()
+    if (call) call.live = false
+    splitSpeech = null
     await finishAudio?.()
     await sound?.close()
     await api.finishText()

@@ -32,6 +32,8 @@ function button(label, click) {
 function tab(id) {
   for (const section of document.querySelectorAll('main section')) section.hidden = section.id !== id
   for (const item of document.querySelectorAll('nav button')) item.classList.toggle('current', item.dataset.tab === id)
+  // Transcripts trades the menu labels for the conversation list; the icons still switch pages.
+  document.body.classList.toggle('callsMode', id === 'transcripts')
   document.querySelector('main').scrollTop = 0
   if (id !== 'transcripts') {
     $('playback').pause()
@@ -50,7 +52,7 @@ function setActivity(name) {
   clearInterval(clockTimer)
   $('stop').hidden = !name || name === 'starting'
   $('shot').disabled = !!name
-  for (const id of ['mic','computer','speechMic','speechComputer','region','fps','saveLive','saveAudio','newText','clearSpeech','saveSound','language','drafts','speakerModel','largeModel','forgetSpeaker','model','download','forget']) $(id).disabled = !!name
+  for (const id of ['mic','computer','speechMic','speechComputer','region','fps','saveLive','saveAudio','clearSpeech','splitAfter','saveSound','language','drafts','speakerModel','largeModel','forgetSpeaker','model','download','forget','phoneDevice','findPhones']) $(id).disabled = !!name
   $('speakers').disabled = !!name || !data.speakerReady
   $('accuracy').disabled = !!name || !data.models.some(m => m.id === 'large-v3-q5_0' && m.cached)
   $('record').disabled = !!name && name !== 'record'
@@ -66,6 +68,9 @@ function setActivity(name) {
   }
   for (const id of ['editText','demo','example','openAudio','rerun','pasteText','saveText'])
     $(id).disabled = !!name
+  $('newText').disabled = !!name && name !== 'transcribe'
+  $('newText').title = name === 'transcribe' ? 'Start the next conversation without stopping' : ''
+  renderCalls()
   renderSession()
   if (!name || name === 'starting') return
   const start = Date.now()
@@ -166,7 +171,11 @@ function action(name) {
   $(name === 'transcribe' ? 'listen' : name === 'record' ? 'record' : 'shot').click()
 }
 
-for (const node of document.querySelectorAll('nav button')) node.onclick = () => tab(node.dataset.tab)
+for (const node of document.querySelectorAll('nav button')) {
+  node.onclick = () => tab(node.dataset.tab)
+  node.title = node.textContent.trim()
+  node.setAttribute('aria-label', node.title)
+}
 for (const node of document.querySelectorAll('.folder')) node.onclick = () => api.folder(node.dataset.kind || 'library')
 $('search').oninput = renderClips
 $('search').onkeydown = e => {

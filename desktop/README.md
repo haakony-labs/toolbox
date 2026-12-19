@@ -118,6 +118,11 @@ display. On Wayland, screen sharing requires PipeWire and a working desktop port
 6. Choose **Save text** or **Save audio** before starting. Audio saving enables text saving.
    The matching WebM/Opus audio appears beside the transcript for playback. Text and audio can be moved
    to the trash separately. Search transcripts by date, speaker or words in the transcript.
+7. Each session, sample call, opened file or imported recording becomes a conversation in the list on the
+   left, newest first. Nothing replaces the editor, so no confirmation is needed. Click a conversation to
+   go back to it. Closing one with unsaved text asks first, and so does quitting. **New** during a live
+   session starts the next conversation without stopping. **New conversation after a pause** in
+   Settings → Speech does this when nobody has spoken for 30 seconds to 5 minutes (default 1 minute).
 
 ### Choose a GPU, CPU or NPU
 
@@ -173,6 +178,40 @@ Audio files up to 128 MB are decoded to mono in memory. Stop finishes the curren
 result as text to keep it. Import leaves the source file where it is. Click a timestamp to play that part,
 a speaker to rename them or **Edit** to correct the text. Reopening paired live recordings restores playback.
 
+## HelpDesk link
+
+Toolbox can stream calls to a separate HelpDesk server, which runs the assistant and shows the agent screen.
+Toolbox only captures and transcribes.
+
+1. In **Settings → HelpDesk**, enter the server address, your agent id and the agent token, then
+   **Test connection**. Use `wss://`. `ws://` is accepted only for localhost and private networks, with a
+   warning. The link is off until you switch it on.
+2. The token is encrypted with the OS keyring (Electron safeStorage) and never written to the settings file.
+   Without a keyring, as with the Linux `basic_text` backend, it is kept in memory until you quit.
+3. **Phone device** in **Settings → Speech** picks a headset or USB phone. Its input is the agent, and its
+   output is read through the PulseAudio/PipeWire monitor with parec as the caller. On macOS the microphone
+   is the agent and computer sound is the caller.
+4. While a call runs, the **HelpDesk** panel shows the link state, the call id, **Åpne i HelpDesk** to open the
+   call in the default browser, and **Pause AI**. The chip reads HelpDesk: tilkoblet, kobler til,
+   frakoblet or av. Transcription keeps working locally when the link is down.
+
+What is sent, only while the switch is on: call start and end with language, channels and device name;
+drafts (at most one a second per channel); final lines with speaker, times and text; speaker renames;
+and Pause AI. Never sent: audio, the caller's number, API keys, or files. Each message has a per-call
+sequence number. Unacknowledged messages, up to 5000 per call, are held in memory and resent after a
+reconnect (1, 2, 5, 10, then every 30 seconds). An `auth` error stops reconnecting. The server may send
+glossary terms, which are added to Whisper's prompt for the rest of the session.
+
+The protocol is [app/helpdesk-protocol.schema.json](app/helpdesk-protocol.schema.json).
+To try it without a server, run the fake server and point Toolbox at `ws://localhost:8710/ws/toolbox`
+with any agent id and token:
+
+```sh
+node test/fake-helpdesk.cjs            # prints every message, acks it and serves /call/<id>
+node test/fake-helpdesk.cjs --refuse   # answers hello with an auth error
+node test/fake-helpdesk.cjs --no-ack   # never acks, to watch resending
+```
+
 ## Privacy and storage
 
 - Clipboard monitoring starts off. Enabling includes the current clipboard. History holds 5–30 copies in
@@ -189,7 +228,7 @@ a speaker to rename them or **Edit** to correct the text. Reopening paired live 
   only if you enable saving. Each finalized phrase appears in the transcript as
   `[HH:MM:SS] Speaker: text`. With **Save text** enabled the app appends those lines
   to a local UTF-8 file during the session. Renaming a speaker rewrites the file.
-  This build has no automatic forwarding or network listener.
+  Nothing is forwarded unless the HelpDesk link is switched on. The app has no network listener.
 - An upgrade reads only current settings. The next preferences save drops obsolete fields.
   Previously stored service keys and unrelated model files are left untouched and unused.
 
@@ -214,6 +253,7 @@ node_modules/.bin/electron test/interface.cjs
 node_modules/.bin/electron test/devices.cjs
 node_modules/.bin/electron test/wattn.cjs
 node_modules/.bin/electron test/practice.cjs
+node_modules/.bin/electron test/helpdesk.cjs
 npm start
 ```
 

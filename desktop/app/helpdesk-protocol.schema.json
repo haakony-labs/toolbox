@@ -1,0 +1,183 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://haakony.no/schemas/helpdesk-protocol.json",
+  "title": "HelpDesk link protocol",
+  "description": "JSON text frames between ToolBox and the HelpDesk container. ToolBox never sends audio.",
+  "$defs": {
+    "call": { "type": "string", "pattern": "^c_[A-Za-z0-9]{4,40}$" },
+    "seq": { "type": "integer", "minimum": 1 },
+    "time": { "type": "string", "format": "date-time" },
+    "channel": { "enum": ["agent", "caller"] },
+    "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "text": { "type": "string", "maxLength": 20000 },
+    "name": { "type": "string", "minLength": 1, "maxLength": 50 }
+  },
+  "toolbox_to_container": {
+    "description": "Messages from ToolBox to the container. Every message but hello carries call and seq.",
+    "oneOf": [
+      {
+        "title": "hello",
+        "type": "object",
+        "properties": {
+          "type": { "const": "hello" },
+          "agent": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "client": { "type": "string", "pattern": "^toolbox/" },
+          "token": { "type": "string", "minLength": 1, "maxLength": 512 },
+          "resume": {
+            "type": "object",
+            "properties": {
+              "call": { "$ref": "#/$defs/call" },
+              "after": { "type": "integer", "minimum": 0 }
+            },
+            "required": ["call", "after"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["type", "agent", "client", "token"],
+        "additionalProperties": false
+      },
+      {
+        "title": "call.start",
+        "type": "object",
+        "properties": {
+          "type": { "const": "call.start" },
+          "call": { "$ref": "#/$defs/call" },
+          "seq": { "$ref": "#/$defs/seq" },
+          "at": { "$ref": "#/$defs/time" },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "lang": { "type": "string", "maxLength": 8 },
+              "channels": { "type": "array", "items": { "$ref": "#/$defs/channel" }, "minItems": 1, "uniqueItems": true },
+              "device": { "type": "string", "maxLength": 200 }
+            },
+            "required": ["lang", "channels"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["type", "call", "seq", "at", "meta"],
+        "additionalProperties": false
+      },
+      {
+        "title": "utterance.draft",
+        "type": "object",
+        "properties": {
+          "type": { "const": "utterance.draft" },
+          "call": { "$ref": "#/$defs/call" },
+          "seq": { "$ref": "#/$defs/seq" },
+          "id": { "$ref": "#/$defs/id" },
+          "channel": { "$ref": "#/$defs/channel" },
+          "text": { "$ref": "#/$defs/text" }
+        },
+        "required": ["type", "call", "seq", "id", "channel", "text"],
+        "additionalProperties": false
+      },
+      {
+        "title": "utterance.final",
+        "type": "object",
+        "properties": {
+          "type": { "const": "utterance.final" },
+          "call": { "$ref": "#/$defs/call" },
+          "seq": { "$ref": "#/$defs/seq" },
+          "id": { "$ref": "#/$defs/id" },
+          "channel": { "$ref": "#/$defs/channel" },
+          "speaker": { "$ref": "#/$defs/name" },
+          "t0": { "type": "number", "minimum": 0 },
+          "t1": { "type": "number", "minimum": 0 },
+          "text": { "$ref": "#/$defs/text" }
+        },
+        "required": ["type", "call", "seq", "id", "channel", "speaker", "t0", "t1", "text"],
+        "additionalProperties": false
+      },
+      {
+        "title": "speaker.rename",
+        "type": "object",
+        "properties": {
+          "type": { "const": "speaker.rename" },
+          "call": { "$ref": "#/$defs/call" },
+          "seq": { "$ref": "#/$defs/seq" },
+          "from": { "$ref": "#/$defs/name" },
+          "to": { "$ref": "#/$defs/name" }
+        },
+        "required": ["type", "call", "seq", "from", "to"],
+        "additionalProperties": false
+      },
+      {
+        "title": "call.pause_ai",
+        "type": "object",
+        "properties": {
+          "type": { "const": "call.pause_ai" },
+          "call": { "$ref": "#/$defs/call" },
+          "seq": { "$ref": "#/$defs/seq" },
+          "on": { "type": "boolean" }
+        },
+        "required": ["type", "call", "seq", "on"],
+        "additionalProperties": false
+      },
+      {
+        "title": "call.end",
+        "type": "object",
+        "properties": {
+          "type": { "const": "call.end" },
+          "call": { "$ref": "#/$defs/call" },
+          "seq": { "$ref": "#/$defs/seq" },
+          "at": { "$ref": "#/$defs/time" }
+        },
+        "required": ["type", "call", "seq", "at"],
+        "additionalProperties": false
+      }
+    ]
+  },
+  "container_to_toolbox": {
+    "description": "Messages from the container to ToolBox. Unknown fields are ignored.",
+    "oneOf": [
+      {
+        "title": "welcome",
+        "type": "object",
+        "properties": { "type": { "const": "welcome" }, "agent": { "type": "string" } },
+        "required": ["type", "agent"]
+      },
+      {
+        "title": "ack",
+        "description": "Acknowledges every message of the call up to and including seq.",
+        "type": "object",
+        "properties": {
+          "type": { "const": "ack" },
+          "call": { "type": "string" },
+          "seq": { "type": "integer", "minimum": 0 }
+        },
+        "required": ["type", "call", "seq"]
+      },
+      {
+        "title": "screen",
+        "type": "object",
+        "properties": {
+          "type": { "const": "screen" },
+          "call": { "type": "string" },
+          "url": { "type": "string", "pattern": "^https?://" }
+        },
+        "required": ["type", "call", "url"]
+      },
+      {
+        "title": "glossary",
+        "type": "object",
+        "properties": {
+          "type": { "const": "glossary" },
+          "terms": { "type": "array", "items": { "type": "string", "maxLength": 60 }, "maxItems": 200 }
+        },
+        "required": ["type", "terms"]
+      },
+      {
+        "title": "error",
+        "description": "Code auth stops reconnecting.",
+        "type": "object",
+        "properties": {
+          "type": { "const": "error" },
+          "code": { "type": "string" },
+          "message": { "type": "string" }
+        },
+        "required": ["type", "code", "message"]
+      }
+    ]
+  }
+}

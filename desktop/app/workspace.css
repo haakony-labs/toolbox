@@ -213,3 +213,40 @@ main:has(#transcripts:not([hidden])) { padding:24px clamp(18px,2.4vw,40px) }
   #hardware label:first-child span { flex-basis:100% }
 }
 #hardware #npuStatus.unavailable { background:var(--subtle); color:var(--muted) }
+.linkChip { flex:none; font-size:12px; font-weight:550; padding:4px 10px; border-radius:20px; background:var(--subtle); color:var(--muted); border:1px solid var(--line); white-space:nowrap }
+.linkChip::before { content:''; display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:6px; background:currentColor; vertical-align:1px }
+.linkChip[data-state=connected] { color:var(--accent); background:var(--hover) }
+.linkChip[data-state=connecting] { color:light-dark(#884900,#f0c079) }
+.linkChip[data-state=disconnected] { color:light-dark(#9c2336,#ffa5b4) }
+#phoneChip::before { display:none }
+#workspace { gap:14px }
+#helpdeskPanel { flex:0 0 250px }
+.panelBody { display:flex; flex-direction:column; gap:14px; padding:16px; overflow:auto; font-size:13px }
+.panelBody small { display:block; color:var(--muted); font-size:12px; margin-bottom:2px }
+.panelBody code { font-size:12px; overflow-wrap:anywhere }
+.panelBody p { margin:0; color:var(--muted); line-height:1.5; font-size:12px }
+.panelBody .paused { color:light-dark(#884900,#f0c079) }
+.pauseRow { display:flex; align-items:center; gap:9px; font-weight:550; cursor:pointer }
+#settings .row > input:is([type=url],[type=password],#helpdeskAgent) { min-width:0; width:clamp(180px,39%,380px); max-width:45%; font-size:13px; background:var(--subtle) }
+#settings p.warning { color:light-dark(#884900,#f0c079); margin:0; padding:8px 18px; max-width:none }
+@media(max-width:1000px) { #helpdeskPanel { flex-basis:200px } }
+#callList { display:none; flex-direction:column; min-height:0; flex:1 1 auto; margin-top:10px }
+body.callsMode #callList { display:flex }
+#callList h2 { font-size:11px; font-weight:650; text-transform:uppercase; letter-spacing:.06em; color:#7f93ab; margin:6px 8px 6px }
+#calls { overflow-y:auto; min-height:0; scrollbar-width:thin; scrollbar-color:#2c3e55 transparent }
+.callTab { display:flex; align-items:center; border-radius:7px; margin:1px 0 }
+.callTab:hover { background:#1b2b40 }
+.callTab.current { background:#1c4148 }
+aside .callTab > button:first-child { display:block; flex:1; min-width:0; margin:0; padding:5px 4px 5px 9px; text-align:left; background:none; border-radius:7px }
+.callTab strong { display:block; font-size:12.5px; font-weight:550; color:#dbe5f1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.callTab.current strong { color:#91f4e2 }
+.callTab small { display:block; font-size:11px; color:#8798ae; margin:0 }
+aside .callTab > button.quiet { width:auto; flex:none; margin:0; padding:3px 7px; color:#8798ae; opacity:0 }
+.callTab:hover > button.quiet, .callTab > button.quiet:focus-visible { opacity:1 }
+body.callsMode aside { width:220px }
+body.callsMode aside header { display:none }
+body.callsMode nav { display:flex; gap:2px; border-bottom:1px solid #24354b; padding-bottom:8px }
+body.callsMode nav button { font-size:0; gap:0; padding:9px 0; margin:0; justify-content:center }
+body.callsMode nav button svg { width:19px; height:19px }
+body.callsMode aside .spacer { flex:0 0 8px }
+@media(max-width:920px){ body.callsMode aside { width:170px } }

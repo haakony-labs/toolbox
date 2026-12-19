@@ -1,5 +1,5 @@
 const { app, BrowserWindow, Tray, Menu, nativeImage, dialog, desktopCapturer,
-  ipcMain, globalShortcut, shell, clipboard, protocol, net } = require('electron')
+  ipcMain, globalShortcut, shell, clipboard, protocol, net, safeStorage } = require('electron')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
@@ -11,7 +11,9 @@ const compute = require('./compute.cjs')
 const { pathToFileURL } = require('node:url')
 const { speaker, download, models, installed, cli } = require('./models.cjs')
 const { login, picker } = require('./desktop.cjs')
-const { computerAudio } = require('./sound.cjs')
+const { computerAudio, phoneDevices } = require('./sound.cjs')
+const { helpdeskLink, testConnection, checkUrl } = require('./helpdesk-link.cjs')
+const { secretStore } = require('./secrets.cjs')
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'toolbox', privileges: { standard: true, secure: true, stream: true } }])
 const mac = process.platform === 'darwin'
@@ -35,7 +37,16 @@ const snippets = path.join(app.getPath('userData'), 'snippets.json')
 let root = path.join(app.getPath('documents'), app.name)
 let files, quick, audio, downloading
 const demoFolder = path.join(__dirname, 'samples', 'wattn')
-let voices, draft, bridge, processor, tester, inventory, scanning
+let voices, draft, bridge, processor, tester, inventory, scanning, link, secrets
+let glossary = []
+const version = require('../package.json').version
+// Glossary terms from the HelpDesk container, as Whisper's initial prompt.
+const promptText = () => glossary.length ? glossary.join(', ').slice(0, 600) + '.' : ''
+function configureLink() {
+  try { link.configure({ ...settings.helpdesk, token: secrets.get('helpdesk') }) }
+  catch (error) { link.configure({ enabled: false }) }
+  if (!settings.helpdesk.enabled) glossary = []
+}
 const computeCache = path.join(app.getPath('userData'), 'encoder-cache')
 function scanDevices() {
   if (!scanning) scanning = compute.discover().then(result => inventory = result).finally(() => { scanning = null })
@@ -120,7 +131,9 @@ function register() {
 function state() {
   return { mac, wayland, compute: inventory && compute.describe(settings, inventory), portal: bridge?.status(),
     speakerReady: fs.existsSync(speakerFile), settings, shortcuts, folders: listFolders(tree), snippets: listSnippets(tree), root, packaged: app.isPackaged,
-    defaults: keys, version: require('../package.json').version, models: [...models].map(([id, [size]]) =>
+    helpdesk: { ...settings.helpdesk, token: !!secrets.get('helpdesk'), tokenMode: secrets.mode(), status: link.status(),
+      warning: settings.helpdesk.url ? checkUrl(settings.helpdesk.url).warning : '' },
+    defaults: keys, version, models: [...models].map(([id, [size]]) =>
       ({ id, size, cached: fs.existsSync(path.join(modelFolder, 'ggml-' + id + '.bin')) })) }
 }
 
@@ -170,6 +183,7 @@ function connect() {
       drafts: !!s.drafts, speakers: !!s.speakers && fs.existsSync(speakerFile),
       accuracy: !!s.accuracy && fs.existsSync(largeFile), saveSound: !!s.saveSound,
       autoSave: !!s.autoSave, autoMp4: !!s.autoMp4, saveLive: !!s.saveLive,
+      splitAfter: [0, 30, 60, 120, 300].includes(Number(s.splitAfter)) ? Number(s.splitAfter) : 60,
       history: Boolean(s.history), capacity: Math.min(30, Math.max(5, Number(s.capacity) || 10)),
       shortcuts: Boolean(s.shortcuts), background: Boolean(s.background),
       language: ['auto', 'en', 'no', 'sv', 'da', 'de', 'fr', 'es'].includes(s.language) ? s.language : 'auto'
@@ -262,11 +276,56 @@ function connect() {
     if (error) throw Error(error)
   })
   handle('convert', (...args) => files.convert(...args))
-  handle('startSound', () => {
+  handle('startSound', (key = 'Them', usePhone = false) => {
     if (mac || active !== 'starting') throw Error('Select computer audio before starting a session.')
-    return audio.start()
+    const phone = usePhone ? settings.phone : null
+    if (usePhone && !phone?.input) throw Error('Choose a phone device in Speech settings first.')
+    if (key !== 'Them' && !(key === 'Me' && phone)) throw Error('Unknown input.')
+    return audio.start(key === 'Me' ? phone.input : phone?.monitor || '@DEFAULT_MONITOR@', key)
   })
-  handle('stopSound', audio.stop)
+  handle('stopSound', () => audio.stop())
+  handle('phoneDevices', () => mac ? [] : phoneDevices())
+  handle('setPhone', async id => {
+    if (active) throw Error('Finish the active session first.')
+    const phone = id ? (await phoneDevices()).find(d => d.id === id) : null
+    if (id && !phone) throw Error('That device is no longer connected.')
+    return update({ phone })
+  })
+  handle('helpdeskConfig', s => {
+    const agent = String(s.agent || '').trim()
+    if (!/^[\w.@-]{0,64}$/.test(agent)) throw Error('The agent id may use letters, digits, dot, dash, underscore and @.')
+    const url = s.url ? checkUrl(s.url).url : ''
+    update({ helpdesk: { enabled: !!s.enabled && !!url, url, agent } })
+    configureLink()
+    return state()
+  })
+  handle('helpdeskToken', async token => {
+    token = String(token || '').trim()
+    if (token.length > 512 || /[\x00-\x20]/.test(token)) throw Error('Paste the token without spaces.')
+    await secrets.set('helpdesk', token)
+    configureLink()
+    return state()
+  })
+  handle('helpdeskTest', s => testConnection({ url: s.url, agent: String(s.agent || '').trim(), version,
+    token: String(s.token || '').trim() || secrets.get('helpdesk') }))
+  handle('helpdeskOpen', async () => {
+    const url = link.status().screen
+    if (!/^https?:\/\//i.test(url)) throw Error('HelpDesk has not sent a call screen yet.')
+    await shell.openExternal(url)
+  })
+  handle('helpdesk', (kind, p = {}) => {
+    const text = (value, max) => typeof value === 'string' ? value.slice(0, max) : ''
+    if (kind === 'start') link.startCall({ lang: text(p.lang, 8) || 'auto', device: text(p.device, 200),
+      channels: Array.isArray(p.channels) ? p.channels.map(c => text(c, 10)) : undefined })
+    else if (kind === 'draft') link.draft({ id: text(p.id, 64), channel: text(p.channel, 10), text: text(p.text, 20000) })
+    else if (kind === 'final') link.final({ id: text(p.id, 64), channel: text(p.channel, 10), speaker: text(p.speaker, 50),
+      t0: Number(p.t0), t1: Number(p.t1), text: text(p.text, 20000) })
+    else if (kind === 'rename') link.rename(text(p.from, 50), text(p.to, 50))
+    else if (kind === 'pause') link.pauseAI(!!p.on)
+    else if (kind === 'end') link.endCall()
+    else throw Error('Unknown HelpDesk event.')
+    return link.status()
+  })
   handle('devices', async () => compute.describe(settings, await scanDevices()))
   handle('cancelDeviceTest', () => tester?.stop())
   handle('testDevice', async () => {
@@ -340,6 +399,7 @@ function connect() {
         if (file === model) win.webContents.send('cpuFallback')
       })
       await processor.run(model)
+      processor.setPrompt(promptText())
       if (!practice && settings.speakers) voices = await recognizer(speakerFile)
       return
     }
@@ -367,6 +427,11 @@ function connect() {
   handle('beginAudio', () => files.beginAudio())
   handle('appendAudio', bytes => files.appendAudio(Buffer.from(bytes)))
   handle('addLine', line => files.addLine(line))
+  handle('splitText', header => {
+    if (active !== 'transcribe') throw Error('Start transcription first.')
+    files.finishTranscript()
+    return files.startTranscript(header)
+  })
   handle('finishText', async () => {
     endProcessor()
     files.finishTranscript()
@@ -409,7 +474,7 @@ async function selectSource(request, callback) {
 async function start() {
   settings = { paths: {}, cursor: true, center: false, minimized: true, history: false, keepImages: true, keepFiles: true, keys, fps: 30, login: false, paste: false,
     computeDevice: 'auto', cpuThreads: 0, drafts: true, speakers: false, accuracy: false, saveSound: false, autoSave: false, autoMp4: false, saveLive: false, microphone: '', output: '', capacity: 10, background: false, shortcuts: false,
-    language: 'auto', model: '', folder: '' }
+    language: 'auto', model: '', folder: '', splitAfter: 60, phone: null, helpdesk: { enabled: false, url: '', agent: '' } }
   // Read only current preferences. Older profiles may include retired settings.
   const saved = readJson(config, {})
   for (const key of Object.keys(settings)) if (Object.hasOwn(saved, key)) settings[key] = saved[key]
@@ -461,6 +526,13 @@ async function start() {
     } catch { return new Response(null, {status:404}) }
   })
   audio = computerAudio((...args) => wc.send(...args))
+  secrets = secretStore(app.getPath('userData'), safeStorage)
+  await secrets.load('helpdesk')
+  link = helpdeskLink({ version, onChange: status => wc.send('helpdesk', status), onGlossary: terms => {
+    glossary = terms
+    processor?.setPrompt(promptText())
+  } })
+  configureLink()
   clips = monitor(settings, () => { wc.send('changed'); quick.refresh() })
   if (wayland) bridge = require('./portal.cjs').portal(settings, clips.observe, message => {
     if (!bridge.status().connected) settings.paste = false
@@ -488,6 +560,7 @@ async function start() {
   }
   win.on('closed', () => {
     bridge?.stop()
+    link.close()
     quick.destroy()
     audio.stop()
     endProcessor()

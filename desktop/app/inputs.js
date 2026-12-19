@@ -1,6 +1,7 @@
 'use strict'
-let monitorFeed, monitorError
-api.soundEvent(samples => monitorFeed?.(samples))
+const monitorFeeds = new Map()
+let monitorError
+api.soundEvent(({ key, samples }) => monitorFeeds.get(key)?.(samples))
 api.soundErrorEvent(message => monitorError?.(message))
 
 function release(stream) {
@@ -20,8 +21,10 @@ $('refreshInputs').onclick = async () => {
   notify('Audio devices refreshed')
 }
 
-async function inputs(mic, computer, onEnded, sampleRate = 48000, screenStream) {
-  if (mic && computer && data.settings.output && data.settings.output === data.settings.microphone)
+// With a phone device on Fedora both channels come from parec: its input is Me (agent),
+// its output monitor is Them (caller). Otherwise use the microphone and computer sound settings.
+async function inputs(mic, computer, onEnded, sampleRate = 48000, screenStream, phone = null) {
+  if (!phone && mic && computer && data.settings.output && data.settings.output === data.settings.microphone)
     throw Error('Select different inputs for microphone and computer sound.')
   const context = new AudioContext({ sampleRate })
   const streams = [], sources = []
@@ -31,7 +34,8 @@ async function inputs(mic, computer, onEnded, sampleRate = 48000, screenStream) 
     stopped = true
     streams.forEach(release)
     if (system) {
-      monitorFeed = monitorError = null
+      monitorFeeds.clear()
+      monitorError = null
       await api.stopSound()
     }
     await context.close()
@@ -57,12 +61,10 @@ async function inputs(mic, computer, onEnded, sampleRate = 48000, screenStream) 
       track.onended = () => onEnded('Computer audio stopped.')
       sources.push({ label: 'Them', source: context.createMediaStreamSource(stream) })
     }
-    if (mic) await device('Me', data.settings.microphone)
-    if (computer && data.settings.output) await device('Them', data.settings.output)
-    else if (computer && !data.mac) {
+    async function parec(label) {
       const bus = context.createGain()
       let next = 0
-      monitorFeed = samples => {
+      monitorFeeds.set(label, samples => {
         if (stopped) return
         const block = context.createBuffer(1, samples.length, 48000)
         block.copyToChannel(samples, 0)
@@ -72,11 +74,19 @@ async function inputs(mic, computer, onEnded, sampleRate = 48000, screenStream) 
         if (next < context.currentTime || next > context.currentTime + 0.5) next = context.currentTime + 0.12
         sound.start(next)
         next += block.duration
-      }
+      })
       monitorError = onEnded
       system = true
-      await api.startSound()
-      sources.push({ label: 'Them', source: bus })
+      await api.startSound(label, !!phone)
+      sources.push({ label, source: bus })
+    }
+    if (phone) {
+      await parec('Me')
+      await parec('Them')
+    } else {
+      if (mic) await device('Me', data.settings.microphone)
+      if (computer && data.settings.output) await device('Them', data.settings.output)
+      else if (computer && !data.mac) await parec('Them')
     }
     await context.resume()
     return { context, sources, close }
