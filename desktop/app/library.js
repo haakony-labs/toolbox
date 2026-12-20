@@ -4,6 +4,7 @@ const mediaUrl = name => 'toolbox://media/' + encodeURIComponent(name)
 const videoFile = name => /\.(webm|mp4)$/.test(name)
 const fileSize = size => size < 1048576 ? Math.ceil(size / 1024) + ' KB' : (size / 1048576).toFixed(1) + ' MB'
 
+api.libraryEvent(() => refreshLibrary())
 async function refreshLibrary() {
   const version = ++request
   items = await api.list()
@@ -56,14 +57,9 @@ function renderMedia() {
     const details = [name.split('.').at(-1).toUpperCase(), fileSize(size), stamp?.slice(0,8).replaceAll('.',':')]
     card.append(preview, description(type + ' ' + date, details.join(' · ')), controls)
     if (name.endsWith('.png')) {
-      const image = async () => new Blob([await api.readImage(name)], { type: 'image/png' })
-      controls.append(button('Edit', async () => {
-        if (await editor.discard()) {
-          editor.open(await createImageBitmap(await image()))
-          $('editor').scrollIntoView({ block: 'nearest' })
-        }
-      }), button('Copy', async () => {
-        await api.copyImage(new Uint8Array(await (await image()).arrayBuffer()))
+      const bytes = async () => new Uint8Array(await api.readImage(name))
+      controls.append(button('Edit', async () => api.editImage(await bytes())), button('Copy', async () => {
+        await api.copyImage(await bytes())
         notify('Image copied')
       }))
     }

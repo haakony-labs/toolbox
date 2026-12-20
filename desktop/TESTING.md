@@ -36,10 +36,13 @@ See [hardware settings and encoder setup](README.md#choose-a-gpu-cpu-or-npu).
 Tested on Fedora 45 with GNOME Shell 51 in headless sessions with two virtual monitors, not on a
 physical desktop. `test/snip.sh` passed: the one-time permission dialog, a 400 × 300 area, right-click
 cancel, a click on the second monitor (1024 × 768), an area across both monitors, and no portal file
-left behind. Separate runs of the helper passed Enter, Esc after a click, Esc with an activation token
+left behind. Each screenshot opened in its own focused editor window, as did **Edit** in the library.
+Closing a window and quitting Toolbox auto-saved an unsaved screenshot when that setting was on.
+Separate runs of the helper passed Enter, Esc after a click, Esc with an activation token
 and Alt+Tab cancel. Without a token GNOME gives the overlay no keyboard focus until the first click.
-The 47 Node tests passed. `npm run smoke` stopped at its practice-recording length check, which
-predates this change.
+The 47 Node tests passed. `npm run smoke` stops at its practice-recording length check, which
+predates this change. With that and two other stale sample-call checks relaxed for one run, it passed,
+including its new editor window check.
 
 ## Previous 0.12.0 local transcription checks
 

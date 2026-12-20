@@ -247,7 +247,6 @@ const editor = (() => {
     } else await api.saveImage(bytes)
     saved = version
     notify('Screenshot saved')
-    refreshLibrary()
   }
   $('saveImage').onclick = () => save()
   $('saveAs').onclick = () => save(true)
@@ -261,15 +260,9 @@ const editor = (() => {
     await save()
     return saved === state
   }
-  $('closeEditor').onclick = async () => {
-    if (!await discard()) return
-    $('editor').hidden = true
-    original.close()
-    original = null
-    canvas.width = 1
-  }
+  $('closeEditor').onclick = () => window.close()
   window.addEventListener('keydown', e => {
-    if (!original || $('captures').hidden || document.querySelector('dialog[open]') || e.target.matches('textarea,input[type=text]')) return
+    if (!original || document.querySelector('dialog[open]') || e.target.matches('textarea,input[type=text]')) return
     const k = e.key.toLowerCase()
     const cmd = e.ctrlKey || e.metaKey
     const action = cmd ? {z:e.shiftKey?'redo':'undo',y:'redo',s:'saveImage',c:'copyImage'}[k] : null

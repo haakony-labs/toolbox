@@ -79,7 +79,8 @@ to the first `{cursor}` marker. Manual copying removes the marker.
 Select **Captures**. On Linux, **Screenshot** freezes every monitor as on Windows. Drag an area, even across
 monitors, or click to take the whole monitor. Esc or right-click cancels. A magnifier and the selection size
 show exact pixels. The first time, your desktop asks once whether Toolbox may take screenshots. Screenshots
-also work while you record or transcribe.
+also work while you record or transcribe. Every screenshot opens in an editor window of its own, as on
+Windows, so you can keep several open.
 
 - The overlay needs Python 3 with PyGObject and GTK 4 (`sudo dnf install python3-gobject-base gtk4`).
   Without them, or with **Use screen sharing**, Toolbox uses the screen-sharing picker instead.
@@ -91,8 +92,8 @@ also work while you record or transcribe.
 - **A** draws arrows, **R** boxes, **T** text, **N** numbered steps, **H** highlights, **B** blur and **C** crops.
   Shift snaps arrows to 45 degrees and draws square boxes. Use opaque **Redact** for sensitive information.
 - Ctrl/Cmd+Z undoes edits, Ctrl/Cmd+Shift+Z redoes them, Ctrl/Cmd+C copies and Ctrl/Cmd+S saves.
-  Use **Save as** for PNG or JPEG. Optional auto-save writes a PNG when you close or replace an unsaved
-  screenshot in the editor. Closing the entire app prompts about unsaved edits.
+  Use **Save as** for PNG or JPEG. Closing an editor window with an unsaved screenshot asks first, or
+  saves a PNG when **Save PNG on editor close** is on. Quitting Toolbox closes the editor windows the same way.
 - Choose 15, 30 or 60 fps and optional microphone and computer sound. Toolbox minimizes while recording.
   Restore the window to pause, resume, stop or discard. Discard moves the file to the trash after confirmation.
   A WebM file is written as you go. The system capture provider can override the pointer preference.

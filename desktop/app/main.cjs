@@ -16,6 +16,7 @@ const { helpdeskLink, testConnection, checkUrl } = require('./helpdesk-link.cjs'
 const { parseTarget, pair, linkUrl, baseOf } = require('./helpdesk-pair.cjs')
 const { secretStore } = require('./secrets.cjs')
 const { snipper } = require('./snip.cjs')
+const { editors } = require('./editors.cjs')
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'toolbox', privileges: { standard: true, secure: true, stream: true } }])
 const mac = process.platform === 'darwin'
@@ -68,7 +69,7 @@ const startToken = process.env.XDG_ACTIVATION_TOKEN
 const keys = { clipboard: 'CommandOrControl+Alt+V', screenshot: 'CommandOrControl+Alt+S',
   record: 'CommandOrControl+Alt+R', transcribe: 'CommandOrControl+Alt+T',
   ...(!wayland && { nextWindow: 'Alt+F6', previousWindow: 'Alt+Shift+F6' }) }
-let win, tray, tree, settings, clips, choose, snipToken
+let win, tray, tree, settings, clips, choose, snipToken, editing
 const snips = mac ? null : snipper(path.join(app.isPackaged ? process.resourcesPath : path.dirname(__dirname), 'snip.py'))
 let shortcuts = []
 let active = ''
@@ -239,13 +240,14 @@ function connect() {
       win.hide()
       await new Promise(resolve => setTimeout(resolve, 350))
     }
-    const result = await snips.take({ grant: !!grant, token })
-    if (hide || result.ok || result.permission) show()
+    const { image, ...result } = await snips.take({ grant: !!grant, token })
+    if (hide || result.permission) show()
+    if (image) await editing.edit(image)
     return result
   })
+  handle('editImage', async bytes => { await editing.edit(bytes) })
   handle('minimize', () => { win.showInactive(); win.minimize() })
   handle('activity', name => { active = name; menu() })
-  handle('saveImage', bytes => files.saveImage(Buffer.from(bytes)))
   handle('copyImage', clips.image)
   handle('begin', () => files.begin())
   handle('append', bytes => files.append(Buffer.from(bytes)))
@@ -261,14 +263,6 @@ function connect() {
   handle('trash', name => {
     if (files.active(name)) throw Error('This file is still in use.')
     return shell.trashItem(files.resolve(name))
-  })
-  handle('saveAs', async bytes => {
-    const result = await dialog.showSaveDialog(win, { defaultPath: 'Screenshot.png',
-      filters: [{name: 'PNG', extensions: ['png']}, {name: 'JPEG', extensions: ['jpg','jpeg']}] })
-    if (result.canceled) return false
-    const image = nativeImage.createFromBuffer(Buffer.from(bytes))
-    await fs.promises.writeFile(result.filePath, /[.]jpe?g$/i.test(result.filePath) ? image.toJPEG(94) : image.toPNG(), {mode: 0o600})
-    return true
   })
   handle('chooseFolder', async kind => {
     if (active) throw Error('Finish the active session first.')
@@ -549,7 +543,7 @@ async function start() {
   ]))
   wc.on('will-prevent-unload', event => {
     if (dialog.showMessageBoxSync(win, {
-      message: 'Discard unsaved changes?', detail: 'You have an unsaved screenshot, snippet or transcript.',
+      message: 'Discard unsaved changes?', detail: 'You have an unsaved snippet or transcript.',
       buttons: ['Keep editing', 'Discard'], defaultId: 0, cancelId: 0
     }) === 1) event.preventDefault()
     else quitting = false
@@ -594,6 +588,10 @@ async function start() {
     wc.send('portalNotice', message)
   })
   quick = picker(win, settings, clips, () => listSnippets(tree), bridge)
+  editing = editors({ icon, settings: () => settings, save: bytes => files.saveImage(bytes), copy: clips.image,
+    saved: () => win.isDestroyed() || wc.send('library'),
+    closed: () => { if (quitting && !editing.count()) app.quit() },
+    kept: () => { quitting = false } })
   connect()
   if (!smoke) {
     const createTray = () => {
@@ -639,6 +637,11 @@ async function start() {
       event.preventDefault()
       choose?.(null)
       win.hide()
+    } else if (editing.count()) {
+      // Close the screenshot windows first; each one asks about unsaved work, then Toolbox quits.
+      event.preventDefault()
+      quitting = true
+      editing.closeAll()
     }
   })
   await win.loadFile(path.join(__dirname, 'index.html'))
@@ -683,15 +686,13 @@ async function start() {
       })
       if (!(callAudio.duration > 70 && callAudio.duration < 72)) throw Error('Invalid demo audio')
       openTranscript('')
-      const image = new OffscreenCanvas(180,120)
-      image.getContext('2d').fillRect(0,0,120,80)
-      editor.open(image.transferToImageBitmap())
-      await document.querySelector('#saveImage').onclick()
-      const [saved] = await window.toolbox.list()
-      if (!(await window.toolbox.readImage(saved.name)).length) throw Error('Screenshot roundtrip failed')
-      await document.querySelector('#closeEditor').onclick()
     })().catch(error => String(error.stack || error))`)
     if (result) throw Error(result)
+    const editor = await editing.edit(nativeImage.createFromBitmap(Buffer.alloc(180 * 120 * 4, 128), { width: 180, height: 120 }).toPNG())
+    await editor.webContents.executeJavaScript("ready.then(() => $('saveImage').onclick())")
+    const [saved] = files.list()
+    if (!saved?.name.endsWith('.png') || !fs.statSync(files.resolve(saved.name)).size) throw Error('Screenshot roundtrip failed')
+    await new Promise(resolve => { editor.once('closed', resolve); editor.close() })
     console.log('Haakony Toolbox smoke test passed')
     app.quit()
   } else if (!(process.argv.includes('--login') && settings.background)) launch(process.argv, startToken)

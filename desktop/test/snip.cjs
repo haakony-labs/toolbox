@@ -47,6 +47,8 @@ app.once('browser-window-created', (_, win) => {
       console.log('Without permission Toolbox explains the one-time desktop question')
 
       permit('yes')
+      const editors = []
+      app.on('browser-window-created', (_, editor) => editors.push(editor))
       async function shoot(...steps) {
         const done = js('screenshot().then(() => true)')
         await delay(3500)
@@ -56,36 +58,77 @@ app.once('browser-window-created', (_, win) => {
         assert.equal(await limit(done, 'The screenshot after ' + steps.join(', ')), true)
         await delay(400)
       }
-      async function saved() {
-        await js("$('saveImage').onclick()")
+      async function editor() {
+        for (let wait = 0; wait < 50 && !editors.length; wait++) await delay(100)
+        const window = editors.shift()
+        assert.ok(window, 'An editor window opened')
+        const page = code => window.webContents.executeJavaScript(code, true)
+        await page('ready')
+        assert.equal(window.isVisible(), true)
+        const close = () => new Promise(resolve => { window.once('closed', resolve); window.close() })
+        return { window, page, close, size: () => page("[$('canvas').width, $('canvas').height]") }
+      }
+      async function newest() {
         const [file] = await js('api.list()')
         return size(Buffer.from(await js(`api.readImage(${JSON.stringify(file.name)})`)))
       }
 
       await shoot('to 200 150', 'down', 'drag 400 300', 'up')
+      let edit = await editor()
       assert.equal(win.isVisible(), true)
-      assert.equal(await js("$('editor').hidden"), false)
-      assert.deepEqual(await saved(), [400, 300])
-      console.log('Dragging an area opened a 400 × 300 screenshot in the editor')
+      assert.deepEqual(await edit.size(), [400, 300])
+      const focused = edit.window.isFocused()
+      if (output) await input('shot ' + path.join(output, 'editor.png'))
+      await edit.page("$('saveImage').onclick()")
+      assert.deepEqual(await newest(), [400, 300])
+      await edit.close()
+      console.log('Dragging an area opened a 400 × 300 screenshot in its own editor window; focused:', focused)
 
       const before = await js('api.list()')
       await shoot('to 300 300', 'right')
       assert.equal(win.isVisible(), true)
+      assert.equal(editors.length, 0)
       assert.deepEqual(await js('api.list()'), before)
       console.log('Right-click cancelled and brought Toolbox back unchanged')
 
       await shoot('to 1500 300', 'down', 'up')
-      assert.deepEqual(await saved(), [1024, 768])
+      edit = await editor()
+      assert.deepEqual(await edit.size(), [1024, 768])
+      if (output) await input('shot ' + path.join(output, 'editor-large.png'))
+      await edit.page("$('saveImage').onclick()")
+      assert.deepEqual(await newest(), [1024, 768])
+      await edit.close()
       console.log('A click on the second monitor took that whole screen')
 
+      await js("$('autoSave').checked = true; saveSettings()")
       await shoot('to 1100 200', 'down', 'drag 400 200', 'up')
-      assert.deepEqual(await saved(), [400, 200])
-      console.log('An area across both monitors was captured')
+      edit = await editor()
+      await edit.close()
+      assert.deepEqual(await newest(), [400, 200])
+      console.log('An area across both monitors was captured and saved when its window closed')
+
+      await js("refreshLibrary().then(() => document.querySelector('#media .tools button').click())")
+      edit = await editor()
+      assert.deepEqual(await edit.size(), [400, 200])
+      await edit.close()
+      console.log('Edit in the library opens the saved screenshot in an editor window')
 
       const left = ['.', 'Pictures'].flatMap(sub => fs.readdirSync(path.join(process.env.HOME, sub)))
       assert.deepEqual(left.filter(name => name.startsWith('Screenshot')), [])
       console.log('The portal’s full-desktop files were deleted')
-      app.exit(0)
+
+      const pngs = () => fs.readdirSync(dir, { recursive: true }).filter(name => String(name).endsWith('.png')).length
+      const count = pngs()
+      await js("document.querySelector('#media .tools button').click()")
+      await editor()
+      app.once('will-quit', event => {
+        event.preventDefault()
+        const ok = pngs() === count + 1
+        console.log(ok ? 'Quitting auto-saved the open screenshot first' : 'Quitting lost the open screenshot')
+        app.exit(ok ? 0 : 1)
+      })
+      setTimeout(() => { console.error('Toolbox did not quit'); app.exit(1) }, 20000)
+      js('api.quit()').catch(() => {})
     } catch (err) {
       console.error(err)
       app.exit(1)

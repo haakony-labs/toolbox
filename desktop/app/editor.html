@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Screenshot - Haakony Toolbox</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="editor-page.js" defer></script>
+  <script src="editor.js" defer></script>
+</head>
+<body class="editorWindow">
+<div id="editor" hidden>
+  <div class="tools">
+    <select id="tool" aria-label="Annotation tool">
+      <option>Select</option><option selected>Arrow</option><option>Box</option><option>Highlight</option><option>Step</option>
+      <option>Text</option><option>Blur</option><option>Redact</option><option>Crop</option>
+    </select>
+    <input id="color" type="color" aria-label="Annotation color" value="#f33d50">
+    <select id="width" aria-label="Stroke size"><option value="0.65">Thin</option><option value="1" selected>Medium</option><option value="1.7">Thick</option></select>
+    <button hidden id="removeMark">Delete</button><button id="undo">Undo</button><button id="redo">Redo</button>
+    <div class="spacer"></div>
+    <button id="copyImage">Copy</button><button id="saveImage" class="primary">Save PNG</button><button id="saveAs">Save as…</button><button id="closeEditor">Close</button>
+  </div>
+  <p id="hint"></p>
+  <div class="stage"><canvas id="canvas"></canvas></div>
+</div>
+<dialog id="labelDialog"><form id="labelForm"><label>Annotation<textarea id="label" required rows="3"></textarea></label><button class="primary">Add text</button></form></dialog>
+<div role="status" id="toast" hidden></div>
+</body>
+</html>

@@ -164,12 +164,19 @@ async function record(stream, preview, area, fps) {
   } catch (err) { await cleanup(); throw err }
 }
 
+async function png(bitmap) {
+  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+  canvas.getContext('2d').drawImage(bitmap, 0, 0)
+  bitmap.close()
+  return new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer())
+}
+
 async function capture(video) {
-  if (activity || (!video && !await editor.discard())) return
+  if (activity) return
   const region = $('region').checked
   const fps = Number($('fps').value)
   setActivity('starting')
-  let stream
+  let stream, shot
   try {
     stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: fps, cursor: video && data.settings.cursor ? 'always' : 'never' },
       audio: !!(video && data.mac && $('computer').checked && !data.settings.output) })
@@ -188,7 +195,7 @@ async function capture(video) {
       await record(stream, preview, area?.selection, fps)
       stream = null
     } else {
-      editor.open(area?.cropped || await createImageBitmap(preview))
+      shot = await png(area?.cropped || await createImageBitmap(preview))
       preview.srcObject = null
     }
   } catch (err) {
@@ -200,15 +207,13 @@ async function capture(video) {
     if (activity === 'record') await api.minimize()
     else await api.show()
   }
+  if (shot) await api.editImage(shot)
 }
-// Linux: snip.py freezes every monitor and returns the area picked in its overlay, as on Windows.
+// Linux: snip.py freezes every monitor and the area picked in its overlay opens in an editor window, as on Windows.
 async function screenshot() {
   if (!data.snip) return capture(false)
-  if (editor.dirty() && !data.settings.autoSave) await api.show()
-  if (!await editor.discard()) return
   const result = await api.snip()
-  if (result.busy || result.cancelled) return
-  if (result.image) return editor.open(await createImageBitmap(new Blob([result.image], { type: 'image/png' })))
+  if (result.busy || result.cancelled || result.ok) return
   if (result.permission) return askScreenshots(result)
   if (result.unavailable) {
     data.snip = false
