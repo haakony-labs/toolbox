@@ -10,7 +10,7 @@ This build shares the Windows artwork and leaves the original Windows project un
 Builds are in `desktop/dist/`. No Node.js installation is required to use them.
 
 - **Fedora** — Extract the Linux tarball into a new folder and run `./haakony-toolbox` there. Keep all the files
-  together. For a system installation, run `sudo dnf install ./dist/haakony-toolbox-0.14.1-*.rpm` from
+  together. For a system installation, run `sudo dnf install ./dist/haakony-toolbox-0.14.2-*.rpm` from
   `desktop/`. The local RPM is unsigned. Its launcher includes quick actions.
 - **macOS 13 or later** — Unzip `darwin-arm64` for Apple silicon or `darwin-x64` for Intel and move **Haakony
   Toolbox.app** to Applications. Local builds are ad hoc signed and have no Apple notarization. macOS may
@@ -95,7 +95,7 @@ display. On Wayland, screen sharing requires PipeWire and a working desktop port
 
 ## Local transcription
 
-1. In **Settings → Speech**, check that Whisper is ready. The 0.14.1 Fedora and Mac packages include
+1. In **Settings → Speech**, check that Whisper is ready. The 0.14.2 Fedora and Mac packages include
    [whisper.cpp](https://github.com/ggml-org/whisper.cpp) 1.9.6 and ONNX Runtime 1.21.1.
    Speech model weights are downloaded separately.
 2. Choose a multilingual Whisper model or an existing GGML file. Start with Base for speed. Downloads
