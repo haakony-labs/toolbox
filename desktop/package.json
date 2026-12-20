@@ -1,7 +1,7 @@
 {
   "name": "haakony-toolbox",
   "productName": "Haakony Toolbox",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "private": true,
   "description": "Clipboard, snippets, annotated screenshots, screen recordings and local transcription for Fedora and macOS",
   "main": "app/main.cjs",
