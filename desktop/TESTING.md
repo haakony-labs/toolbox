@@ -31,6 +31,16 @@ The driver may cache compiled shaders between runs. Results vary with hardware a
 
 See [hardware settings and encoder setup](README.md#choose-a-gpu-cpu-or-npu).
 
+## Linux screenshot overlay
+
+Tested on Fedora 45 with GNOME Shell 51 in headless sessions with two virtual monitors, not on a
+physical desktop. `test/snip.sh` passed: the one-time permission dialog, a 400 × 300 area, right-click
+cancel, a click on the second monitor (1024 × 768), an area across both monitors, and no portal file
+left behind. Separate runs of the helper passed Enter, Esc after a click, Esc with an activation token
+and Alt+Tab cancel. Without a token GNOME gives the overlay no keyboard focus until the first click.
+The 47 Node tests passed. `npm run smoke` stopped at its practice-recording length check, which
+predates this change.
+
 ## Previous 0.12.0 local transcription checks
 
 Tested on Fedora 45 x86-64 in disposable profiles. The desktop app has a single transcript

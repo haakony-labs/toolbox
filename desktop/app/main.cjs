@@ -15,6 +15,7 @@ const { computerAudio, phoneDevices } = require('./sound.cjs')
 const { helpdeskLink, testConnection, checkUrl } = require('./helpdesk-link.cjs')
 const { parseTarget, pair, linkUrl, baseOf } = require('./helpdesk-pair.cjs')
 const { secretStore } = require('./secrets.cjs')
+const { snipper } = require('./snip.cjs')
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'toolbox', privileges: { standard: true, secure: true, stream: true } }])
 const mac = process.platform === 'darwin'
@@ -63,10 +64,12 @@ const { recognizer, runtime } = require('./speakers.cjs')
 const modelFolder = path.join(app.getPath('userData'), 'speech')
 const speakerFile = path.join(modelFolder, speaker.file)
 const largeFile = path.join(modelFolder, 'ggml-large-v3-q5_0.bin')
+const startToken = process.env.XDG_ACTIVATION_TOKEN
 const keys = { clipboard: 'CommandOrControl+Alt+V', screenshot: 'CommandOrControl+Alt+S',
   record: 'CommandOrControl+Alt+R', transcribe: 'CommandOrControl+Alt+T',
   ...(!wayland && { nextWindow: 'Alt+F6', previousWindow: 'Alt+Shift+F6' }) }
-let win, tray, tree, settings, clips, choose
+let win, tray, tree, settings, clips, choose, snipToken
+const snips = mac ? null : snipper(path.join(app.isPackaged ? process.resourcesPath : path.dirname(__dirname), 'snip.py'))
 let shortcuts = []
 let active = ''
 let quitting = false
@@ -77,14 +80,19 @@ function show(action) {
     return switchWindow(action === 'previousWindow', settings.minimized).catch(() =>
       dialog.showErrorBox('Window switching unavailable', mac ? 'Check Accessibility and Automation access.' : 'Install xprop and xdotool for X11.'))
   if (action === 'clipboard' && quick) return quick.open()
+  // The overlay comes first: Toolbox opens afterwards with the editor, or when it has to ask.
+  if (action === 'screenshot' && snips?.available()) return win.webContents.send('action', action)
   if (win.isMinimized()) win.restore()
   win.show()
   win.focus()
   if (action) win.webContents.send('action', action)
 }
 
-function launch(args) {
-  show(Object.keys(keys).find(k => args.includes('--' + k)))
+function launch(args, token) {
+  const action = Object.keys(keys).find(k => args.includes('--' + k))
+  // A desktop shortcut's activation token lets the screenshot overlay take keyboard focus.
+  snipToken = action === 'screenshot' ? token || args.find(a => a.startsWith('--xdg-activation-token='))?.slice(23) : null
+  show(action)
 }
 
 function menu() {
@@ -98,7 +106,7 @@ function menu() {
     } },
     { label: 'Clear history', click: clips.clear },
     { type: 'separator' },
-    { label: 'Take screenshot', click: () => show('screenshot') },
+    { label: 'Take screenshot', click: () => setTimeout(() => show('screenshot'), 250) },
     { label: active === 'record' ? 'Stop recording' : 'Record screen', click: () => show('record') },
     { label: active === 'transcribe' ? 'Stop transcription' : 'Transcribe microphone', click: () => show('transcribe') },
     { type: 'separator' },
@@ -133,7 +141,7 @@ function register() {
 const accurate = () => !!settings.accuracy && settings.model !== largeFile && fs.existsSync(largeFile)
 function state() {
   return { mac, wayland, accurate: accurate(), compute: inventory && compute.describe(settings, inventory), portal: bridge?.status(),
-    speakerReady: fs.existsSync(speakerFile), settings, shortcuts, folders: listFolders(tree), snippets: listSnippets(tree), root, packaged: app.isPackaged,
+    speakerReady: fs.existsSync(speakerFile), snip: !!snips?.available(), settings, shortcuts, folders: listFolders(tree), snippets: listSnippets(tree), root, packaged: app.isPackaged,
     helpdesk: { ...settings.helpdesk, token: !!secrets.get('helpdesk'), tokenMode: secrets.mode(), status: link.status(),
       base: baseOf(settings.helpdesk.url), warning: settings.helpdesk.url ? checkUrl(settings.helpdesk.url).warning : '' },
     defaults: keys, version, models: [...models].map(([id, [size]]) =>
@@ -222,6 +230,19 @@ function connect() {
   }
   handle('sources', id => choose?.(id))
   handle('show', () => show())
+  handle('snip', async grant => {
+    const token = snipToken
+    snipToken = null
+    // Asking for permission needs Toolbox in front; a screenshot must not include it.
+    const hide = !grant && win.isVisible() && !win.isMinimized()
+    if (hide) {
+      win.hide()
+      await new Promise(resolve => setTimeout(resolve, 350))
+    }
+    const result = await snips.take({ grant: !!grant, token })
+    if (hide || result.ok || result.permission) show()
+    return result
+  })
   handle('minimize', () => { win.showInactive(); win.minimize() })
   handle('activity', name => { active = name; menu() })
   handle('saveImage', bytes => files.saveImage(Buffer.from(bytes)))
@@ -673,12 +694,12 @@ async function start() {
     if (result) throw Error(result)
     console.log('Haakony Toolbox smoke test passed')
     app.quit()
-  } else if (!(process.argv.includes('--login') && settings.background)) launch(process.argv)
+  } else if (!(process.argv.includes('--login') && settings.background)) launch(process.argv, startToken)
 }
 
-if (!app.requestSingleInstanceLock()) app.quit()
+if (!app.requestSingleInstanceLock({ token: process.env.XDG_ACTIVATION_TOKEN })) app.quit()
 else {
-  app.on('second-instance', (_, argv) => launch(argv))
+  app.on('second-instance', (_, argv, _cwd, extra) => launch(argv, extra?.token))
   app.on('activate', () => show())
   app.on('before-quit', () => { quitting = true })
   app.on('will-quit', () => globalShortcut.unregisterAll())

@@ -17,7 +17,7 @@ Source0: %{name}-%{version}-linux-%{electron_arch}.tar.gz
 Source1: %{name}.desktop
 Source2: icon.png
 Requires: gtk3, nss, libXScrnSaver, alsa-lib, mesa-libgbm, xdg-utils
-Recommends: xdg-desktop-portal, pipewire, pulseaudio-utils, python3-gobject-base
+Recommends: xdg-desktop-portal, pipewire, pulseaudio-utils, python3-gobject-base, gtk4
 
 %description
 Haakony Toolbox keeps clipboard history in memory and provides local snippets,

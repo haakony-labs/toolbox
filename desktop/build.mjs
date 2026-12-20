@@ -28,7 +28,7 @@ cpSync('onnxruntime-LICENSE', resolve(voices, 'onnxruntime-LICENSE'))
 const [out] = await packager({
   dir: '.', name, out: process.env.TOOLBOX_BUILD_DIR || 'dist', platform, arch, overwrite: true, asar: true,
   extraResource: [
-    voices, ...(mac ? [] : [resolve('portal.py')]),
+    voices, ...(mac ? [] : ['portal.py', 'snip.py', 'snip_overlay.py'].map(file => resolve(file))),
     ...(existsSync(resolve(runtime, 'whisper-cli')) ? [runtime] : [])
   ],
   executableName: mac ? name : pkg.name,

@@ -201,7 +201,45 @@ async function capture(video) {
     else await api.show()
   }
 }
-$('shot').onclick = () => capture(false)
+// Linux: snip.py freezes every monitor and returns the area picked in its overlay, as on Windows.
+async function screenshot() {
+  if (!data.snip) return capture(false)
+  if (editor.dirty() && !data.settings.autoSave) await api.show()
+  if (!await editor.discard()) return
+  const result = await api.snip()
+  if (result.busy || result.cancelled) return
+  if (result.image) return editor.open(await createImageBitmap(new Blob([result.image], { type: 'image/png' })))
+  if (result.permission) return askScreenshots(result)
+  if (result.unavailable) {
+    data.snip = false
+    notify('Install python3-gobject-base and gtk4 to select screenshots on the screen. Using screen sharing.', 8000)
+  } else notify((result.error || 'Screenshot failed.') + ' Using screen sharing instead.', 8000)
+  await api.show()
+  return capture(false)
+}
+
+function askScreenshots({ permission, app }) {
+  $('snipText').textContent = (permission === 'no'
+    ? 'Screenshots are turned off for Toolbox on this desktop. '
+    : 'Your desktop asks once before Toolbox may take screenshots. ') +
+    'Choose Allow screenshots, then Allow in the system dialog.' +
+    (app ? '' : ' Without the installed package the permission covers every app that is not sandboxed.')
+  $('snipDialog').showModal()
+}
+$('snipAllow').onclick = async () => {
+  $('snipAllow').disabled = true
+  try {
+    const result = await api.snip(true)
+    if (result.permission === 'yes') {
+      $('snipDialog').close()
+      return screenshot()
+    }
+    $('snipText').textContent = result.error || 'The desktop did not allow screenshots. Use screen sharing instead.'
+  } finally { $('snipAllow').disabled = false }
+}
+$('snipShare').onclick = () => { $('snipDialog').close(); capture(false) }
+$('snipCancel').onclick = () => $('snipDialog').close()
+$('shot').onclick = () => screenshot()
 $('record').onclick = () => {
   if (!recorder) return capture(true)
   if (recorder.state !== 'inactive') recorder.stop()

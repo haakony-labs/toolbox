@@ -76,8 +76,16 @@ to the first `{cursor}` marker. Manual copying removes the marker.
 
 ## Screenshots and recording
 
-Select **Captures**. Turn on **Select region** to drag over a frozen preview after choosing a window or
-display. On Wayland, screen sharing requires PipeWire and a working desktop portal.
+Select **Captures**. On Linux, **Screenshot** freezes every monitor as on Windows. Drag an area, even across
+monitors, or click to take the whole monitor. Esc or right-click cancels. A magnifier and the selection size
+show exact pixels. The first time, your desktop asks once whether Toolbox may take screenshots. Screenshots
+also work while you record or transcribe.
+
+- The overlay needs Python 3 with PyGObject and GTK 4 (`sudo dnf install python3-gobject-base gtk4`).
+  Without them, or with **Use screen sharing**, Toolbox uses the screen-sharing picker instead.
+- GNOME may not give the overlay keyboard focus until you click once. Dragging and right-click always work.
+- Turn on **Select region** to drag over a frozen preview when recording, on a Mac or through screen sharing.
+  On Wayland, screen sharing requires PipeWire and a working desktop portal.
 
 - Use **V** to select, drag, recolor or resize a mark. Double-click a label to edit it. Delete removes a mark.
 - **A** draws arrows, **R** boxes, **T** text, **N** numbered steps, **H** highlights, **B** blur and **C** crops.
@@ -240,6 +248,9 @@ instead. It creates the user `kari` there.
   `[HH:MM:SS] Speaker: text`. With **Save text** enabled the app appends those lines
   to a local UTF-8 file during the session. Renaming a speaker rewrites the file.
   Nothing is forwarded unless the HelpDesk link is switched on. The app has no network listener.
+- Linux screenshots go through the desktop's Screenshot portal, which saves the whole desktop as a PNG,
+  usually in Pictures. Toolbox reads that file and deletes it at once. Only the area you pick reaches the
+  editor, through a private temporary folder.
 - An upgrade reads only current settings. The next preferences save drops obsolete fields.
   Previously stored service keys and unrelated model files are left untouched and unused.
 
@@ -265,6 +276,7 @@ node_modules/.bin/electron test/devices.cjs
 node_modules/.bin/electron test/wattn.cjs
 node_modules/.bin/electron test/practice.cjs
 node_modules/.bin/electron test/helpdesk.cjs
+bash test/snip.sh
 npm start
 ```
 
@@ -272,7 +284,9 @@ Smoke and UI tests require a graphical session. The speech test uses a temporary
 microphone input. Fixtures download Tiny and WeSpeaker. The voice test also downloads a verified second
 recording. Use `TOOLBOX_ACCURACY=1 npm run live` with a cached Large v3 Q5 model,
 or `TOOLBOX_REPLAY=tiny node_modules/.bin/electron test/wattn.cjs` to test local audio import.
-On Fedora use `dbus-run-session -- python3 test/portal.py` for simulated portal calls. On a Mac
+On Fedora use `dbus-run-session -- python3 test/portal.py` for simulated portal calls.
+`test/snip.sh` runs the screenshot overlay in a throwaway headless GNOME session with two virtual
+monitors, so nothing opens on your screens. On a Mac
 `bash test/mac.sh` builds native helpers and runs the full local suite.
 
 ```sh
@@ -294,7 +308,8 @@ Electron's optional embedded ASAR integrity digest. Test on macOS before distrib
 
 The desktop build uses native desktop controls, local Whisper and WebM recording with optional MP4 export.
 It does not provide the always-on-top Windows recording frame and bar, retroactive audio saving, or full Windows
-shortcut behavior. Capture permissions, pointer visibility, background clipboard access and
+shortcut behavior. Wayland does not tell apps where windows are, so the Linux screenshot overlay cannot capture
+a window with one click. Drag around it instead. Capture permissions, pointer visibility, background clipboard access and
 minimized-window restoration depend on the desktop and compositor.
 
 See [test results and outstanding checks](TESTING.md) for what has been verified on each platform.

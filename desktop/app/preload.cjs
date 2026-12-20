@@ -9,7 +9,7 @@ for (const channel of [
   'activity', 'saveImage', 'copyImage', 'begin', 'append', 'end', 'list', 'open', 'folder', 'convert',
   'model', 'speech', 'identify', 'cancelDraft', 'replaceTranscript', 'saveText', 'copyText', 'practiceAudio', 'sampleCall', 'sampleAudio', 'quit',
   'phoneDevices', 'setPhone', 'helpdeskConfig', 'helpdeskToken', 'helpdeskTest', 'helpdeskOpen', 'helpdesk',
-  'helpdeskConnect', 'helpdeskCancel'
+  'helpdeskConnect', 'helpdeskCancel', 'snip'
 ]) api[channel] = (...args) => ipcRenderer.invoke(channel, ...args)
 
 for (const channel of ['action', 'choices', 'changed', 'progress', 'sound', 'soundError', 'speechWarning', 'cpuFallback', 'portalNotice', 'preferences', 'helpdesk', 'helpdeskPairing'])

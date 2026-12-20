@@ -51,7 +51,7 @@ function setActivity(name) {
   api.activity(name)
   clearInterval(clockTimer)
   $('stop').hidden = !name || name === 'starting'
-  $('shot').disabled = !!name
+  $('shot').disabled = !!name && !data.snip
   for (const id of ['mic','computer','speechMic','speechComputer','region','fps','saveLive','saveAudio','clearSpeech','splitAfter','saveSound','language','drafts','speakerModel','largeModel','forgetSpeaker','model','download','forget','phoneDevice','findPhones']) $(id).disabled = !!name
   $('speakers').disabled = !!name || !data.speakerReady
   $('accuracy').disabled = !!name || !data.models.some(m => m.id === 'large-v3-q5_0' && m.cached)
