@@ -2,7 +2,6 @@
 // HelpDesk link in the renderer: call events, the status chip and panel, and the settings page.
 // Events are fire-and-forget, so transcription carries on locally when the link is down.
 let linkStatus = { state: 'off' }, linkCall = false, phraseNumber = 0, pairingCode = null, shownBase
-const phraseIds = new Map()
 const linkWords = { connected: 'tilkoblet', connecting: 'kobler til', disconnected: 'frakoblet', off: 'av' }
 const channelOf = side => side === 'Me' ? 'agent' : 'caller'
 
@@ -10,18 +9,17 @@ function helpdeskSend(kind, payload) {
   return api.helpdesk(kind, payload).then(renderLink).catch(() => {})
 }
 function helpdeskStart(labels, device) {
-  phraseIds.clear()
   linkCall = !!data.helpdesk?.enabled && linkStatus.state !== 'off'
   if (linkCall) helpdeskSend('start', { lang: data.settings.language, channels: [...new Set(labels.map(channelOf))], device })
 }
-const phraseId = side => phraseIds.get(side) || phraseIds.set(side, 'u' + ++phraseNumber).get(side)
-function helpdeskDraft(side, text) {
-  if (linkCall) helpdeskSend('draft', { id: phraseId(side), channel: channelOf(side), text })
+// One id per sentence and side, so HelpDesk replaces exactly that sentence's live text with its final line.
+const phraseId = (side, n) => 'p' + n + (side === 'Me' ? 'a' : 'c')
+function helpdeskDraft(side, text, n) {
+  if (linkCall) helpdeskSend('draft', { id: phraseId(side, n), channel: channelOf(side), text })
 }
-function helpdeskFinal(side, speaker, t0, t1, text) {
-  if (linkCall) helpdeskSend('final', { id: phraseId(side), channel: channelOf(side), speaker, t0, t1, text })
+function helpdeskFinal(side, speaker, t0, t1, text, n = 'x' + ++phraseNumber) {
+  if (linkCall) helpdeskSend('final', { id: phraseId(side, n), channel: channelOf(side), speaker, t0, t1, text })
 }
-function helpdeskPhraseDone() { phraseIds.clear() }
 function helpdeskRename(from, to) { if (linkCall) helpdeskSend('rename', { from, to }) }
 function helpdeskEnd() {
   if (!linkCall) return

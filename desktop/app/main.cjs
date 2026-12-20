@@ -129,8 +129,10 @@ function register() {
   }
 }
 
+// Best accuracy: finished lines go through Large v3 while the live model keeps drafting.
+const accurate = () => !!settings.accuracy && settings.model !== largeFile && fs.existsSync(largeFile)
 function state() {
-  return { mac, wayland, compute: inventory && compute.describe(settings, inventory), portal: bridge?.status(),
+  return { mac, wayland, accurate: accurate(), compute: inventory && compute.describe(settings, inventory), portal: bridge?.status(),
     speakerReady: fs.existsSync(speakerFile), settings, shortcuts, folders: listFolders(tree), snippets: listSnippets(tree), root, packaged: app.isPackaged,
     helpdesk: { ...settings.helpdesk, token: !!secrets.get('helpdesk'), tokenMode: secrets.mode(), status: link.status(),
       base: baseOf(settings.helpdesk.url), warning: settings.helpdesk.url ? checkUrl(settings.helpdesk.url).warning : '' },
@@ -429,6 +431,8 @@ function connect() {
     }
     if (!processor) throw Error('Start transcription first.')
     if (practice) return processor.run(model, samples)
+    // The whole sentence from the live model at once, shown while Large v3 corrects it.
+    if (preview === 'quick') return accurate() ? processor.run(model, samples) : ''
     if (preview) {
       if (draft || !settings.drafts) return ''
       const controller = draft = new AbortController()
@@ -436,11 +440,11 @@ function connect() {
       catch { return '' } // Drafts are disposable, final recognition reports any error.
       finally { if (draft === controller) draft = null }
     }
-    draft?.abort()
-    if (settings.accuracy && model !== largeFile) {
+    if (accurate()) {
       try { return await processor.run(largeFile, samples) }
       catch { win.webContents.send('speechWarning', 'Large v3 failed. Using the live model for this phrase.') }
     }
+    draft?.abort()
     return processor.run(model, samples)
   })
   handle('identify', (side, samples) => voices?.identify(side, samples) ?? side)

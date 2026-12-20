@@ -48,7 +48,6 @@ function enqueuePractice(session, { start, speaker, pcm }) {
     if (!line) return
     const name = aliases.get(speaker) || speaker
     helpdeskFinal(speaker === 'Customer' ? 'Them' : 'Me', name, start, start + pcm.length / 16000, line)
-    helpdeskPhraseDone()
     $('text').value += '[' + timecode(start) + '] ' + name + ': ' + line + '\n'
     if (!aliases.size) savedTranscript = $('text').value
     updateCount()

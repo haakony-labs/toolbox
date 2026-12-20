@@ -6,7 +6,7 @@ class PhraseBuffer {
     this.drafts = options.processorOptions.drafts
     this.buffers = Array.from({ length: options.numberOfInputs }, () => new Float32Array(8 * this.rate))
     this.used = this.silence = this.elapsed = 0
-    this.nextDraft = 2 * this.rate
+    this.nextDraft = this.rate
     this.port.onmessage = () => {
       this.stopped = true
       this.send(false)
@@ -18,10 +18,11 @@ class PhraseBuffer {
       const samples = this.buffers.map(b => b.slice(0, this.used))
       this.port.postMessage({ draft, samples, start: this.elapsed - this.used }, samples.map(a => a.buffer))
     }
-    if (draft) this.nextDraft += 2 * this.rate
+    // A live draft every second of speech; the renderer skips one while the previous is still running.
+    if (draft) this.nextDraft += this.rate
     else {
       this.used = this.silence = 0
-      this.nextDraft = 2 * this.rate
+      this.nextDraft = this.rate
     }
   }
   process(inputs, outputs) {

@@ -156,6 +156,9 @@ async function listen() {
     const device = phone ? phone.label : sources.map(s => s.label === 'Me' ? 'Microphone' : 'Computer sound').join(' + ')
     helpdeskStart(sources.map(s => s.label), device)
     let queue = Promise.resolve(), stopping = false, pending = 0, drafting = false, revision = 0
+    // Sentence numbers tie live text to its final line. Finished sentences stay shown until their line lands.
+    let phrase = 0, finalized = -1, liveText = []
+    const correcting = new Map()
     // Times are counted from the start of the current conversation; a new call restarts them.
     let callStart = 0, heard = 0, lastLineEnd = null
     async function nextCall(at) {
@@ -185,34 +188,48 @@ async function listen() {
       numberOfInputs: sources.length, channelCount: 1, channelCountMode: 'explicit',
       processorOptions: { drafts: data.settings.drafts }
     })
+    function showDraft() {
+      $('draft').textContent = [...correcting.values()].flat().concat(liveText)
+        .map(({ side, line }) => (aliases.get(side) || side) + ' · ' + line).join('\n')
+    }
     function clearDraft() {
       revision++
-      $('draft').textContent = ''
+      liveText = []
+      showDraft()
       if (drafting) api.cancelDraft()
     }
-    async function recognize(samples, preview, version) {
+    const rows = lines => Object.entries(lines).map(([side, { line }]) => ({ side, line }))
+    async function recognize(samples, mode, version) {
       const lines = {}
       for (const [index, audio] of samples.entries()) {
-        if (preview && (stopping || revision !== version)) return {}
+        if (mode === 'draft' && (stopping || revision !== version)) return {}
         if (audio.length < 4000 || !audio.some(v => Math.abs(v) > 0.01)) continue
-        const line = (await api.speech(audio, preview)).trim().replace(/\s+/g, ' ')
+        const line = (await api.speech(audio, mode === 'draft' || mode)).trim().replace(/\s+/g, ' ')
         if (line && !/^(thanks? for watching|thank you|takk for at du så på|please subscribe|\[silence\])[.! ]*$/i.test(line))
           lines[sources[index].label] = { line, audio }
       }
       if (lines.Me && lines.Them && echo(lines.Me.line, lines.Them.line)) delete lines.Me
       return lines
     }
-    async function preview(samples, version) {
+    async function preview(samples, version, n) {
       drafting = true
       try {
-        const lines = await recognize(samples, true, version)
+        const lines = await recognize(samples, 'draft', version)
         if (revision !== version || stopping) return
-        $('draft').textContent = Object.entries(lines)
-          .map(([side, {line}]) => (aliases.get(side) || side) + ' · ' + line).join('\n')
-        for (const [side, {line}] of Object.entries(lines)) helpdeskDraft(side, line)
+        liveText = rows(lines)
+        showDraft()
+        for (const { side, line } of liveText) helpdeskDraft(side, line, n)
       } finally { drafting = false }
     }
-    async function processPair(start, samples) {
+    // With Best accuracy the live model gives the whole sentence at once while Large v3 corrects it.
+    async function quick(samples, n) {
+      const lines = rows(await recognize(samples, 'quick'))
+      if (n <= finalized || !lines.length) return
+      correcting.set(n, lines)
+      showDraft()
+      for (const { side, line } of lines) helpdeskDraft(side, line, n)
+    }
+    async function processPair(start, samples, n) {
       const lines = await recognize(samples, false)
       const pause = data.settings.splitAfter
       if (pause && lastLineEnd !== null && Object.keys(lines).length && (start - lastLineEnd) / 16000 >= pause)
@@ -225,12 +242,14 @@ async function listen() {
         const entry = '[' + timecode((start - callStart) / 16000) + '] ' + (aliases.get(id) || id) + ': ' + line + '\n'
         text.value += entry
         text.scrollTop = bottom ? text.scrollHeight : position
-        helpdeskFinal(side, aliases.get(id) || id, (start - callStart) / 16000, (start + audio.length - callStart) / 16000, line)
+        helpdeskFinal(side, aliases.get(id) || id, (start - callStart) / 16000, (start + audio.length - callStart) / 16000, line, n)
         lastLineEnd = start + audio.length
         if (live) { const saved = text.value; await api.addLine(entry); savedTranscript = saved }
         updateCount()
       }
-      helpdeskPhraseDone()
+      finalized = n
+      correcting.delete(n)
+      showDraft()
     }
     function showQueue() {
       const info = $('speechInfo')
@@ -244,12 +263,16 @@ async function listen() {
       if (!packet) return done()
       const { samples, start, draft } = packet
       heard = Math.max(heard, start + samples[0].length)
+      // Large v3 runs in its own worker, so drafts carry on while it corrects earlier sentences.
       if (draft) {
-        if (!stopping && !pending && !drafting) preview(samples, revision).catch(failure)
+        if (!stopping && !drafting && (!pending || data.accurate)) preview(samples, revision, phrase).catch(failure)
         return
       }
+      const n = phrase++
+      if (liveText.length) correcting.set(n, liveText)
       clearDraft()
-      queue = queue.then(() => processPair(start, samples)).catch(fail).finally(() => { pending--; showQueue() })
+      if (data.accurate) quick(samples, n).catch(() => {})
+      queue = queue.then(() => processPair(start, samples, n)).catch(fail).finally(() => { pending--; showQueue() })
       pending++
       showQueue()
       if (pending > 12) fail(Error('Whisper fell behind. Finishing with the audio collected so far.'))
@@ -273,6 +296,8 @@ async function listen() {
         await sound.close()
         await queue
       } finally {
+        correcting.clear()
+        clearDraft()
         helpdeskEnd()
         await api.finishText()
         call.live = false
