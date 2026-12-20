@@ -171,7 +171,7 @@ async function png(bitmap) {
   return new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer())
 }
 
-async function capture(video) {
+async function capture(video, delayed = false) {
   if (activity) return
   const region = $('region').checked
   const fps = Number($('fps').value)
@@ -184,6 +184,7 @@ async function capture(video) {
     preview.srcObject = stream
     preview.muted = true
     await preview.play()
+    if (delayed && !video) await new Promise(resolve => setTimeout(resolve, 3000))
     const area = region && await chooseRegion(preview, stream.getVideoTracks()[0])
     if (region && !area) return
     if (video) {
@@ -210,9 +211,9 @@ async function capture(video) {
   if (shot) await api.editImage(shot)
 }
 // Linux: snip.py freezes every monitor and the area picked in its overlay opens in an editor window, as on Windows.
-async function screenshot() {
-  if (!data.snip) return capture(false)
-  const result = await api.snip()
+async function screenshot(delayed = data.settings.shotDelay) {
+  if (!data.snip) return capture(false, delayed)
+  const result = await api.snip(false, delayed)
   if (result.busy || result.cancelled || result.ok) return
   if (result.permission) return askScreenshots(result)
   if (result.unavailable) {

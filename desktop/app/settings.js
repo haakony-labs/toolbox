@@ -1,8 +1,9 @@
 'use strict'
 const fields = ['cursor','center','minimized','history', 'capacity', 'background', 'shortcuts', 'language', 'drafts', 'speakers', 'accuracy', 'saveSound',
-  'login','keepImages','keepFiles','paste','fps','microphone','output','autoSave','autoMp4','saveLive','splitAfter']
-const keyNames = { nextWindow: 'Next window of this app', previousWindow: 'Previous window of this app', clipboard: 'Quick picker', screenshot: 'Take screenshot', record: 'Record screen', transcribe: 'Transcribe' }
+  'login','keepImages','keepFiles','paste','fps','microphone','output','autoSave','shotDelay','autoMp4','saveLive','splitAfter']
+const keyNames = { nextWindow: 'Next window of this app', previousWindow: 'Previous window of this app', clipboard: 'Quick picker', screenshot: 'Take screenshot', screenshotDelay: 'Screenshot in 3 seconds', record: 'Record screen', transcribe: 'Transcribe' }
 let tools = {}, binding, lastSound
+const keyLabel = value => value.replace('CommandOrControl', data.mac ? 'Cmd' : 'Ctrl').replace('Alt', data.mac ? 'Option' : 'Alt')
 
 function renderFolders() {
   const folders = data.folders.map(f => f.group).sort()
@@ -52,7 +53,7 @@ function renderKeys() {
   $('keys').replaceChildren()
   for (const [name, value] of Object.entries(data.settings.keys)) {
     const row = element('div', null, 'row')
-    const display = value.replace('CommandOrControl', data.mac ? 'Cmd' : 'Ctrl').replace('Alt',data.mac ? 'Option' : 'Alt')
+    const display = keyLabel(value)
     const control = button(display, () => {
       binding = name
       control.textContent = 'Press shortcut…'
@@ -241,9 +242,22 @@ $('checkTools').onclick = $('checkSpeech').onclick = checkTools
 
 api.portalNoticeEvent(notify)
 $('portal').onclick = () => applyState(api.waylandSession(!data.portal?.connected && !data.portal?.pending))
+function renderShotKeys(settings) {
+  const [now, later] = ['screenshot', 'screenshotDelay'].map(k => settings.enabled[k] && keyLabel(settings.keys[k]))
+  const text = [now && now + ' takes a screenshot', later && later + ' takes one after 3 seconds'].filter(Boolean).join(', ')
+  if (settings.shortcuts) return $('shotKeys').replaceChildren(text ? text + '.' : '')
+  const on = button('Turn on', () => {
+    $('shortcuts').checked = true
+    saveSettings()
+  })
+  on.className = 'quiet'
+  $('shotKeys').replaceChildren('Global shortcuts are off. ', on)
+}
+
 function renderSettings() {
   $('version').textContent = 'Desktop · ' + data.version
   const settings = data.settings
+  renderShotKeys(settings)
   for (const id of fields) {
     const field = $(id)
     if (id === 'output' && !field.options.length) field.add(new Option('System output', ''))
@@ -268,7 +282,7 @@ function renderSettings() {
     'Requires xdotool. Only when opening the picker from another app.'
   renderKeys()
   $('shortcutHelp').textContent = 'Click a shortcut and press a modifier with a letter, digit or function key.' +
-    (data.wayland ? ' Wayland may ask for approval. You can also bind --clipboard, --screenshot, --record or --transcribe in desktop settings.' : '')
+    (data.wayland ? ' Wayland may ask for approval. You can also bind --clipboard, --screenshot, --screenshotDelay, --record or --transcribe in desktop settings.' : '')
   $('pasteHelp').textContent = 'Copy an entry, then paste with ' + (data.mac ? '⌘V.' : 'Ctrl+V.') +
     (data.portal?.connected ? ' Background clipboard connected.' : data.wayland ? ' Wayland may only share the latest copy when Toolbox has focus.' : '')
   $('root').textContent = data.root

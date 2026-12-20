@@ -41,12 +41,14 @@ Global shortcuts are opt-in. The defaults use Ctrl+Alt on Fedora or Cmd+Option o
 | --- | --- | --- |
 | V | Quick picker | `haakony-toolbox --clipboard` |
 | S | Screenshot | `haakony-toolbox --screenshot` |
+| Shift+S | Screenshot after 3 seconds | `haakony-toolbox --screenshotDelay` |
 | R | Start or stop recording | `haakony-toolbox --record` |
 | T | Start or stop transcription | `haakony-toolbox --transcribe` |
 
 Enable individual actions from the tray or the shortcut list. Use F13–F24 alone or a modifier plus
-a letter, digit or function key. Wayland may request shortcut approval. If registration fails, bind the
-launcher commands in desktop settings using the full path. On native Wayland, Toolbox uses OpenGL ES for
+a letter, digit or function key. **Captures** shows the screenshot keys, or a **Turn on** button while
+shortcuts are off. On GNOME Wayland the desktop asks once, in an Add Keyboard Shortcuts dialog, and you
+can change them later in GNOME Settings under Apps. If registration fails, bind the launcher commands in desktop settings using the full path. On native Wayland, Toolbox uses OpenGL ES for
 WebGPU by default. The window opens immediately while Toolbox waits up to ten seconds for a tray
 host. On GNOME without tray support, use the launcher or run the same executable again to reopen a
 background window. Use **Quit Toolbox** before switching builds.
@@ -81,6 +83,9 @@ monitors, or click to take the whole monitor. Esc or right-click cancels. A magn
 show exact pixels. The first time, your desktop asks once whether Toolbox may take screenshots. Screenshots
 also work while you record or transcribe. Every screenshot opens in an editor window of its own, as on
 Windows, so you can keep several open.
+
+- Turn on **Screenshot after 3 s**, or use Ctrl+Alt+Shift+S or the tray's **Take screenshot in 3 seconds**, to
+  open a menu or hover over something before the screen freezes. Toolbox hides at once and waits three seconds.
 
 - The overlay needs Python 3 with PyGObject and GTK 4 (`sudo dnf install python3-gobject-base gtk4`).
   Without them, or with **Use screen sharing**, Toolbox uses the screen-sharing picker instead.
@@ -287,7 +292,8 @@ recording. Use `TOOLBOX_ACCURACY=1 npm run live` with a cached Large v3 Q5 model
 or `TOOLBOX_REPLAY=tiny node_modules/.bin/electron test/wattn.cjs` to test local audio import.
 On Fedora use `dbus-run-session -- python3 test/portal.py` for simulated portal calls.
 `test/snip.sh` runs the screenshot overlay in a throwaway headless GNOME session with two virtual
-monitors, so nothing opens on your screens. On a Mac
+monitors, so nothing opens on your screens. It also approves the shortcuts in GNOME's dialog and presses
+Ctrl+Alt+Shift+S. On a Mac
 `bash test/mac.sh` builds native helpers and runs the full local suite.
 
 ```sh

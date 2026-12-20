@@ -7,7 +7,7 @@ Icon=haakony-toolbox
 Terminal=false
 Categories=Utility;
 StartupWMClass=haakony-toolbox
-Actions=Clipboard;Screenshot;Record;Transcribe;
+Actions=Clipboard;Screenshot;ScreenshotDelay;Record;Transcribe;
 
 [Desktop Action Clipboard]
 Name=Open clipboard
@@ -16,6 +16,10 @@ Exec=haakony-toolbox --clipboard
 [Desktop Action Screenshot]
 Name=Take screenshot
 Exec=haakony-toolbox --screenshot
+
+[Desktop Action ScreenshotDelay]
+Name=Take screenshot in 3 seconds
+Exec=haakony-toolbox --screenshotDelay
 
 [Desktop Action Record]
 Name=Start or stop recording

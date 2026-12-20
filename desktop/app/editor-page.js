@@ -11,8 +11,12 @@ function notify(message, duration = 3500) {
 }
 window.addEventListener('unhandledrejection', event => notify(String(event.reason?.message || event.reason), 8000))
 window.addEventListener('focus', async () => { data = await api.state() })
+// Quitting closes this window twice (directly and through the main window): answer once.
+let closing = false
 api.actionEvent(async action => {
-  if (action === 'close') api.close(await editor.discard())
+  if (action !== 'close' || closing) return
+  closing = true
+  try { await api.close(await editor.discard()) } finally { closing = false }
 })
 const ready = new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve)).then(async () => {
   data = await api.state()

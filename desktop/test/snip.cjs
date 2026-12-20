@@ -91,6 +91,36 @@ app.once('browser-window-created', (_, win) => {
       assert.deepEqual(await js('api.list()'), before)
       console.log('Right-click cancelled and brought Toolbox back unchanged')
 
+      const snipping = () => { try { return !!execFileSync('pgrep', ['-P', String(process.pid), '-f', 'snip.py']) } catch { return false } }
+      async function later(start, steps) {
+        await start()
+        await delay(2000)
+        assert.equal(snipping(), false, 'The screen is not frozen before three seconds have passed')
+        for (let wait = 0; wait < 40 && !snipping(); wait++) await delay(100)
+        assert.equal(snipping(), true, 'The overlay opened after the delay')
+        await delay(1500)
+        await input(...steps)
+        const edit = await editor()
+        await edit.page("$('saveImage').onclick()")
+        return edit
+      }
+      edit = await later(() => { js('screenshot(true)') }, ['to 200 150', 'down', 'drag 300 200', 'up'])
+      assert.deepEqual(await edit.size(), [300, 200])
+      assert.deepEqual(await newest(), [300, 200])
+      await edit.close()
+      console.log('A delayed screenshot froze the screen after three seconds')
+
+      await js("$('shortcuts').checked = true; saveSettings()")
+      await delay(2500)
+      if (output) await input('shot ' + path.join(output, 'shortcuts.png'))
+      await input('key 0xffe1 0xff09', 'key 0x20')
+      await delay(1000)
+      edit = await later(() => input('key 0xffe3 0xffe9 0xffe1 0x53'), ['to 300 200', 'down', 'drag 200 100', 'up'])
+      assert.deepEqual(await edit.size(), [200, 100])
+      assert.deepEqual(await newest(), [200, 100])
+      await edit.close()
+      console.log('Ctrl+Alt+Shift+S, approved in GNOME’s shortcut dialog, took a delayed screenshot')
+
       await shoot('to 1500 300', 'down', 'up')
       edit = await editor()
       assert.deepEqual(await edit.size(), [1024, 768])

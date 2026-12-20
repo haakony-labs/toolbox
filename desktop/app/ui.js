@@ -168,6 +168,7 @@ function action(name) {
   if (name === 'busy') return notify('Stop the active session before quitting.')
   if (name === 'clipboard' || name === 'settings') return tab(name)
   tab(name === 'transcribe' ? 'transcripts' : 'captures')
+  if (name === 'screenshotDelay') return $('shot').disabled || screenshot(true)
   $(name === 'transcribe' ? 'listen' : name === 'record' ? 'record' : 'shot').click()
 }
 

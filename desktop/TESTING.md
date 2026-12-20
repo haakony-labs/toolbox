@@ -38,11 +38,15 @@ physical desktop. `test/snip.sh` passed: the one-time permission dialog, a 400 �
 cancel, a click on the second monitor (1024 × 768), an area across both monitors, and no portal file
 left behind. Each screenshot opened in its own focused editor window, as did **Edit** in the library.
 Closing a window and quitting Toolbox auto-saved an unsaved screenshot when that setting was on.
+A delayed screenshot left the screen unfrozen for two seconds and opened the overlay after three.
+After **Turn on**, GNOME's Add Keyboard Shortcuts dialog was approved from the keyboard and
+Ctrl+Alt+Shift+S took a delayed 200 × 100 screenshot. Quitting with an open editor once saved the
+screenshot twice; the editor now answers the second close request once, and two more runs passed.
 Separate runs of the helper passed Enter, Esc after a click, Esc with an activation token
 and Alt+Tab cancel. Without a token GNOME gives the overlay no keyboard focus until the first click.
-The 47 Node tests passed. `npm run smoke` stops at its practice-recording length check, which
-predates this change. With that and two other stale sample-call checks relaxed for one run, it passed,
-including its new editor window check.
+The 47 Node tests passed, and `test/interface.cjs` passed in a headless session. `npm run smoke`
+stops at its practice-recording length check, which predates this change. With that and two other
+stale sample-call checks relaxed for one run, it passed, including its editor window check.
 
 ## Previous 0.12.0 local transcription checks
 

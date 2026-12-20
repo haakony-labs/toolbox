@@ -1,5 +1,5 @@
 """Pointer and keys for a headless GNOME test session through Mutter's RemoteDesktop API.
-Reads lines from stdin: 'to X Y', 'down', 'up', 'right', 'drag DX DY', 'key KEYSYM' or 'shot FILE'."""
+Reads lines from stdin: 'to X Y', 'down', 'up', 'right', 'drag DX DY', 'key KEYSYM...' (held together) or 'shot FILE'."""
 import sys
 import time
 
@@ -48,8 +48,11 @@ for line in sys.stdin:
     elif word == 'drag':
         move(float(args[0]), float(args[1]))
     elif word == 'key':
-        send('NotifyKeyboardKeysym', '(ub)', int(args[0], 0), True)
-        send('NotifyKeyboardKeysym', '(ub)', int(args[0], 0), False)
+        syms = [int(arg, 0) for arg in args]
+        for sym in syms:
+            send('NotifyKeyboardKeysym', '(ub)', sym, True)
+        for sym in reversed(syms):
+            send('NotifyKeyboardKeysym', '(ub)', sym, False)
     elif word == 'shot':
         call('/org/gnome/Shell/Screenshot', 'org.gnome.Shell.Screenshot', 'Screenshot', V('(bbs)', (False, False, args[0])))
     print('done', flush=True)

@@ -51,11 +51,13 @@
     <div class="line"><h1>Captures</h1><button class="primary" id="shot">Take screenshot</button><button id="record">Record screen</button></div>
     <div class="options">
       <label><input type="checkbox" id="region"> Select region</label>
+      <label title="Gives you time to open a menu before the screen freezes"><input type="checkbox" id="shotDelay"> Screenshot after 3 s</label>
       <label><input type="checkbox" id="mic"> Microphone</label>
       <label><input type="checkbox" id="computer"> Computer sound</label>
       <span class="spacer"></span><select id="fps" aria-label="Recording frame rate"><option value="15">15 fps</option><option value="30">30 fps</option><option value="60">60 fps</option></select>
     </div>
     <p id="recordHint">Toolbox minimizes during recording. Reopen it to pause or stop.</p>
+    <p id="shotKeys"></p>
     <div class="line"><h2>Saved captures</h2>
       <select id="kind" aria-label="Filter captures"><option value="">All types</option><option value="png">Screenshots</option><option value="video">Videos</option><option value="gif">GIFs</option></select><button class="quiet folder" data-kind="Screenshot">Pictures ↗</button><button class="quiet folder" data-kind="Recording">Videos ↗</button></div>
     <div id="media" class="gallery"></div>

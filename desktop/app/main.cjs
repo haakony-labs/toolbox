@@ -67,7 +67,7 @@ const speakerFile = path.join(modelFolder, speaker.file)
 const largeFile = path.join(modelFolder, 'ggml-large-v3-q5_0.bin')
 const startToken = process.env.XDG_ACTIVATION_TOKEN
 const keys = { clipboard: 'CommandOrControl+Alt+V', screenshot: 'CommandOrControl+Alt+S',
-  record: 'CommandOrControl+Alt+R', transcribe: 'CommandOrControl+Alt+T',
+  screenshotDelay: 'CommandOrControl+Alt+Shift+S', record: 'CommandOrControl+Alt+R', transcribe: 'CommandOrControl+Alt+T',
   ...(!wayland && { nextWindow: 'Alt+F6', previousWindow: 'Alt+Shift+F6' }) }
 let win, tray, tree, settings, clips, choose, snipToken, editing
 const snips = mac ? null : snipper(path.join(app.isPackaged ? process.resourcesPath : path.dirname(__dirname), 'snip.py'))
@@ -82,7 +82,7 @@ function show(action) {
       dialog.showErrorBox('Window switching unavailable', mac ? 'Check Accessibility and Automation access.' : 'Install xprop and xdotool for X11.'))
   if (action === 'clipboard' && quick) return quick.open()
   // The overlay comes first: Toolbox opens afterwards with the editor, or when it has to ask.
-  if (action === 'screenshot' && snips?.available()) return win.webContents.send('action', action)
+  if (action?.startsWith('screenshot') && snips?.available()) return win.webContents.send('action', action)
   if (win.isMinimized()) win.restore()
   win.show()
   win.focus()
@@ -92,7 +92,7 @@ function show(action) {
 function launch(args, token) {
   const action = Object.keys(keys).find(k => args.includes('--' + k))
   // A desktop shortcut's activation token lets the screenshot overlay take keyboard focus.
-  snipToken = action === 'screenshot' ? token || args.find(a => a.startsWith('--xdg-activation-token='))?.slice(23) : null
+  snipToken = action?.startsWith('screenshot') ? token || args.find(a => a.startsWith('--xdg-activation-token='))?.slice(23) : null
   show(action)
 }
 
@@ -108,6 +108,7 @@ function menu() {
     { label: 'Clear history', click: clips.clear },
     { type: 'separator' },
     { label: 'Take screenshot', click: () => setTimeout(() => show('screenshot'), 250) },
+    { label: 'Take screenshot in 3 seconds', click: () => show('screenshotDelay') },
     { label: active === 'record' ? 'Stop recording' : 'Record screen', click: () => show('record') },
     { label: active === 'transcribe' ? 'Stop transcription' : 'Transcribe microphone', click: () => show('transcribe') },
     { type: 'separator' },
@@ -115,7 +116,7 @@ function menu() {
       { label: 'Enable shortcuts', type: 'checkbox', checked: settings.shortcuts,
         click: item => win.webContents.send('preferences', update({ shortcuts: item.checked })) },
       ...Object.keys(keys).map(k => ({
-        label: ({clipboard:'Quick picker',screenshot:'Screenshot',record:'Recording',transcribe:'Transcription',
+        label: ({clipboard:'Quick picker',screenshot:'Screenshot',screenshotDelay:'Screenshot in 3 seconds',record:'Recording',transcribe:'Transcription',
           nextWindow:'Next window',previousWindow:'Previous window'})[k],
         type: 'checkbox', checked: settings.enabled[k],
         click: item => win.webContents.send('preferences', update({enabled:{ ...settings.enabled,[k]:item.checked }}))
@@ -194,7 +195,7 @@ function connect() {
       ...compute.preferences(active || tester ? settings : s),
       drafts: !!s.drafts, speakers: !!s.speakers && fs.existsSync(speakerFile),
       accuracy: !!s.accuracy && fs.existsSync(largeFile), saveSound: !!s.saveSound,
-      autoSave: !!s.autoSave, autoMp4: !!s.autoMp4, saveLive: !!s.saveLive,
+      autoSave: !!s.autoSave, autoMp4: !!s.autoMp4, saveLive: !!s.saveLive, shotDelay: !!s.shotDelay,
       splitAfter: [0, 30, 60, 120, 300].includes(Number(s.splitAfter)) ? Number(s.splitAfter) : 60,
       history: Boolean(s.history), capacity: Math.min(30, Math.max(5, Number(s.capacity) || 10)),
       shortcuts: Boolean(s.shortcuts), background: Boolean(s.background),
@@ -231,15 +232,14 @@ function connect() {
   }
   handle('sources', id => choose?.(id))
   handle('show', () => show())
-  handle('snip', async grant => {
+  handle('snip', async (grant, delayed) => {
     const token = snipToken
     snipToken = null
     // Asking for permission needs Toolbox in front; a screenshot must not include it.
     const hide = !grant && win.isVisible() && !win.isMinimized()
-    if (hide) {
-      win.hide()
-      await new Promise(resolve => setTimeout(resolve, 350))
-    }
+    if (hide) win.hide()
+    const wait = grant ? 0 : delayed === true ? 3000 : hide ? 350 : 0
+    if (wait) await new Promise(resolve => setTimeout(resolve, wait))
     const { image, ...result } = await snips.take({ grant: !!grant, token })
     if (hide || result.permission) show()
     if (image) await editing.edit(image)
@@ -516,7 +516,7 @@ async function selectSource(request, callback) {
 
 async function start() {
   settings = { paths: {}, cursor: true, center: false, minimized: true, history: false, keepImages: true, keepFiles: true, keys, fps: 30, login: false, paste: false,
-    computeDevice: 'auto', cpuThreads: 0, drafts: true, speakers: false, accuracy: false, saveSound: false, autoSave: false, autoMp4: false, saveLive: false, microphone: '', output: '', capacity: 10, background: false, shortcuts: false,
+    computeDevice: 'auto', cpuThreads: 0, drafts: true, speakers: false, accuracy: false, saveSound: false, autoSave: false, shotDelay: false, autoMp4: false, saveLive: false, microphone: '', output: '', capacity: 10, background: false, shortcuts: false,
     language: 'auto', model: '', folder: '', splitAfter: 60, phone: null, helpdesk: { enabled: false, url: '', agent: '', name: '' } }
   // Read only current preferences. Older profiles may include retired settings.
   const saved = readJson(config, {})
