@@ -409,7 +409,7 @@ function connect() {
   })
   handle('practiceAudio', async id => {
     const calls = ['01-regning','02-hytte','03-faktura','04-nyttaar']
-    if (!calls.includes(id)) throw Error('Unknown recording.')
+    if (!calls.includes(id.replace(/-natural$/, ''))) throw Error('Unknown recording.')
     const bytes = await fs.promises.readFile(path.join(demoFolder,'audio', id + '.wav'))
     return Uint8Array.from(bytes).buffer
   })

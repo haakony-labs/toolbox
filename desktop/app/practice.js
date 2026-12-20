@@ -13,8 +13,14 @@ $('closePractice').onclick = () => $('practiceDialog').close()
 for (const choice of document.querySelectorAll('[data-call]')) {
   choice.onclick = () => {
     $('practiceDialog').close()
-    return startPractice(choice.dataset.call, choice.children[1].firstChild.nodeValue)
+    const natural = $('naturalPace').checked
+    return startPractice(choice.dataset.call + (natural ? '-natural' : ''),
+      choice.children[1].firstChild.nodeValue + (natural ? ' · natural pace' : ''))
   }
+}
+$('naturalPace').onchange = () => {
+  for (const time of document.querySelectorAll('#callChoices time'))
+    time.textContent = time.dataset[$('naturalPace').checked ? 'natural' : 'spaced']
 }
 
 function updatePractice() {

@@ -160,11 +160,14 @@ Click **Refresh devices** after adding files. Each model used with an NPU needs 
 
 Go to **Transcripts → Sample calls** and choose a recording. The four [audio-only exercises](app/samples/wattn/audio)
 cover a spot-price bill, a cabin meter, a missing invoice and New Year renewal. Each has ten alternating turns
-between two synthetic Norwegian voices, spaced about two to three seconds apart. The player sends only audio
+between two synthetic Norwegian voices, spaced about two to three seconds apart. Tick **Natural pace** for versions
+with half-second pauses, as in a real call, which leave a slower model less time to catch up. The player sends only audio
 already played to your live Whisper model in Norwegian. It infers the speaker from the stereo balance.
 A multilingual model is required. Large v3 Turbo is a good starting point. Microphone and system capture
 stay off. **Pause** stops playback while recognition catches up. **Stop sample** finishes the audio already heard.
 Select **Save** if you want to keep a transcript. The new recordings have no accompanying scripts or transcripts.
+The voices are ElevenLabs Eleven v4 voices. [samples/make-calls.py](samples/make-calls.py) regenerates the recordings,
+the replay call and its transcript with the key in `desktop/.env`.
 
 ### Review a recording
 

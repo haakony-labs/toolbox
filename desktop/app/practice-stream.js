@@ -1,6 +1,6 @@
 'use strict'
-// The practice recordings pan the agent left and the caller right. Split by silence,
-// measure the louder channel and pass real PCM to Whisper only as it plays.
+// The practice recordings pan the agent left and the caller right. Split by silence or a change
+// of louder channel and pass real PCM to Whisper only as it plays.
 class PracticeStream {
   constructor(buffer, emit) {
     this.left = buffer.getChannelData(0)
@@ -22,6 +22,9 @@ class PracticeStream {
         r += this.right[i] ** 2
       }
       if (Math.max(l,r) > 0.000025 * (this.offset - from)) {
+        // In natural-pace calls a short pause followed by the other channel is a new turn.
+        if (this.talking && from - this.last >= this.rate * .25 && (r > l) !== (this.rightEnergy > this.leftEnergy))
+          this.flush(from)
         if (!this.talking) this.start = Math.max(0, from - Math.round(this.rate * .16))
         this.talking = true
         this.last = this.offset
@@ -32,10 +35,10 @@ class PracticeStream {
         this.flush()
     }
   }
-  flush() {
+  flush(limit = this.offset) {
     if (!this.talking) return
     const caller = this.rightEnergy > this.leftEnergy
-    const end = Math.min(this.offset, this.last + Math.round(.32 * this.rate))
+    const end = Math.min(limit, this.last + Math.round(.32 * this.rate))
     const pcm = (caller ? this.right : this.left).slice(this.start,end)
     this.talking = false
     this.leftEnergy = this.rightEnergy = 0

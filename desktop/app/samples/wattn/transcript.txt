@@ -1,22 +1,16 @@
-[00:00:00] Person 1: Hei, du har kommet til Vattenkundeseivike.
-[00:00:02] Person 1: Hva kan jeg hjelpe deg med?
-[00:00:04] Person 2: Hei, jeg bestilte Norges pris i oktober. Hvorfor står det fortsatt spotpris på strømregningen min?
-[00:00:09] Person 1: Har du både strøm og nettlei på den samme fakturaen?
-[00:00:12] Person 2: Ja, det har jeg. Jeg ser bare på den delen som gjelder strøm.
-[00:00:15] Person 1: Da kan du se under nettleie.
-[00:00:17] Person 1: Vi fakturerer fortsatt spotpris, og nettselskapet regner ut forskjellen.
-[00:00:21] Person 2: Her står det et fradrag for Norges pris. Betyr det at jeg har betalt for mye?
-[00:00:25] Person 1: Nei, når spotprisen er høyere enn Norgespis får du et fradrag.
-[00:00:29] Person 1: Er den lavere får du et tillegg.
-[00:00:31] Person 2: Da skjønner jeg regningen, men hva med hytta? Må jeg bestille der også?
-[00:00:35] Person 1: Ja, du må velge måleren på hytta og bestille Norgespris separat på min side hos Elhub.
-[00:00:39] Person 2: Og hvor mye strøm kan jeg bruke på hytta til den prisen?
-[00:00:43] Person 1: Grensen på hytta er 1000 kWh i måneden.
-[00:00:46] Person 1: Resten går på den vanlige strømavtalen din.
-[00:00:48] Person 2: En siste ting. Fortsetter Norges pris automatisk etter nyttår?
-[00:00:52] Person 1: Nei, du må bestille på nytt.
-[00:00:54] Person 1: For neste år åpner bestillingen 5. januar.
-[00:00:57] Person 2: Hva om jeg bestiller den 10. januar? Mister jeg de første dagene da?
-[00:01:01] Person 1: Nei.
-[00:01:02] Person 1: Bestiller du senest 14. januar, gjelder Norgespris fra 1. januar.
-[00:01:06] Person 2: Da setter jeg en påminnelse. Tusen takk for hjelpen, og ha en fin dag!
+[00:00:00] Person 1: Hei, du har kommet til Vatten kundeservice. Hva kan jeg hjelpe deg med?
+[00:00:04] Person 2: Hei, jeg bestilte en morgespris i oktober. Hvorfor står det fortsatt spotpris på strømregningen min?
+[00:00:12] Person 1: Har du både strøm og nettleie på den samme fakturaen?
+[00:00:16] Person 2: Ja, det har jeg. Jeg ser bare på den delen som gjelder strøm.
+[00:00:21] Person 1: Da kan du se under nettleie. Vi fakturerer fortsatt spotpris, og nettselskapet regner ut forskjellen.
+[00:00:28] Person 2: Her står det et fradrag for norgespris. Betyr det at jeg har betalt for mye?
+[00:00:34] Person 1: Nei, når spotprisen er høyere enn norgespris, får du et fradrag. Er den lavere, får du et tillegg.
+[00:00:42] Person 2: Da skjønner jeg regningen. Men hva med hytta? Må jeg bestille der også?
+[00:00:47] Person 1: Ja, du må velge måleren på hytta og bestille norgespris separat på min side hos L-Hub.
+[00:00:53] Person 2: Og hvor mye strøm kan jeg bruke på hytta til den prisen?
+[00:00:58] Person 1: Gremsen på hytta er 1000 kWh i måneden. Resten går på den vanlige strømavtalen din.
+[00:01:05] Person 2: En siste ting. Fortsetter norgespris automatisk etter nytt år?
+[00:01:10] Person 1: Nei, du må bestille på nytt. For neste år åpner bestillingen 5. januar.
+[00:01:16] Person 2: Hva om jeg bestiller den 10. januar? Mister jeg de første dagene da?
+[00:01:21] Person 1: Nei, bestiller du senest 14. januar gjelder Norgespris fra 1. januar.
+[00:01:27] Person 2: Da setter jeg en påminnelse. Tusen takk for hjelpen, og ha en fin dag!

@@ -118,8 +118,8 @@
             <div class="line"><strong id="recordingName"></strong><span id="recordingKind"></span><button class="quiet" id="rerun">Transcribe again</button></div>
             <audio id="playback" controls preload="metadata"></audio>
             <div id="chapters" hidden>
-              <button data-second="4">Bill</button><button data-second="31">Cabin</button>
-              <button data-second="48">Renewal</button><button data-second="57">Deadline</button>
+              <button data-second="4">Bill</button><button data-second="42">Cabin</button>
+              <button data-second="65">Renewal</button><button data-second="76">Deadline</button>
               <button data-second="">Full call</button>
             </div>
           </div>
@@ -284,11 +284,12 @@
 <dialog id="practiceDialog" aria-labelledby="practiceHeading">
   <div class="line"><h2 id="practiceHeading">Sample calls</h2><button id="closePractice" aria-label="Close sample calls">Close</button></div>
   <p>Norwegian · Synthetic voices · Whisper transcribes the audio as you listen. Your microphone stays off.</p>
+  <label class="row" id="paceRow"><span>Natural pace<small>Short pauses between speakers, as in a real call. Long pauses give slower models time to catch up.</small></span><input type="checkbox" id="naturalPace"></label>
   <div id="callChoices">
-    <button data-call="01-regning"><span data-icon="play"></span><span>Spot price on the bill<small>Norgespris and an unexpected charge</small></span><time>1:06</time></button>
-    <button data-call="02-hytte"><span data-icon="play"></span><span>A second meter<small>Cabin usage and the monthly limit</small></span><time>1:01</time></button>
-    <button data-call="03-faktura"><span data-icon="play"></span><span>Missing invoice<small>Finding the bill and setting up payment</small></span><time>1:02</time></button>
-    <button data-call="04-nyttaar"><span data-icon="play"></span><span>Renewal after New Year<small>Dates and a planned trip</small></span><time>1:00</time></button>
+    <button data-call="01-regning"><span data-icon="play"></span><span>Spot price on the bill<small>Norgespris and an unexpected charge</small></span><time data-spaced="1:04" data-natural="0:47">1:04</time></button>
+    <button data-call="02-hytte"><span data-icon="play"></span><span>A second meter<small>Cabin usage and the monthly limit</small></span><time data-spaced="1:03" data-natural="0:47">1:03</time></button>
+    <button data-call="03-faktura"><span data-icon="play"></span><span>Missing invoice<small>Finding the bill and setting up payment</small></span><time data-spaced="1:01" data-natural="0:45">1:01</time></button>
+    <button data-call="04-nyttaar"><span data-icon="play"></span><span>Renewal after New Year<small>Dates and a planned trip</small></span><time data-spaced="0:58" data-natural="0:42">0:58</time></button>
   </div>
   <p id="practiceModel"></p>
   <button class="quiet" id="guided">Replay with a prepared transcript</button>

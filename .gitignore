@@ -13,3 +13,6 @@ desktop/app/generated/
 .env
 .env.*
 !.env.example
+
+# ElevenLabs replies cached by desktop/samples/make-calls.py
+desktop/samples/.tts-cache/

@@ -9,6 +9,7 @@ const temp = fs.mkdtempSync(path.join(os.tmpdir(),'toolbox-practice-'))
 const output = process.env.TOOLBOX_SCREENSHOTS
 const model = process.env.TOOLBOX_MODEL || path.resolve('dist/fixtures/ggml-tiny.bin')
 const index = Number(process.env.TOOLBOX_CALL || 0)
+const natural = !!process.env.TOOLBOX_NATURAL
 if (output) fs.mkdirSync(output, {recursive:true})
 assert.ok(fs.existsSync(model), 'Choose a multilingual model with TOOLBOX_MODEL')
 app.setPath('userData',temp)
@@ -46,7 +47,12 @@ app.once('browser-window-created', (_,win) => {
       await js("window.mediaAttempts=0; navigator.mediaDevices.getUserMedia = () => {mediaAttempts++; throw Error('Unexpected microphone access')}; $('demo').click()")
       assert.equal(await js("document.querySelectorAll('[data-call]').length"),4)
       await snap('chooser')
+      if (natural) {
+        await js("$('naturalPace').click()")
+        assert.equal(await js("document.querySelector('#callChoices time').textContent"),'0:47')
+      }
       await js("document.querySelectorAll('[data-call]')["+index+"].click()")
+      if (natural) assert.match(await js("$('practiceName').textContent"),/natural pace/)
       await wait("activity==='practice' && practiceAudio.currentTime > .5")
       assert.equal(await js("displayedText()"),'')
       assert.ok(await js("!bundledTranscript && $('player').hidden"))

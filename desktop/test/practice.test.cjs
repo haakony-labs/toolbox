@@ -6,9 +6,9 @@ const vm = require('node:vm')
 const {PracticeStream} = require('../app/practice-stream.js')
 const audio = path.join(__dirname,'../app/samples/wattn/audio')
 
-test('four stereo calls have alternating roles, ample silence and no transcript sidecars', () => {
+test('four stereo calls, spaced and natural pace, have alternating roles and no transcript sidecars', () => {
   const files = fs.readdirSync(audio)
-  assert.equal(files.length,4)
+  assert.equal(files.length,8)
   for (const file of files) {
     assert.match(file,/\.wav$/)
     const b = fs.readFileSync(path.join(audio,file))
@@ -38,7 +38,8 @@ test('four stereo calls have alternating roles, ample silence and no transcript 
       assert.ok(turn.pcm.length > 16000)
       const prev = turns[i-1]
       // Trimmed PCM includes .16 s before and .32 s after the speech.
-      if (prev) assert.ok(turn.start-prev.start-prev.pcm.length/16000 > 1.5)
+      const pause = prev && turn.start-prev.start-prev.pcm.length/16000
+      if (prev) assert.ok(file.includes('-natural') ? pause < 1 : pause > 1.5, file + ' ' + pause)
     }
   }
 })
