@@ -268,14 +268,15 @@
       <h2>HelpDesk link</h2>
       <div class="list">
         <label class="row"><span>Send calls to HelpDesk<small>While on, transcript text and call details go to the server below. Audio is never sent.</small></span><input id="helpdeskEnabled" type="checkbox"></label>
-        <label class="row"><span>Server address</span><input id="helpdeskUrl" type="url" placeholder="wss://helpdesk.example/ws/toolbox" spellcheck="false" autocomplete="off"></label>
+        <div class="row"><span>HelpDesk address or key<small id="helpdeskWho"></small></span>
+          <input id="helpdeskTarget" placeholder="helpdesk.example or 192.168.1.10:8700" spellcheck="false" autocomplete="off" aria-label="HelpDesk address or key"><button id="helpdeskConnect">Connect</button></div>
+        <div class="row" id="helpdeskPairRow" hidden><span>Code <strong id="helpdeskCode"></strong><small>Approve it in the browser window that opened. Sign in there first if HelpDesk asks.</small></span><button id="helpdeskCancel">Cancel</button></div>
         <p id="helpdeskWarning" class="warning" hidden></p>
-        <label class="row"><span>Agent id</span><input id="helpdeskAgent" placeholder="kari" spellcheck="false" autocomplete="off" maxlength="64"></label>
-        <div class="row"><span>Agent token<small id="helpdeskTokenState"></small></span>
-          <input id="helpdeskToken" type="password" autocomplete="off" placeholder="Paste token" aria-label="Agent token"><button id="helpdeskSaveToken">Save</button><button id="helpdeskForget" hidden>Forget</button></div>
-        <div class="row"><span id="helpdeskTestResult" role="status">Test uses the address, agent id and token above.</span><button id="helpdeskTest">Test connection</button></div>
+        <div class="row"><span>Key<small id="helpdeskTokenState"></small></span><button id="helpdeskForget" hidden>Forget</button></div>
+        <div class="row"><span id="helpdeskTestResult" role="status">Test connects once with the saved address and key.</span><button id="helpdeskTest">Test connection</button></div>
         <div class="row"><span>Status<small id="helpdeskStatus"></small></span></div>
       </div>
+      <p>Enter the HelpDesk address and press Connect. HelpDesk opens in the browser, where you sign in and approve this PC. An admin can instead give you a key line from HelpDesk settings to paste here.</p>
       <p>Sent: call start and end, live drafts, finished lines with channel, speaker and times, speaker renames and Pause AI. Never sent: audio, files, API keys or the caller's number.</p>
     </div>
   </section>

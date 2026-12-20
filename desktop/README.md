@@ -183,11 +183,15 @@ a speaker to rename them or **Edit** to correct the text. Reopening paired live 
 Toolbox can stream calls to a separate HelpDesk server, which runs the assistant and shows the agent screen.
 Toolbox only captures and transcribes.
 
-1. In **Settings → HelpDesk**, enter the server address, your agent id and the agent token, then
-   **Test connection**. Use `wss://`. `ws://` is accepted only for localhost and private networks, with a
-   warning. The link is off until you switch it on.
-2. The token is encrypted with the OS keyring (Electron safeStorage) and never written to the settings file.
-   Without a keyring, as with the Linux `basic_text` backend, it is kept in memory until you quit.
+1. In **Settings → HelpDesk**, enter the HelpDesk address (such as `helpdesk.example` or `192.168.1.10:8700`)
+   and press **Connect**. Toolbox shows a code and opens HelpDesk in the browser, where you sign in and approve
+   this PC. Toolbox then saves the key, learns your agent id and switches the link on. An admin can instead give
+   you a key line from HelpDesk settings (`https://…/pair#hd_…`): paste it into the same field and press
+   **Connect**. HTTPS is required except on this computer and private networks, which get a warning.
+2. Pairing sends this PC's host name and the Toolbox version to HelpDesk, which shows them while you approve and
+   names the key after the host. The key is encrypted with the OS keyring (Electron safeStorage) and never
+   written to the settings file. Without a keyring, as with the Linux `basic_text` backend, it is kept in memory
+   until you quit. When the key is revoked in HelpDesk the link stops and asks you to press **Connect** again.
 3. **Phone device** in **Settings → Speech** picks a headset or USB phone. Its input is the agent, and its
    output is read through the PulseAudio/PipeWire monitor with parec as the caller. On macOS the microphone
    is the agent and computer sound is the caller.
@@ -203,14 +207,18 @@ reconnect (1, 2, 5, 10, then every 30 seconds). An `auth` error stops reconnecti
 glossary terms, which are added to Whisper's prompt for the rest of the session.
 
 The protocol is [app/helpdesk-protocol.schema.json](app/helpdesk-protocol.schema.json).
-To try it without a server, run the fake server and point Toolbox at `ws://localhost:8710/ws/toolbox`
-with any agent id and token:
+To try it without a server, run the fake server and connect Toolbox to `localhost:8710`. It approves the
+pairing as soon as the browser opens its page:
 
 ```sh
 node test/fake-helpdesk.cjs            # prints every message, acks it and serves /call/<id>
 node test/fake-helpdesk.cjs --refuse   # answers hello with an auth error
 node test/fake-helpdesk.cjs --no-ack   # never acks, to watch resending
+node_modules/.bin/electron test/helpdesk-pair.cjs   # Connect, Cancel, key line and Forget, against the fake
 ```
+
+`HELPDESK=192.168.1.10:8700 HELPDESK_ADMIN=<admin token>` runs `test/helpdesk-pair.cjs` against a real HelpDesk
+instead. It creates the user `kari` there.
 
 ## Privacy and storage
 

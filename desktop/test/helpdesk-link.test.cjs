@@ -245,7 +245,7 @@ test('an auth error stops reconnecting and shows the message', async t => {
   await settle()
   assert.equal(c.timers.size, 0)
   assert.equal(link.status().state, 'disconnected')
-  assert.equal(link.status().error, 'Ukjent eller tilbakekalt agent-token.')
+  assert.match(link.status().error, /disconnected in HelpDesk\. Press Connect/)
   assert.equal(calls(server, 'hello').length, 1)
 })
 

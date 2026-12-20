@@ -20,7 +20,7 @@
         "type": "object",
         "properties": {
           "type": { "const": "hello" },
-          "agent": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "agent": { "type": "string", "maxLength": 64 },
           "client": { "type": "string", "pattern": "^toolbox/" },
           "token": { "type": "string", "minLength": 1, "maxLength": 512 },
           "resume": {

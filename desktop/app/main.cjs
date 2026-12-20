@@ -13,6 +13,7 @@ const { speaker, download, models, installed, cli } = require('./models.cjs')
 const { login, picker } = require('./desktop.cjs')
 const { computerAudio, phoneDevices } = require('./sound.cjs')
 const { helpdeskLink, testConnection, checkUrl } = require('./helpdesk-link.cjs')
+const { parseTarget, pair, linkUrl, baseOf } = require('./helpdesk-pair.cjs')
 const { secretStore } = require('./secrets.cjs')
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'toolbox', privileges: { standard: true, secure: true, stream: true } }])
@@ -37,7 +38,7 @@ const snippets = path.join(app.getPath('userData'), 'snippets.json')
 let root = path.join(app.getPath('documents'), app.name)
 let files, quick, audio, downloading
 const demoFolder = path.join(__dirname, 'samples', 'wattn')
-let voices, draft, bridge, processor, tester, inventory, scanning, link, secrets
+let voices, draft, bridge, processor, tester, inventory, scanning, link, secrets, pairing
 let glossary = []
 const version = require('../package.json').version
 // Glossary terms from the HelpDesk container, as Whisper's initial prompt.
@@ -132,7 +133,7 @@ function state() {
   return { mac, wayland, compute: inventory && compute.describe(settings, inventory), portal: bridge?.status(),
     speakerReady: fs.existsSync(speakerFile), settings, shortcuts, folders: listFolders(tree), snippets: listSnippets(tree), root, packaged: app.isPackaged,
     helpdesk: { ...settings.helpdesk, token: !!secrets.get('helpdesk'), tokenMode: secrets.mode(), status: link.status(),
-      warning: settings.helpdesk.url ? checkUrl(settings.helpdesk.url).warning : '' },
+      base: baseOf(settings.helpdesk.url), warning: settings.helpdesk.url ? checkUrl(settings.helpdesk.url).warning : '' },
     defaults: keys, version, models: [...models].map(([id, [size]]) =>
       ({ id, size, cached: fs.existsSync(path.join(modelFolder, 'ggml-' + id + '.bin')) })) }
 }
@@ -292,13 +293,36 @@ function connect() {
     return update({ phone })
   })
   handle('helpdeskConfig', s => {
-    const agent = String(s.agent || '').trim()
-    if (!/^[\w.@-]{0,64}$/.test(agent)) throw Error('The agent id may use letters, digits, dot, dash, underscore and @.')
-    const url = s.url ? checkUrl(s.url).url : ''
-    update({ helpdesk: { enabled: !!s.enabled && !!url, url, agent } })
+    update({ helpdesk: { ...settings.helpdesk, enabled: !!s.enabled && !!settings.helpdesk.url } })
     configureLink()
     return state()
   })
+  // An address pairs through the browser; a key line (or a bare key for the saved address) is used as it is.
+  handle('helpdeskConnect', async value => {
+    const target = parseTarget(value, baseOf(settings.helpdesk.url))
+    pairing?.abort()
+    let found = target.token && { token: target.token, agent: '', name: '' }
+    if (!found) {
+      const controller = pairing = new AbortController()
+      try {
+        found = await pair({ base: target.base, device: os.hostname(), version, signal: controller.signal,
+          onCode: code => { win.webContents.send('helpdeskPairing', code); shell.openExternal(code.url).catch(() => {}) } })
+      } catch (error) {
+        if (error.cancelled) return null
+        throw error
+      } finally {
+        if (pairing === controller) {
+          pairing = null
+          win.webContents.send('helpdeskPairing', null)
+        }
+      }
+    }
+    await secrets.set('helpdesk', found.token)
+    update({ helpdesk: { enabled: true, url: linkUrl(target.base).url, agent: found.agent, name: found.name } })
+    configureLink()
+    return state()
+  })
+  handle('helpdeskCancel', () => { pairing?.abort() })
   handle('helpdeskToken', async token => {
     token = String(token || '').trim()
     if (token.length > 512 || /[\x00-\x20]/.test(token)) throw Error('Paste the token without spaces.')
@@ -306,8 +330,8 @@ function connect() {
     configureLink()
     return state()
   })
-  handle('helpdeskTest', s => testConnection({ url: s.url, agent: String(s.agent || '').trim(), version,
-    token: String(s.token || '').trim() || secrets.get('helpdesk') }))
+  handle('helpdeskTest', () => testConnection({ url: settings.helpdesk.url, agent: settings.helpdesk.agent, version,
+    token: secrets.get('helpdesk') }))
   handle('helpdeskOpen', async () => {
     const url = link.status().screen
     if (!/^https?:\/\//i.test(url)) throw Error('HelpDesk has not sent a call screen yet.')
@@ -474,7 +498,7 @@ async function selectSource(request, callback) {
 async function start() {
   settings = { paths: {}, cursor: true, center: false, minimized: true, history: false, keepImages: true, keepFiles: true, keys, fps: 30, login: false, paste: false,
     computeDevice: 'auto', cpuThreads: 0, drafts: true, speakers: false, accuracy: false, saveSound: false, autoSave: false, autoMp4: false, saveLive: false, microphone: '', output: '', capacity: 10, background: false, shortcuts: false,
-    language: 'auto', model: '', folder: '', splitAfter: 60, phone: null, helpdesk: { enabled: false, url: '', agent: '' } }
+    language: 'auto', model: '', folder: '', splitAfter: 60, phone: null, helpdesk: { enabled: false, url: '', agent: '', name: '' } }
   // Read only current preferences. Older profiles may include retired settings.
   const saved = readJson(config, {})
   for (const key of Object.keys(settings)) if (Object.hasOwn(saved, key)) settings[key] = saved[key]
@@ -528,7 +552,12 @@ async function start() {
   audio = computerAudio((...args) => wc.send(...args))
   secrets = secretStore(app.getPath('userData'), safeStorage)
   await secrets.load('helpdesk')
-  link = helpdeskLink({ version, onChange: status => wc.send('helpdesk', status), onGlossary: terms => {
+  link = helpdeskLink({ version, onChange: status => {
+    // A pasted key learns its agent from welcome: keep it, so the next start says who is connected.
+    if (status.agent && status.agent !== settings.helpdesk.agent)
+      update({ helpdesk: { ...settings.helpdesk, agent: status.agent, name: '' } })
+    wc.send('helpdesk', status)
+  }, onGlossary: terms => {
     glossary = terms
     processor?.setPrompt(promptText())
   } })

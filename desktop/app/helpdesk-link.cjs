@@ -26,7 +26,7 @@ function checkUrl(value) {
   if (url.protocol === 'wss:') return { url: url.href, warning: '' }
   if (url.protocol !== 'ws:') throw Error('The address must start with wss:// (or ws:// on this computer or the LAN).')
   if (!privateHost(url.hostname)) throw Error('Use wss:// for servers outside this computer and the local network.')
-  return { url: url.href, warning: 'Unencrypted connection. Use ws:// only on this computer or a trusted local network.' }
+  return { url: url.href, warning: 'Unencrypted connection. Use it only on this computer or a trusted local network.' }
 }
 
 const clip = (value, max) => String(value ?? '').slice(0, max)
@@ -43,7 +43,7 @@ function helpdeskLink({ WebSocket = globalThis.WebSocket, version = '0', onChang
   function status() {
     let pending = 0
     for (const call of calls.values()) pending += call.unacked.length
-    return { state, call: current, screen, paused, error, warning, pending }
+    return { state, agent: config.agent, call: current, screen, paused, error, warning, pending }
   }
   const changed = () => onChange(status())
 
@@ -95,6 +95,8 @@ function helpdeskLink({ WebSocket = globalThis.WebSocket, version = '0', onChang
     try { message = JSON.parse(String(raw)) } catch { return }
     if (!message || typeof message !== 'object') return
     if (message.type === 'welcome') {
+      // The server knows the agent from the key, so a freshly pasted key learns it here.
+      if (typeof message.agent === 'string' && message.agent) config.agent = clip(message.agent, 64)
       state = 'connected'
       attempt = 0
       error = ''
@@ -116,6 +118,7 @@ function helpdeskLink({ WebSocket = globalThis.WebSocket, version = '0', onChang
     } else if (message.type === 'error') {
       error = clip(message.message || message.code, 300)
       if (message.code === 'auth') {
+        error = 'This ToolBox was disconnected in HelpDesk. Press Connect to pair it again.'
         authFailed = true
         state = 'disconnected'
         disconnect()
@@ -165,7 +168,7 @@ function helpdeskLink({ WebSocket = globalThis.WebSocket, version = '0', onChang
       attempt = 0
       error = ''
       warning = config.url ? checkUrl(config.url).warning : ''
-      if (!config.enabled || !config.url || !config.token || !config.agent) {
+      if (!config.enabled || !config.url || !config.token) {
         // Switched off: forget calls and queued text, so nothing is sent later.
         state = 'off'
         calls.clear()
@@ -174,7 +177,7 @@ function helpdeskLink({ WebSocket = globalThis.WebSocket, version = '0', onChang
         paused = false
         cancelDrafts()
         finals.clear()
-        if (config.enabled) error = 'Add the server address, agent id and token.'
+        if (config.enabled) error = 'Press Connect to link this ToolBox to HelpDesk.'
       } else connect()
       changed()
       return status()
@@ -257,7 +260,7 @@ function helpdeskLink({ WebSocket = globalThis.WebSocket, version = '0', onChang
 // One hello and the first reply, on a separate socket. Resolves with the agent the server accepted.
 function testConnection({ WebSocket = globalThis.WebSocket, url, agent, token, version = '0', timeout = 6000 }) {
   const { url: address } = checkUrl(url)
-  if (!agent || !token) return Promise.reject(Error('Add the agent id and token first.'))
+  if (!token) return Promise.reject(Error('Press Connect first.'))
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(address)
     const finish = (fn, value) => {
@@ -267,7 +270,7 @@ function testConnection({ WebSocket = globalThis.WebSocket, url, agent, token, v
       fn(value)
     }
     const timer = setTimeout(() => finish(reject, Error('No answer from the server.')), timeout)
-    ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', agent, client: 'toolbox/' + version, token }))
+    ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', agent: agent || '', client: 'toolbox/' + version, token }))
     ws.onmessage = event => {
       let message
       try { message = JSON.parse(String(event.data)) } catch { return }
@@ -279,4 +282,4 @@ function testConnection({ WebSocket = globalThis.WebSocket, url, agent, token, v
   })
 }
 
-module.exports = { helpdeskLink, testConnection, checkUrl, BACKOFF, CAP }
+module.exports = { helpdeskLink, testConnection, checkUrl, privateHost, BACKOFF, CAP }

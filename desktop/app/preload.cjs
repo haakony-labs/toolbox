@@ -8,9 +8,10 @@ for (const channel of [
   'state', 'settings', 'history', 'remove', 'clear', 'copy', 'snippet', 'edit', 'editFolder', 'sources', 'show', 'minimize',
   'activity', 'saveImage', 'copyImage', 'begin', 'append', 'end', 'list', 'open', 'folder', 'convert',
   'model', 'speech', 'identify', 'cancelDraft', 'replaceTranscript', 'saveText', 'copyText', 'practiceAudio', 'sampleCall', 'sampleAudio', 'quit',
-  'phoneDevices', 'setPhone', 'helpdeskConfig', 'helpdeskToken', 'helpdeskTest', 'helpdeskOpen', 'helpdesk'
+  'phoneDevices', 'setPhone', 'helpdeskConfig', 'helpdeskToken', 'helpdeskTest', 'helpdeskOpen', 'helpdesk',
+  'helpdeskConnect', 'helpdeskCancel'
 ]) api[channel] = (...args) => ipcRenderer.invoke(channel, ...args)
 
-for (const channel of ['action', 'choices', 'changed', 'progress', 'sound', 'soundError', 'speechWarning', 'cpuFallback', 'portalNotice', 'preferences', 'helpdesk'])
+for (const channel of ['action', 'choices', 'changed', 'progress', 'sound', 'soundError', 'speechWarning', 'cpuFallback', 'portalNotice', 'preferences', 'helpdesk', 'helpdeskPairing'])
   api[channel + 'Event'] = fn => ipcRenderer.on(channel, (_, data) => fn(data))
 contextBridge.exposeInMainWorld('toolbox', api)
