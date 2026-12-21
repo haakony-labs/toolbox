@@ -10,6 +10,7 @@ mod compute;
 mod ipc;
 mod library;
 mod media;
+mod quick;
 mod models;
 mod secrets;
 mod snippets;
@@ -27,7 +28,7 @@ use tauri::{Emitter, Manager, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 use crate::toolbox::{Paths, Toolbox, read_json};
 
-const SHIM: &str = include_str!("shim.js");
+pub const SHIM: &str = include_str!("shim.js");
 const SMOKE_TEST: &str = include_str!("smoke.js");
 const CALL_TEST: &str = include_str!("calltest.js");
 
@@ -68,12 +69,12 @@ fn user_data(smoke: Option<&PathBuf>) -> PathBuf {
     dirs::config_dir().unwrap_or_else(std::env::temp_dir).join("Haakony Toolbox")
 }
 
-fn show(window: &WebviewWindow, action: Option<&str>) {
+pub fn show(window: &WebviewWindow, action: Option<&str>) {
     let _ = window.unminimize();
     let _ = window.show();
     let _ = window.set_focus();
     if let Some(action) = action {
-        let _ = window.emit("action", action);
+        let _ = window.emit_to("main", "action", action);
     }
 }
 
@@ -138,6 +139,15 @@ fn main() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        quick::pressed(app, shortcut.id());
+                    }
+                })
+                .build(),
+        )
         .invoke_handler(tauri::generate_handler![ipc::ipc, ipc::ipc_bytes, smoke_result, test_report])
         .register_asynchronous_uri_scheme_protocol("toolbox", |context, request, responder| {
             let app = context.app_handle().clone();
@@ -214,6 +224,9 @@ fn main() {
                 session: Mutex::new(None),
                 pairing: Mutex::new(None),
                 clips: Default::default(),
+                quick: Default::default(),
+                bound: Default::default(),
+                testing: smoke || call_test,
                 downloading: Mutex::new(None),
                 tester: Mutex::new(None),
             });
@@ -263,6 +276,7 @@ fn main() {
                     }
                 })
                 .build(app)?;
+            quick::register(app.handle(), &toolbox);
             let launch = ["clipboard", "screenshot", "record", "transcribe"].into_iter().find(|k| args.iter().any(|a| a == &format!("--{k}")));
             let background = toolbox.setting("background").as_bool().unwrap_or(false);
             if !(args.iter().any(|a| a == "--login") && background) {
@@ -271,12 +285,23 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == "picker" {
+                // Close on blur, as the Electron popup does, once it has had focus at all.
+                if let (WindowEvent::Focused(focused), Some(toolbox)) = (event, window.try_state::<Arc<Toolbox>>()) {
+                    if *focused {
+                        toolbox.quick.focused.store(true, std::sync::atomic::Ordering::SeqCst);
+                    } else if toolbox.quick.focused.load(std::sync::atomic::Ordering::SeqCst) {
+                        let _ = window.hide();
+                    }
+                }
+                return;
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let Some(toolbox) = window.try_state::<Arc<Toolbox>>() else { return };
                 let busy = !toolbox.active.lock().unwrap().is_empty();
                 if busy {
                     api.prevent_close();
-                    let _ = window.emit("action", "busy");
+                    let _ = window.emit_to("main", "action", "busy");
                 } else if toolbox.setting("background").as_bool().unwrap_or(false) {
                     api.prevent_close();
                     let _ = window.hide();

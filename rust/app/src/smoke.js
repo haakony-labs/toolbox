@@ -31,11 +31,20 @@ window.addEventListener('DOMContentLoaded', () => (async () => {
   // Clipboard history: a copy and a snippet that pastes the clipboard back.
   $('history').checked = true
   await saveSettings()
+  let changed = 0
+  api.changedEvent(() => changed++)
+  await new Promise(resolve => setTimeout(resolve, 100))
   await api.copyText('Toolbox smoke')
+  await new Promise(resolve => setTimeout(resolve, 300))
+  if (!changed) throw Error('No changed event after a copy')
   if (await api.snippet('{clipboard}!{cursor}?') !== 1) throw Error('Snippet caret failed')
   const copies = (await api.history()).map(c => c.text)
   if (copies.join('|') !== 'Toolbox smoke!?|Toolbox smoke') throw Error('Clipboard history failed: ' + copies.join('|'))
   await step('clipboard history')
+  // The quick picker opens; a pick while it is not focused does nothing.
+  await api.quick()
+  await api.pick('x')
+  await step('quick picker')
   const status = await api.helpdesk('pause', { on: true })
   if (status.state !== 'off') throw Error('HelpDesk link should be off')
 })().then(() => '', error => String(error?.message || error) + (error?.stack ? ' at ' + error.stack : ''))

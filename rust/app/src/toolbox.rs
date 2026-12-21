@@ -40,6 +40,11 @@ pub struct Toolbox {
     pub session: Mutex<Option<crate::call::Session>>,
     pub pairing: Mutex<Option<helpdesk_link::Pairing>>,
     pub clips: crate::clips::Clips,
+    pub quick: crate::quick::Quick,
+    /// Registered global shortcuts: shortcut id to action.
+    pub bound: Mutex<std::collections::HashMap<u32, String>>,
+    /// Smoke and call tests: no global shortcuts.
+    pub testing: bool,
     /// Set while a model downloads; storing true cancels it.
     pub downloading: Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
     /// Set while the device test runs; storing true cancels it.
@@ -207,7 +212,7 @@ impl Toolbox {
             "speakerReady": self.paths.models.join("campplus.onnx").exists(),
             "settings": settings,
             // Global shortcuts come with the shortcuts port; none are registered yet.
-            "shortcuts": [],
+            "shortcuts": self.bound.lock().unwrap().values().cloned().collect::<Vec<_>>(),
             "folders": snippets::list_folders(&tree),
             "snippets": snippets::list_snippets(&tree),
             "root": self.library().root().display().to_string(),

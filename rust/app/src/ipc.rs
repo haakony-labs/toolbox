@@ -367,23 +367,47 @@ fn not_ported(channel: &str) -> String {
 }
 
 #[tauri::command]
-pub async fn ipc(app: AppHandle, toolbox: State<'_, Arc<Toolbox>>, channel: String, args: Vec<Value>) -> Result<Value, String> {
+pub async fn ipc(
+    app: AppHandle,
+    webview: tauri::Webview,
+    toolbox: State<'_, Arc<Toolbox>>,
+    channel: String,
+    args: Vec<Value>,
+) -> Result<Value, String> {
     let toolbox = toolbox.inner().clone();
     if !crate::channels::CALLS.contains(&channel.as_str()) && !crate::channels::NATIVE_CALLS.contains(&channel.as_str()) {
         return Err("Unknown call.".into());
+    }
+    // The picker may only choose, close and remove entries, as handle() in main.cjs allows.
+    let from_picker = webview.label() == "picker";
+    if (from_picker && !["pick", "dismiss", "remove"].contains(&channel.as_str())) || (!from_picker && webview.label() != "main") {
+        return Err("Unexpected sender".into());
     }
     let window = app.get_webview_window("main");
     match channel.as_str() {
         "state" => Ok(toolbox.state()),
         "settings" => {
             let changes = settings_changes(&toolbox, &arg(&args, 0))?;
-            toolbox.update(changes)
+            toolbox.update(changes)?;
+            crate::quick::register(&app, &toolbox);
+            crate::quick::refresh(&app, &toolbox, false);
+            Ok(toolbox.state())
+        }
+        "quick" => crate::quick::open(&app, &toolbox).await.map(|_| Value::Null),
+        "pick" => {
+            let index = arg(&args, 1).as_u64().map(|i| i as usize);
+            crate::quick::pick(&app, &toolbox, text(&arg(&args, 0), 100), index).await
+        }
+        "dismiss" => {
+            crate::quick::dismiss(&app);
+            Ok(Value::Null)
         }
         "windowKeys" | "waylandSession" => Ok(Value::Null),
         "history" => Ok(toolbox.clips.list()),
         "remove" => {
             toolbox.clips.remove(&text(&arg(&args, 0), 100));
             let _ = app.emit("changed", ());
+            crate::quick::refresh(&app, &toolbox, false);
             Ok(Value::Null)
         }
         "clear" => {

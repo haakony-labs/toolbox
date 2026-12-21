@@ -60,7 +60,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
             libasound2-dev libpulse-dev libpipewire-0.3-dev libclang-dev libxdo-dev libssl-dev xvfb \
-            libvulkan-dev glslc pulseaudio pulseaudio-utils python3-websockets
+            libvulkan-dev glslc pulseaudio pulseaudio-utils python3-websockets \
+            openbox xdotool xclip python3-gi gir1.2-gtk-3.0
       - name: Vulkan SDK
         if: runner.os == 'Windows'
         uses: jakoch/install-vulkan-sdk-action@v1
@@ -100,6 +101,9 @@ jobs:
       - name: Live call test (Linux)
         if: runner.os == 'Linux'
         run: tools/call-test.sh ~/whisper-models/ggml-tiny.bin
+      - name: Quick picker and paste (Linux)
+        if: runner.os == 'Linux'
+        run: PYTHON=/usr/bin/python3 tools/picker-test.sh
       - name: Smoke test
         if: runner.os != 'Linux'
         run: perl -e 'alarm 180; exec @ARGV' ./target/debug/haakony-toolbox --smoke-test

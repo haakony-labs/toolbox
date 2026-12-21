@@ -27,6 +27,7 @@ sys-locale = "0.3"
 trash = "5.2.9"
 tauri = { version = "2.11.6", features = ["tray-icon", "image-png"] }
 tauri-plugin-dialog = "2.9.0"
+tauri-plugin-global-shortcut = "2.4.1"
 tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "sync", "time"] }
 toolbox-audio = { path = "../crates/audio", features = ["capture"] }
 toolbox-speakers = { path = "../crates/speakers", features = ["onnx"] }
@@ -48,5 +49,5 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 keyring = { version = "3.6.3", features = ["apple-native"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_System_DataExchange"] }
+windows-sys = { version = "0.61.2", features = ["Win32_System_DataExchange", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
 keyring = { version = "3.6.3", features = ["windows-native"] }

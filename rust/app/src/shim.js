@@ -32,7 +32,7 @@
       : (...args) => internals().invoke('ipc', { channel, args: args.map(plain) }).catch(failed)
   for (const channel of [...events, 'phrase'])
     api[channel + 'Event'] = fn => internals().invoke('plugin:event|listen', {
-      event: channel, target: { kind: 'Any' },
+      event: channel, target: { kind: 'WebviewWindow', label: internals().metadata.currentWebview.label },
       handler: internals().transformCallback(event => fn(event.payload))
     })
   Object.defineProperty(window, 'toolbox', { value: Object.freeze(api) })
