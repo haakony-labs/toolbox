@@ -48,6 +48,8 @@ internal sealed class AppConfig
     /// <summary>Windows audio endpoint id; empty means the default communications microphone.</summary>
     public string MicrophoneId { get; set; } = "";
     public bool RecordComputerAudio { get; set; } = true;
+    /// <summary>Windows audio output recorded as "Them" (a headset or phone adapter); empty means the default speakers.</summary>
+    public string ComputerAudioId { get; set; } = "";
     /// <summary>Empty means Documents\Transcripts\Haakony Toolbox.</summary>
     public string TranscriptFolder { get; set; } = "";
     /// <summary>Start each transcription with "Save audio" ticked (it can be changed in the window).</summary>
@@ -69,6 +71,17 @@ internal sealed class AppConfig
     public string OpenAiModel { get; set; } = Assistant.AssistantBackends.DefaultOpenAiModel;
     /// <summary>Folder of the user's own .md/.txt help articles; empty for none.</summary>
     public string KnowledgeFolder { get; set; } = "";
+
+    /// <summary>"Activate HelpDesk features": the HelpDesk page in Settings and the HelpDesk bar in calls. While
+    /// off, nothing about HelpDesk is shown and nothing is sent to it.</summary>
+    public bool HelpDeskFeatures { get; set; }
+    /// <summary>Send calls to HelpDesk (needs <see cref="HelpDeskFeatures"/> and a key from Connect).</summary>
+    public bool HelpDeskEnabled { get; set; }
+    /// <summary>The link address Connect saved, e.g. wss://helpdesk.example/ws/toolbox. The key is in Windows Credential Manager.</summary>
+    public string HelpDeskUrl { get; set; } = "";
+    /// <summary>The HelpDesk agent the key belongs to, and their name, as HelpDesk told it.</summary>
+    public string HelpDeskAgent { get; set; } = "";
+    public string HelpDeskName { get; set; } = "";
 
     public Hotkey RecordingHotkey { get; set; } = Defaults.ScreenRecording;
     public bool ScreenRecordingEnabled { get; set; } = true;

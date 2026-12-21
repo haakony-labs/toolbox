@@ -21,6 +21,11 @@ internal sealed class TranscriptWindow : Form
     private readonly Assistant.AssistantPanel _assistantPanel = new();
     private readonly ToggleSwitch _assistantOn = new("Assistant");
     private readonly System.Windows.Forms.Timer _tick = new() { Interval = 250 };
+    private readonly HelpDesk.HelpDeskService? _helpDesk;
+    private readonly HelpDesk.HelpDeskCall? _call;
+    private readonly Label _helpDeskState = new() { AutoSize = true, Font = Fonts.Small, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 8, 0) };
+    private readonly ModernButton _openHelpDesk = new("Open in HelpDesk", ButtonKind.Standard, Glyphs.Globe);
+    private readonly ToggleSwitch _pauseAI = new("Pause AI");
     private string _engineStatus = "Starting the speech engine…";
     private string _flash = "";
     private DateTime _flashUntil;
@@ -30,10 +35,16 @@ internal sealed class TranscriptWindow : Form
 
     public event Action? StopFinished;
 
-    public TranscriptWindow(TranscriptionSession session, Icon icon, Assistant.CallAssistant? assistant = null)
+    public TranscriptWindow(TranscriptionSession session, Icon icon, Assistant.CallAssistant? assistant = null,
+                            HelpDesk.HelpDeskService? helpDesk = null, HelpDesk.HelpDeskCall? call = null)
     {
         _session = session;
         _assistant = assistant;
+        if (call?.Id != null)
+        {
+            _helpDesk = helpDesk;
+            _call = call;
+        }
         Text = assistant != null ? "Call - Haakony Toolbox" : "Transcription - Haakony Toolbox";
         Icon = icon;
         Theme.Apply(this);
@@ -75,6 +86,7 @@ internal sealed class TranscriptWindow : Form
             UpdateStatus();
         };
         if (assistant != null) WireAssistant(assistant);
+        if (_helpDesk != null) WireHelpDesk(_helpDesk);
         session.Problem += text =>
         {
             _engineStatus = "";
@@ -122,6 +134,16 @@ internal sealed class TranscriptWindow : Form
         header.Controls.Add(_stop, 2, 0);
         header.Controls.Add(actions, 0, 1);
         header.SetColumnSpan(actions, 3);
+        if (_helpDesk != null)
+        {
+            // The call also goes to HelpDesk: where it stands, its page there, and Pause AI.
+            header.RowCount = 3;
+            var bar = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(0, LogicalToDeviceUnits(6), 0, 0) };
+            _pauseAI.Margin = new Padding(LogicalToDeviceUnits(8), LogicalToDeviceUnits(4), 0, 0);
+            bar.Controls.AddRange([_helpDeskState, _openHelpDesk, _pauseAI]);
+            header.Controls.Add(bar, 0, 2);
+            header.SetColumnSpan(bar, 3);
+        }
         return header;
     }
 
@@ -199,6 +221,44 @@ internal sealed class TranscriptWindow : Form
         view.Notice += Flash;
     }
 
+    private void WireHelpDesk(HelpDesk.HelpDeskService helpDesk)
+    {
+        _toolTip.SetToolTip(_openHelpDesk, "Open this call in HelpDesk: suggested answers, solutions and the chat");
+        _toolTip.SetToolTip(_pauseAI, "While on, HelpDesk still shows what's said but doesn't send it to its language model, for example while the caller gives personal details.");
+        _openHelpDesk.Click += (_, _) =>
+        {
+            if (!helpDesk.OpenScreen()) Flash("HelpDesk hasn't sent the call's page yet");
+        };
+        _pauseAI.CheckedChanged += (_, _) => helpDesk.Link.PauseAI(_pauseAI.Checked);
+        helpDesk.Changed += UpdateHelpDesk;
+        UpdateHelpDesk();
+    }
+
+    private void UpdateHelpDesk()
+    {
+        if (_helpDesk == null || IsDisposed) return;
+        var status = _helpDesk.Status;
+        bool live = status.Call != null && status.Call == _call?.Id;
+        string state = status.State switch
+        {
+            HelpDesk.HelpDeskState.Connected => "connected",
+            HelpDesk.HelpDeskState.Connecting => "connecting…",
+            HelpDesk.HelpDeskState.Disconnected => "disconnected",
+            _ => "off",
+        };
+        var parts = new List<string> { "HelpDesk: " + state };
+        if (status.Pending > 0 && status.State != HelpDesk.HelpDeskState.Connected) parts.Add($"{status.Pending} waiting");
+        if (!live) parts.Add(_finished ? "call ended" : "not sending");
+        else if (status.Paused) parts.Add("AI paused");
+        _helpDeskState.Text = string.Join("  ·  ", parts);
+        _helpDeskState.ForeColor = status.State == HelpDesk.HelpDeskState.Disconnected ? Theme.Colors.Danger : Theme.Colors.SubtleText;
+        _toolTip.SetToolTip(_helpDeskState, status.Error.Length > 0 ? status.Error
+            : status.Pending > 0 ? $"{status.Pending} messages waiting for HelpDesk to confirm them" : "Only text is sent to HelpDesk, never audio.");
+        _openHelpDesk.Enabled = status.Screen.Length > 0;
+        _pauseAI.Enabled = live;
+        if (live && _pauseAI.Checked != status.Paused) _pauseAI.Checked = status.Paused;
+    }
+
     private void Flash(string text)
     {
         _flash = text;
@@ -220,6 +280,8 @@ internal sealed class TranscriptWindow : Form
         _finished = true;
         _tick.Stop();
         UpdateStatus();
+        _call?.End();
+        UpdateHelpDesk();
         if (_session.Transcript.Segments.Count == 0) _view.Placeholder = "Nothing was transcribed.";
         _view.Invalidate();
         StopFinished?.Invoke();
@@ -269,6 +331,8 @@ internal sealed class TranscriptWindow : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        if (_helpDesk != null) _helpDesk.Changed -= UpdateHelpDesk;
+        _call?.Dispose();
         _tick.Dispose();
         _toolTip.Dispose();
         base.OnFormClosed(e);

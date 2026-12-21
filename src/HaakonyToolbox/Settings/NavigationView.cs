@@ -9,11 +9,24 @@ internal sealed class NavigationView : Control
     private readonly NavList _list;
     private readonly Panel _host = new() { Dock = DockStyle.Fill };
     private readonly List<Page> _pages = [];
+    private readonly HashSet<string> _hidden = [];
 
     /// <summary>A page, or (Panel null) a section heading in the list.</summary>
     private sealed record Page(string Title, string Glyph, Panel? Panel);
 
     private bool IsHeading(int index) => _pages[index].Panel == null;
+
+    /// <summary>A hidden page takes no room in the list and can't be selected.</summary>
+    private bool IsHidden(int index) => _hidden.Contains(_pages[index].Title);
+
+    /// <summary>Shows or hides a page in the list (e.g. one that belongs to a feature that's switched off).
+    /// Hiding the selected page selects <paramref name="fallback"/>.</summary>
+    public void SetPageVisible(string title, bool visible, string fallback)
+    {
+        if (visible ? !_hidden.Remove(title) : !_hidden.Add(title)) return;
+        if (!visible && SelectedTitle == title) Select(IndexOf(fallback));
+        _list.Invalidate();
+    }
 
     public NavigationView()
     {
@@ -101,7 +114,7 @@ internal sealed class NavigationView : Control
 
     public void Select(int index)
     {
-        if (index < 0 || index >= _pages.Count || index == SelectedIndex || IsHeading(index)) return;
+        if (index < 0 || index >= _pages.Count || index == SelectedIndex || IsHeading(index) || IsHidden(index)) return;
         if (SelectedIndex >= 0) _pages[SelectedIndex].Panel!.Visible = false;
         SelectedIndex = index;
         _pages[index].Panel!.Visible = true;
@@ -152,14 +165,15 @@ internal sealed class NavigationView : Control
         private Rectangle ItemRect(int i)
         {
             int y = Top0;
-            for (int k = 0; k < i; k++) y += (_owner.IsHeading(k) ? HeadingHeight : ItemHeight) + LogicalToDeviceUnits(2);
+            for (int k = 0; k < i; k++)
+                if (!_owner.IsHidden(k)) y += (_owner.IsHeading(k) ? HeadingHeight : ItemHeight) + LogicalToDeviceUnits(2);
             return new Rectangle(LogicalToDeviceUnits(8), y, Width - LogicalToDeviceUnits(16), _owner.IsHeading(i) ? HeadingHeight : ItemHeight);
         }
 
         private int HitTest(Point p)
         {
             for (int i = 0; i < _owner._pages.Count; i++)
-                if (!_owner.IsHeading(i) && ItemRect(i).Contains(p)) return i;
+                if (!_owner.IsHeading(i) && !_owner.IsHidden(i) && ItemRect(i).Contains(p)) return i;
             return -1;
         }
 
@@ -189,7 +203,7 @@ internal sealed class NavigationView : Control
             if (step == 0) return;
             for (int i = _owner.SelectedIndex + step; i >= 0 && i < _owner._pages.Count; i += step)
             {
-                if (_owner.IsHeading(i)) continue; // headings are labels, not stops
+                if (_owner.IsHeading(i) || _owner.IsHidden(i)) continue; // headings are labels, not stops
                 _owner.Select(i);
                 return;
             }
@@ -207,6 +221,7 @@ internal sealed class NavigationView : Control
             var icons = Fonts.Icons(12f);
             for (int i = 0; i < _owner._pages.Count; i++)
             {
+                if (_owner.IsHidden(i)) continue;
                 var page = _owner._pages[i];
                 var r = ItemRect(i);
                 if (page.Panel == null)

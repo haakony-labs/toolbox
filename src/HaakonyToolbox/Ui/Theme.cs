@@ -192,4 +192,6 @@ internal static class Glyphs
     public const string Refresh = "";
     public const string Clock = "";
     public const string Pin = "";
+    public const string Headset = "";
+    public const string Globe = "";
 }

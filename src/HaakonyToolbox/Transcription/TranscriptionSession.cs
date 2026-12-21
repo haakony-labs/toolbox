@@ -14,7 +14,8 @@ internal sealed record TranscriptionOptions(
     bool SaveAudio,
     bool LiveDrafts = true,
     bool TellSpeakersApart = false,
-    SpeechModel? FinalModel = null); // "Best accuracy": a second engine with this model writes the finished sentences
+    SpeechModel? FinalModel = null, // "Best accuracy": a second engine with this model writes the finished sentences
+    string? ComputerAudioId = null); // the output recorded as "Them" (a headset, a phone adapter); null for the default
 
 /// <summary>
 /// One recording: captures the microphone (and optionally the computer's audio), cuts it into
@@ -58,6 +59,13 @@ internal sealed class TranscriptionSession : IAsyncDisposable
     /// <summary>Chunks recorded but not transcribed yet.</summary>
     public int Waiting => _queue.PendingFinals;
     public bool IsRecording => _clock.IsRunning;
+    /// <summary>Words to expect (from HelpDesk), as one line for the speech model's prompt. Can change at any time.</summary>
+    public string Glossary
+    {
+        get => Volatile.Read(ref _glossary);
+        set => Volatile.Write(ref _glossary, value ?? "");
+    }
+    private string _glossary = "";
     /// <summary>Keep the audio when the session ends. Can be changed at any time: the whole session is
     /// recorded to a temporary file either way, and deleted at the end unless this is set.</summary>
     public bool SaveAudio { get; set; }
@@ -71,8 +79,12 @@ internal sealed class TranscriptionSession : IAsyncDisposable
     public event Action<string, string?, TimeSpan, string, int>? DraftChanged; // + the chunk id the draft belongs to
     /// <summary>A side's sentence (chunk id) is done, whether or not it produced a segment: drop drafts up to it.</summary>
     public event Action<string, int>? SentenceFinished;
+    /// <summary>A finished sentence was kept: the segment, the chunk id its drafts carried, and how long it is.</summary>
+    public event Action<TranscriptSegment, int, TimeSpan>? SentenceKept;
     /// <summary>A speaker was renamed.</summary>
     public event Action? SpeakersChanged;
+    /// <summary>A speaker's shown name changed (old name, new name).</summary>
+    public event Action<string, string>? SpeakerRenamed;
     public event Action<string>? StatusChanged;
     /// <summary>Something went wrong that ends or damages the session; the text explains it.</summary>
     public event Action<string>? Problem;
@@ -84,7 +96,7 @@ internal sealed class TranscriptionSession : IAsyncDisposable
         try
         {
             AddSource(AudioSource.Microphone(_options.MicrophoneId, _clock), AudioSide.Microphone);
-            if (_options.RecordComputerAudio) AddSource(AudioSource.ComputerAudio(_clock), AudioSide.Computer);
+            if (_options.RecordComputerAudio) AddSource(AudioSource.ComputerAudio(_clock, deviceId: _options.ComputerAudioId), AudioSide.Computer);
         }
         catch
         {
@@ -224,6 +236,7 @@ internal sealed class TranscriptionSession : IAsyncDisposable
                     {
                         SaveFile();
                         SegmentAdded?.Invoke(segment, removed);
+                        SentenceKept?.Invoke(segment, chunk.Id, chunk.Duration);
                     }
                     // Even when nothing was kept (noise, an echo), this side's draft is now out of date.
                     SentenceFinished?.Invoke(key, chunk.Id);
@@ -245,9 +258,13 @@ internal sealed class TranscriptionSession : IAsyncDisposable
     /// <summary>Draft label for a voice not heard before (it gets a number when its sentence is finished).</summary>
     public const string NewSpeaker = "New speaker";
 
-    private async Task<string> TranscribeAsync(SpeechEngineClient engine, SpeechChunk chunk, string? hint, string context) =>
-        SpeechPrompt.StripPrimer(
-            await engine.TranscribeAsync(chunk.Samples, _options.Language, SpeechPrompt.Build(hint, context)).ConfigureAwait(false), hint);
+    private async Task<string> TranscribeAsync(SpeechEngineClient engine, SpeechChunk chunk, string? hint, string context)
+    {
+        string glossary = Glossary;
+        string text = SpeechPrompt.StripPrimer(
+            await engine.TranscribeAsync(chunk.Samples, _options.Language, SpeechPrompt.Build(hint, context, glossary)).ConfigureAwait(false), hint);
+        return SpeechPrompt.IsGlossaryEcho(text, glossary) ? "" : text;
+    }
 
     private static async Task<float[]> FingerprintAsync(SpeechEngineClient engine, SpeechChunk chunk)
     {
@@ -264,9 +281,12 @@ internal sealed class TranscriptionSession : IAsyncDisposable
     /// <summary>Shows a speaker under a new name, in the window and the file.</summary>
     public void RenameSpeaker(string speaker, string name)
     {
+        string before = Transcript.DisplayName(speaker) ?? speaker;
         Transcript.Rename(speaker, name);
         SaveFile();
         SpeakersChanged?.Invoke();
+        string after = Transcript.DisplayName(speaker) ?? speaker;
+        if (after != before) SpeakerRenamed?.Invoke(before, after);
     }
 
     private async Task DrainAsync(TranscriptionQueue.Kinds kinds)

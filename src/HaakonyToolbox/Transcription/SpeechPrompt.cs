@@ -41,11 +41,40 @@ internal static class SpeechPrompt
     public static string? HintLanguage(string languageSetting, string? windowsLanguage) =>
         languageSetting == SpeechLanguage.Auto || string.IsNullOrEmpty(languageSetting) ? windowsLanguage : languageSetting;
 
-    public static string Build(string? hintLanguage, string previousText)
+    /// <summary>The prompt: the language primer, then the words to expect (HelpDesk's glossary line), then the
+    /// previous sentence, which sits closest to the audio.</summary>
+    public static string Build(string? hintLanguage, string previousText, string glossary = "")
     {
         string primer = hintLanguage != null && Primers.TryGetValue(hintLanguage, out var p) ? p : "";
         string context = Tail(previousText.Trim(), MaxContextChars);
-        return (primer + " " + context).Trim();
+        return string.Join(" ", new[] { primer, glossary.Trim(), context }.Where(part => part.Length > 0));
+    }
+
+    private const int MaxGlossaryChars = 300;
+
+    /// <summary>Words HelpDesk expects in calls ("Norgespris", "nettleie"…) as one prompt line, as many as fit in
+    /// 300 characters (the prompt has room for about 220 tokens in all).</summary>
+    public static string GlossaryLine(IEnumerable<string> terms)
+    {
+        var line = new System.Text.StringBuilder();
+        foreach (string term in terms.Select(t => t.Trim()).Where(t => t.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (line.Length + term.Length + 3 > MaxGlossaryChars) break;
+            if (line.Length > 0) line.Append(", ");
+            line.Append(term);
+        }
+        return line.Length > 0 ? line.Append('.').ToString() : "";
+    }
+
+    /// <summary>Whisper sometimes copies its prompt on very short audio: a result that is nothing but three or
+    /// more of the glossary's words in a list is that, not speech.</summary>
+    public static bool IsGlossaryEcho(string text, string glossary)
+    {
+        if (glossary.Length == 0) return false;
+        var terms = new HashSet<string>(glossary.TrimEnd('.').Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries),
+                                         StringComparer.OrdinalIgnoreCase);
+        var parts = text.Trim().TrimEnd('.', '!', '?').Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length >= 3 && parts.All(terms.Contains);
     }
 
     /// <summary>Removes the primer for <paramref name="hintLanguage"/> from a result, whole or from its

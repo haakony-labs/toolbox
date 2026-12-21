@@ -12,7 +12,7 @@ namespace HaakonyToolbox.Settings;
 /// The app's main window: Clipboard (history and snippets), Transcriptions and Captures, and below a
 /// "Settings" heading a page per feature. Settings take effect when Save succeeds.
 /// </summary>
-internal sealed class AppWindow : Form
+internal sealed partial class AppWindow : Form
 {
     public delegate IReadOnlyDictionary<HotkeyAction, string> ApplyHandler(AppConfig config, bool startWithWindows);
 
@@ -138,8 +138,9 @@ internal sealed class AppWindow : Form
     private bool _hotkeyBoxFocused;
 
     public AppWindow(AppConfig config, bool startWithWindows, Icon icon, ApplyHandler apply, Action<bool> setHotkeysSuspended,
-                     SpeechAssets speech, Func<bool> isTranscribing, AppServices services)
+                     SpeechAssets speech, Func<bool> isTranscribing, AppServices services, HelpDesk.HelpDeskService helpDesk)
     {
+        _helpDesk = helpDesk;
         _apply = apply;
         _setHotkeysSuspended = setHotkeysSuspended;
         _speech = speech;
@@ -196,6 +197,7 @@ internal sealed class AppWindow : Form
         _nav.AddPage("Screenshots & recording", Glyphs.Camera, BuildScreenshots());
         _nav.AddPage("Transcription", Glyphs.Microphone, BuildTranscription());
         _nav.AddPage("Call assistant", Glyphs.Info, BuildAssistant());
+        _nav.AddPage(HelpDeskPage, Glyphs.Headset, BuildHelpDesk());
 
         var buttons = new FlowLayoutPanel
         {
@@ -243,6 +245,7 @@ internal sealed class AppWindow : Form
         bool settings = _nav.SelectedIsUnder(SettingsHeading);
         _footer.Visible = settings;
         AcceptButton = settings ? _save : null;
+        if (settings && _helpDeskTarget.Focused) AcceptButton = _helpDeskConnect; // Enter in the HelpDesk field connects
     }
 
     private bool HasUnsavedChanges() =>
@@ -271,6 +274,10 @@ internal sealed class AppWindow : Form
     {
         var stack = NewStack();
         stack.Controls.Add(_startWithWindows);
+
+        stack.Controls.Add(Heading("HelpDesk"));
+        stack.Controls.Add(_helpDeskFeatures);
+        stack.Controls.Add(Hint("For support teams with a HelpDesk server: adds a HelpDesk page here, where you link this PC, and sends the calls you transcribe to HelpDesk, which shows suggested answers, solutions and a chat. While off, nothing is sent to HelpDesk and its settings are hidden.", indent: 20));
 
         stack.Controls.Add(Heading("Shortcuts"));
         stack.Controls.Add(Hint("Every feature has its shortcuts on its own tab. Click a shortcut box and press the new keys; Backspace clears it."));
@@ -376,6 +383,7 @@ internal sealed class AppWindow : Form
             : "If only one language will be spoken, choosing it gives the best result.", indent: 36));
         stack.Controls.Add(Labelled("Microphone:", _microphone));
         stack.Controls.Add(_computerAudio);
+        stack.Controls.Add(Labelled("Sound from:", _computerAudioDevice, 36));
         stack.Controls.Add(_liveDrafts);
         stack.Controls.Add(_speakerRecognition);
         stack.Controls.Add(Hint("Uses WeSpeaker's voice model (a 31 MB download, asked for when needed). Works best for clearly different voices; people talking over each other may be mixed up.", indent: 36));
@@ -753,6 +761,7 @@ internal sealed class AppWindow : Form
         _language.SelectedItem = SpeechLanguage.Find(c.SpeechLanguage);
         _device.SelectedIndex = (int)c.SpeechDevice is >= 0 and <= 3 ? (int)c.SpeechDevice : 0;
         LoadMicrophones(c.MicrophoneId);
+        LoadOutputs(c.ComputerAudioId);
         _computerAudio.Checked = c.RecordComputerAudio;
         _transcriptFolder.Text = c.TranscriptFolder;
         _saveRecordings.Checked = c.SaveRecordings;
@@ -774,6 +783,11 @@ internal sealed class AppWindow : Form
         _knowledgeFolder.Text = c.KnowledgeFolder;
         UpdateAssistantState();
 
+        _helpDeskFeatures.Checked = c.HelpDeskFeatures;
+        _helpDeskEnabled.Checked = c.HelpDeskEnabled;
+        LoadPhones();
+        UpdateHelpDeskPage();
+
         _startWithWindows.Checked = startWithWindows;
         UpdateEnabledState();
         UpdatePrintScreenNote();
@@ -785,18 +799,30 @@ internal sealed class AppWindow : Form
         public override string ToString() => Name;
     }
 
-    private void LoadMicrophones(string selectedId)
+    private void LoadMicrophones(string selectedId) =>
+        LoadDevices(_microphone, "Windows default microphone", AudioSource.ListMicrophones(), selectedId);
+
+    private void LoadOutputs(string selectedId) =>
+        LoadDevices(_computerAudioDevice, "Windows default speakers or headphones", AudioSource.ListOutputs(), selectedId);
+
+    private static void LoadDevices(ComboBox combo, string defaultName, List<(string Id, string Name)> devices, string selectedId)
     {
-        _microphone.Items.Clear();
-        _microphone.Items.Add(new MicItem("", "Windows default microphone"));
-        foreach (var (id, name) in AudioSource.ListMicrophones()) _microphone.Items.Add(new MicItem(id, name));
-        var selected = _microphone.Items.Cast<MicItem>().FirstOrDefault(m => m.Id == selectedId);
-        if (selected == null && selectedId.Length > 0)
+        combo.Items.Clear();
+        combo.Items.Add(new MicItem("", defaultName));
+        foreach (var (id, name) in devices) combo.Items.Add(new MicItem(id, name));
+        SelectDevice(combo, selectedId);
+    }
+
+    /// <summary>Selects a device by id, adding it as "not connected" when it isn't there now.</summary>
+    private static void SelectDevice(ComboBox combo, string id)
+    {
+        var selected = combo.Items.Cast<MicItem>().FirstOrDefault(m => m.Id == id);
+        if (selected == null && id.Length > 0)
         {
-            selected = new MicItem(selectedId, "Saved microphone (not connected)");
-            _microphone.Items.Add(selected);
+            selected = new MicItem(id, "Saved device (not connected)");
+            combo.Items.Add(selected);
         }
-        _microphone.SelectedItem = selected ?? _microphone.Items[0];
+        combo.SelectedItem = selected ?? combo.Items[0];
     }
 
     private AppConfig Collect()
@@ -831,6 +857,7 @@ internal sealed class AppWindow : Form
         c.SpeechDevice = (SpeechDevice)Math.Max(0, _device.SelectedIndex);
         c.MicrophoneId = (_microphone.SelectedItem as MicItem)?.Id ?? "";
         c.RecordComputerAudio = _computerAudio.Checked;
+        c.ComputerAudioId = (_computerAudioDevice.SelectedItem as MicItem)?.Id ?? "";
         c.TranscriptFolder = _transcriptFolder.Text.Trim();
         c.SaveRecordings = _saveRecordings.Checked;
         c.LiveDrafts = _liveDrafts.Checked;
@@ -843,6 +870,8 @@ internal sealed class AppWindow : Form
         c.ClaudeModel = _claudeModel.Text.Trim();
         c.OpenAiModel = _openAiModel.Text.Trim();
         c.KnowledgeFolder = _knowledgeFolder.Text.Trim();
+        c.HelpDeskFeatures = _helpDeskFeatures.Checked;
+        c.HelpDeskEnabled = _helpDeskEnabled.Checked;
         return c;
     }
 
@@ -903,6 +932,7 @@ internal sealed class AppWindow : Form
             c.Enabled = _recordingEnabled.Checked;
         foreach (Control c in new Control[] { _transcriptionBox, _language, _microphone, _computerAudio, _device, _transcriptFolder, _transcriptBrowse, _saveRecordings, _liveDrafts, _speakerRecognition, _bestAccuracy })
             c.Enabled = _transcriptionEnabled.Checked;
+        _computerAudioDevice.Enabled = _transcriptionEnabled.Checked && _computerAudio.Checked;
     }
 
     /// <summary>Shows whether the chosen model is on disk and offers Download / Remove for it.</summary>
@@ -1002,6 +1032,8 @@ internal sealed class AppWindow : Form
         _switchingEnabled.CheckedChanged += (_, _) => UpdateEnabledState();
         _clipboardEnabled.CheckedChanged += (_, _) => UpdateEnabledState();
         _transcriptionEnabled.CheckedChanged += (_, _) => UpdateEnabledState();
+        _computerAudio.CheckedChanged += (_, _) => UpdateEnabledState();
+        WireHelpDesk();
         _captureEnabled.CheckedChanged += (_, _) =>
         {
             UpdateEnabledState();
@@ -1066,6 +1098,7 @@ internal sealed class AppWindow : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        UnwireHelpDesk();
         _isActive = false;
         UpdateSuspension();
         _toolTip.Dispose();

@@ -4,6 +4,7 @@ using HaakonyToolbox.Assistant;
 using HaakonyToolbox.Capture;
 using HaakonyToolbox.Clips;
 using HaakonyToolbox.Config;
+using HaakonyToolbox.HelpDesk;
 using HaakonyToolbox.Native;
 using HaakonyToolbox.Recording;
 using HaakonyToolbox.Settings;
@@ -37,6 +38,7 @@ internal sealed class TrayContext : ApplicationContext
     private SnippetFolder _snippets;
     private readonly Paster _paster;
     private readonly SpeechAssets _speech = new(SpeechAssets.DefaultRoot);
+    private readonly HelpDeskService _helpDesk;
 
     private AppConfig _config;
     private AppWindow? _settings;
@@ -60,6 +62,7 @@ internal sealed class TrayContext : ApplicationContext
         _monitor = new ClipboardMonitor(_history, _window.Handle);
         _paster = new Paster(_monitor);
         _appIcon = LoadIcon(null);
+        _helpDesk = new HelpDeskService(() => _config, UpdateHelpDeskSettings);
 
         _switchingItem = new ToolStripMenuItem("Window switching", null,
             (_, _) => ToggleFeature(c => c.WindowSwitchingEnabled, (c, on) => c.WindowSwitchingEnabled = on));
@@ -342,7 +345,8 @@ internal sealed class TrayContext : ApplicationContext
 
         var session = new TranscriptionSession(new TranscriptionOptions(
             _speech, model, _config.SpeechDevice, _config.SpeechLanguage, _config.MicrophoneId,
-            _config.RecordComputerAudio, TranscriptFiles.ResolveFolder(_config.TranscriptFolder), _config.SaveRecordings, _config.LiveDrafts, speakers, finalModel));
+            _config.RecordComputerAudio, TranscriptFiles.ResolveFolder(_config.TranscriptFolder), _config.SaveRecordings, _config.LiveDrafts, speakers, finalModel,
+            _config.ComputerAudioId));
         try
         {
             session.Start();
@@ -368,13 +372,16 @@ internal sealed class TrayContext : ApplicationContext
             }
         }
 
-        var window = new TranscriptWindow(session, _appIcon, assistant);
+        // With HelpDesk on, the transcription is also a call there.
+        var call = _helpDesk.SendsCalls ? new HelpDeskCall(_helpDesk, session, _config.SpeechLanguage, _config.RecordComputerAudio) : null;
+        var window = new TranscriptWindow(session, _appIcon, assistant, _helpDesk, call);
         window.StopFinished += () => _tray.Text = "Haakony Toolbox";
         window.FormClosed += async (_, _) =>
         {
             if (_transcriptWindow == window) _transcriptWindow = null;
             await session.DisposeAsync();
             if (assistant != null) await assistant.DisposeAsync();
+            call?.End(); // if the window closed before it finished
             window.Dispose();
         };
         _transcriptWindow = window;
@@ -392,6 +399,7 @@ internal sealed class TrayContext : ApplicationContext
             await window.StopAsync();
         }
         if (_recording != null) await _recording.StopAsync(keep: true); // save it rather than lose it
+        await _helpDesk.Link.FlushAsync(TimeSpan.FromSeconds(2)); // let HelpDesk confirm the end of the call
         ExitThread();
     }
 
@@ -515,12 +523,26 @@ internal sealed class TrayContext : ApplicationContext
             _history.Clear(); // turning it off shouldn't leave old copies lying around in memory
             if (_popup.Visible) _popup.Hide();
         }
+        _helpDesk.Apply();
+    }
+
+    /// <summary>HelpDesk's Connect (or HelpDesk itself, naming the agent) changed what's saved: save it, and
+    /// show it in the app window.</summary>
+    private void UpdateHelpDeskSettings(Action<AppConfig> change)
+    {
+        change(_config);
+        Save();
+        _settings?.HelpDeskSaved(_config);
     }
 
     private IReadOnlyDictionary<HotkeyAction, string> ApplySettings(AppConfig next, bool startWithWindows)
     {
         next.Normalize();
         next.LastSaveFolder = _config.LastSaveFolder; // may have changed in an editor since Settings opened
+        // Saved by Connect on the HelpDesk page, which may have happened since Settings opened.
+        next.HelpDeskUrl = _config.HelpDeskUrl;
+        next.HelpDeskAgent = _config.HelpDeskAgent;
+        next.HelpDeskName = _config.HelpDeskName;
         var problems = _hotkeys.TryApply(next, _config);
         if (problems.Count > 0)
         {
@@ -574,7 +596,7 @@ internal sealed class TrayContext : ApplicationContext
                 StartRecording: BeginInvokeRecording,
                 StartTranscription: ToggleTranscription);
             _settings = new AppWindow(_config, StartupRegistration.IsEnabled(), _appIcon, ApplySettings, SetHotkeysSuspended,
-                                      _speech, () => IsTranscribing, services);
+                                      _speech, () => IsTranscribing, services, _helpDesk);
             _settings.FormClosed += (_, _) =>
             {
                 _settings = null;
@@ -687,6 +709,7 @@ internal sealed class TrayContext : ApplicationContext
         foreach (var editor in Application.OpenForms.OfType<CaptureEditor>().ToList()) editor.Close(); // auto-saves
         _transcriptWindow?.Close(); // already stopped by Exit(); the file is saved as it goes
         _recording?.Dispose();
+        _helpDesk.Dispose();
         Application.ThreadException -= OnThreadException;
         _switcher.Dispose();
         _hotkeys.UnregisterAll();

@@ -12,10 +12,13 @@ A small Windows tray app that adds the things Windows should have had all along:
   highlights and blur so it looks professional.
 - **Screen recording**: record a region, window or screen to MP4, with sound if you like, and turn it into a GIF.
 - **Live transcription** of meetings and calls, on your own PC: your microphone and the computer's sound are written
-  down with Whisper, running on the laptop's GPU or NPU, with each speaker labelled. Nothing is sent anywhere.
+  down with Whisper, running on the laptop's GPU or NPU, with each speaker labelled. Nothing is sent anywhere (unless
+  you link it to HelpDesk, below).
 - **Call assistant** for helpdesk calls (off until you turn it on): beside the live transcript it suggests likely fixes
   with steps, questions to ask next and notes for the ticket, optionally using your own help articles. It runs on the
   PC (Qwen3 4B), on your own Ollama server, or, if you choose, with Claude or OpenAI, which then get the call's text.
+- **HelpDesk link** for support teams (off until you activate it): sends the text of the calls you transcribe to your
+  team's HelpDesk server, which shows suggested answers, solutions and a chat. Audio is never sent.
 
 It lives in the system tray. Double-click the icon to open the app window: your clipboard history and snippets, a
 browser for your transcripts, your screenshots and recordings, and all the settings. Every window follows Windows'
@@ -294,6 +297,35 @@ not in the settings file. **Try it** in Settings sends a short made-up call to c
 **Your help articles (optional).** Point Settings at a folder of your own `.md` and `.txt` articles. The sections that
 best match the call (by shared words, BM25) go to the model with the transcript, so suggestions follow your routines.
 
+### HelpDesk
+
+For support teams with a HelpDesk server (the same link as in the Fedora and macOS Toolbox). Off until you turn on
+**Activate HelpDesk features** on the **General** settings page; while it's off nothing is sent and the HelpDesk
+settings are hidden. Turned on, a **HelpDesk** page appears:
+
+1. Enter the HelpDesk address (`helpdesk.example` or `192.168.1.10:8700`) and press **Connect**. HelpDesk opens in the
+   browser with a code: sign in there if asked and approve this PC. An admin can instead give you a key line from
+   HelpDesk's settings to paste into the same field.
+2. The key HelpDesk gives this PC is kept in Windows Credential Manager, not in the settings file. **Forget key**
+   deletes it, and **Test connection** checks the saved address and key.
+3. Under **Phone or headset**, pick the device you take calls with: its microphone is you (the agent) and what it plays
+   is the caller. It sets the microphone and **Sound from** on the Transcription page.
+
+From then on, every transcription (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd>) is also a call in HelpDesk. As people
+talk, the live text and each finished sentence go to HelpDesk, with who said it; renaming a speaker renames them there
+too. A bar in the transcription window shows whether HelpDesk is connected, **Open in HelpDesk** opens the call's page
+with the suggested answers, solutions and chat, and **Pause AI** lets HelpDesk keep showing what's said without sending
+it to its language model, for example while the caller gives personal details.
+
+- **What is sent**: the call's text, the speakers' names, the spoken language setting and the names of the sound
+  devices, and when pairing this PC's name and the app version. Never audio. **Send calls to HelpDesk** on the HelpDesk page stops it without forgetting the connection.
+- **Encrypted**: the link uses `wss://` (TLS). Plain `ws://` is only allowed to this PC or an address on the local
+  network, with a warning in Settings.
+- **Nothing lost**: if the network drops, the link reconnects by itself and sends again whatever HelpDesk hadn't
+  confirmed (up to 5,000 messages a call). It notices a silent drop within half a minute.
+- **Better spelling**: HelpDesk sends the words it expects in calls (product names, places); they're added to Whisper's
+  leading sentence so they come out spelled right.
+
 ### Screen recording
 
 Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd> (or **Record screen** in the tray menu, or **New recording** on the
@@ -344,8 +376,10 @@ options:
 - **Screenshots & recording**: screenshot shortcut, and whether to auto-save every screenshot and to which folder;
   recording shortcut, folder, microphone, computer sound, mouse pointer and frame rate.
 - **Transcription**: shortcut; speech model (with its download status, **Download…** and **Remove**); spoken language;
-  microphone; whether to record the computer's sound; GPU, NPU or CPU; transcript folder; whether to save the audio by
-  default; and the space the speech files use, with **Remove all speech files**.
+  microphone; whether to record the computer's sound, and from which speakers or headset; GPU, NPU or CPU; transcript
+  folder; whether to save the audio by default; and the space the speech files use, with **Remove all speech files**.
+- **HelpDesk** (once activated on General): Connect, the key, Test connection, whether calls are sent, and the phone or
+  headset calls go through.
 
 To change a shortcut, click its box and press the keys you want. It needs at least one of Ctrl, Alt, Shift or Win
 (except <kbd>Print Screen</kbd> and <kbd>F13</kbd>–<kbd>F24</kbd>, which work alone). <kbd>Backspace</kbd> clears it
@@ -384,11 +418,17 @@ Settings are stored in `%APPDATA%\Haakony Toolbox\config.json`. You can also edi
   "speechDevice": "Auto",
   "microphoneId": "",
   "recordComputerAudio": true,
+  "computerAudioId": "",
   "transcriptFolder": "",
   "saveRecordings": false,
   "liveDrafts": true,
   "speakerRecognition": true,
   "bestAccuracy": false,
+  "helpDeskFeatures": false,
+  "helpDeskEnabled": false,
+  "helpDeskUrl": "",
+  "helpDeskAgent": "",
+  "helpDeskName": "",
   "recordingHotkey": "Ctrl+Alt+R",
   "screenRecordingEnabled": true,
   "recordingFolder": "",
@@ -401,7 +441,8 @@ Settings are stored in `%APPDATA%\Haakony Toolbox\config.json`. You can also edi
 
 `speechModel` is `large-v3-turbo`, `small` or `base`. `speechLanguage` is `auto` or a Whisper language code such as `no`
 or `en`. `speechDevice` is `Auto`, `Npu`, `Gpu` or `Cpu`. An empty `microphoneId` means the Windows default microphone,
-and an empty `transcriptFolder` means `Documents\Transcripts\Haakony Toolbox`. An empty `recordingFolder` means
+an empty `computerAudioId` the default speakers, and an empty `transcriptFolder` means
+`Documents\Transcripts\Haakony Toolbox`. `helpDeskUrl`, `helpDeskAgent` and `helpDeskName` are set by **Connect**. An empty `recordingFolder` means
 `Videos\Haakony Toolbox`, and `recordingFps` is 15, 30 or 60. Snippets are kept in their own file next to it,
 `snippets.json`.
 
