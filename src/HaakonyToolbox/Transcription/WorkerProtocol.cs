@@ -7,7 +7,6 @@ internal enum WorkerMessageType : byte
     // app -> worker
     Transcribe = 1,
     Embed = 2,
-    Generate = 3, // assistant worker: Text is the prompt; answered with Result
 
     // worker -> app
     Ready = 10,
@@ -24,7 +23,6 @@ internal sealed record WorkerMessage(WorkerMessageType Type, int Id = 0, string 
 {
     public static WorkerMessage Transcribe(int id, string language, string prompt, float[] samples) => new(WorkerMessageType.Transcribe, id, language, samples, prompt);
     public static WorkerMessage Embed(int id, float[] samples) => new(WorkerMessageType.Embed, id, "", samples);
-    public static WorkerMessage Generate(int id, string prompt) => new(WorkerMessageType.Generate, id, prompt);
     public static WorkerMessage Embedding(int id, float[] vector) => new(WorkerMessageType.Embedding, id, "", vector);
     public static WorkerMessage Ready(string device) => new(WorkerMessageType.Ready, 0, device);
     public static WorkerMessage Result(int id, string text) => new(WorkerMessageType.Result, id, text);

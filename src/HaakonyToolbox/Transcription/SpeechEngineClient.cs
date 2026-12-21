@@ -45,10 +45,6 @@ internal sealed class SpeechEngineClient : IAsyncDisposable
                                            string speakerModel = "") =>
         Launch(runtimeDir, [SpeechWorker.Argument, runtimeDir, modelDir, device.ToString(), cacheDir, detectsLanguage ? "detect" : "fixed", speakerModel]);
 
-    /// <summary>Starts the call assistant's local language model (see <see cref="Assistant.AssistantWorker"/>).</summary>
-    public static SpeechEngineClient StartAssistant(string runtimeDir, string modelDir, string cacheDir) =>
-        Launch(runtimeDir, [Assistant.AssistantWorker.Argument, runtimeDir, modelDir, cacheDir]);
-
     private static SpeechEngineClient Launch(string runtimeDir, string[] args)
     {
         string exe = WorkerExe ?? throw new InvalidOperationException("Can't find the app's own exe.");
@@ -69,10 +65,6 @@ internal sealed class SpeechEngineClient : IAsyncDisposable
 
     public async Task<string> TranscribeAsync(float[] samples, string language, string prompt = "") =>
         (await SendAsync(id => WorkerMessage.Transcribe(id, language, prompt, samples)).ConfigureAwait(false)).Text;
-
-    /// <summary>The assistant worker's answer to <paramref name="prompt"/>.</summary>
-    public async Task<string> GenerateAsync(string prompt) =>
-        (await SendAsync(id => WorkerMessage.Generate(id, prompt)).ConfigureAwait(false)).Text;
 
     /// <summary>The voice fingerprint of the speech (empty when it's too short to tell).</summary>
     public async Task<float[]> EmbedAsync(float[] samples) =>

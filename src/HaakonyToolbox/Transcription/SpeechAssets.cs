@@ -199,7 +199,7 @@ internal sealed class SpeechAssets(string root)
         var files = await ListModelFilesAsync(http, model, ct);
         long total = files.Sum(f => f.Size);
         long before = 0;
-        string stage = model == Assistant.AssistantBackends.LocalModel ? $"Assistant model ({model.Name})" : $"Speech model ({model.Name})";
+        string stage = $"Speech model ({model.Name})";
         foreach (var file in files)
         {
             string target = Path.Combine(dir, file.Path);

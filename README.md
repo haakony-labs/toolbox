@@ -1,7 +1,7 @@
 # Haakony Toolbox
 
 **Fedora and macOS** have a separate [desktop app](desktop/README.md) with Clipboard, Captures and
-local transcription. The call assistant, downloads and shortcuts described below apply to the original Windows app.
+local transcription and the same HelpDesk link. The downloads and shortcuts described below apply to the original Windows app.
 
 A small Windows tray app that adds the things Windows should have had all along:
 
@@ -14,11 +14,9 @@ A small Windows tray app that adds the things Windows should have had all along:
 - **Live transcription** of meetings and calls, on your own PC: your microphone and the computer's sound are written
   down with Whisper, running on the laptop's GPU or NPU, with each speaker labelled. Nothing is sent anywhere (unless
   you link it to HelpDesk, below).
-- **Call assistant** for helpdesk calls (off until you turn it on): beside the live transcript it suggests likely fixes
-  with steps, questions to ask next and notes for the ticket, optionally using your own help articles. It runs on the
-  PC (Qwen3 4B), on your own Ollama server, or, if you choose, with Claude or OpenAI, which then get the call's text.
 - **HelpDesk link** for support teams (off until you activate it): sends the text of the calls you transcribe to your
-  team's HelpDesk server, which shows suggested answers, solutions and a chat. Audio is never sent.
+  team's HelpDesk server, which does the AI: suggested answers, solutions and a chat. The app itself never calls a
+  language model, and audio is never sent.
 
 It lives in the system tray. Double-click the icon to open the app window: your clipboard history and snippets, a
 browser for your transcripts, your screenshots and recordings, and all the settings. Every window follows Windows'
@@ -270,40 +268,14 @@ Recording other people? Let them know first; in many places it's required.
 length, speakers and first line. Search finds words in all of them (the matches are highlighted), and each one can be
 read right there, opened, played back when its audio was saved, shown in Explorer, or moved to the Recycle Bin.
 
-### Call assistant
-
-For helpdesk calls. Turn on **Call assistant** in Settings, and the transcription window (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd>)
-opens wider: the transcript on the left and, on the right, what the assistant makes of the call. It's asked again
-after every finished sentence:
-
-- **What we know**: the problem, when it started, what's affected and what has been tried.
-- **Suggested fixes**, most likely first, each with why it fits what the caller said, steps to read out and **Copy steps**.
-- **Ask next**: questions that would narrow the problem down.
-- **Ticket notes** to copy into the ticket, shown at the top once the caller confirms it's solved.
-
-Nothing it writes is saved. Where the language model runs is up to you (Settings → Call assistant):
-
-| Choice | Where the call's text goes |
-| --- | --- |
-| **On this PC** (default): Qwen3 4B, run by the same Intel OpenVINO runtime as Whisper, on the GPU | Nowhere. A one-time 2.3 GB download, asked for when needed, pinned and checksum-verified like the Whisper models. |
-| **Ollama**, on this PC or a server on your network | To that server. Ollama only listens to its own PC unless started with `OLLAMA_HOST=0.0.0.0`. |
-| **Claude** (Anthropic), with your API key | To Anthropic, while the assistant is on. |
-| **OpenAI**, with your API key | To OpenAI, while the assistant is on. |
-
-Only the transcript text is sent, never the audio. The window says where it goes, and the **Assistant** switch at its top
-stops all sending, for example while the caller gives personal details. API keys are kept in Windows Credential Manager,
-not in the settings file. **Try it** in Settings sends a short made-up call to check the setup.
-
-**Your help articles (optional).** Point Settings at a folder of your own `.md` and `.txt` articles. The sections that
-best match the call (by shared words, BM25) go to the model with the transcript, so suggestions follow your routines.
-
 ### HelpDesk
 
 For support teams with a HelpDesk server (the same link as in the Fedora and macOS Toolbox). Off until you turn on
 **Activate HelpDesk features** on the **General** settings page; while it's off nothing is sent and the HelpDesk
 settings are hidden. Turned on, a **HelpDesk** page appears:
 
-1. Enter the HelpDesk address (`helpdesk.example` or `192.168.1.10:8700`) and press **Connect**. HelpDesk opens in the
+1. Enter the HelpDesk address (`helpdesk.example` or `192.168.1.10:8700`; until one is saved the field holds
+   `helpdesk.minihost.no`) and press **Connect**. HelpDesk opens in the
    browser with a code: sign in there if asked and approve this PC. An admin can instead give you a key line from
    HelpDesk's settings to paste into the same field.
 2. The key HelpDesk gives this PC is kept in Windows Credential Manager, not in the settings file. **Forget key**
@@ -493,7 +465,8 @@ defaults. If the file can't be read, the app starts with defaults, shows a notif
 3. Optionally delete your settings (`%APPDATA%\Haakony Toolbox`), the speech files (`%LOCALAPPDATA%\Haakony Toolbox`,
    or **Remove all speech files** in Settings first), saved screenshots (`Pictures\Screenshots\Haakony Toolbox`),
    recordings (`Videos\Haakony Toolbox`) and transcripts (`Documents\Transcripts\Haakony Toolbox`). Your snippets are in
-   the settings folder, as `snippets.json`.
+   the settings folder, as `snippets.json`. A HelpDesk key is removed with **Forget key**, or in Windows Credential
+   Manager as `Haakony Toolbox/HelpDesk key`.
 
 ## Development
 
@@ -512,9 +485,10 @@ dotnet run --project src/HaakonyToolbox
 | `src/HaakonyToolbox/Capture/` | Screen grab, the selection overlay, the annotation editor and its shapes |
 | `src/HaakonyToolbox/Recording/` | Screen recording (Media Foundation H.264/AAC), the recording bar, and the GIF encoder |
 | `src/HaakonyToolbox/Transcription/` | Audio capture, speech chunking, the downloads, the speech worker process and the transcript window |
+| `src/HaakonyToolbox/HelpDesk/` | The HelpDesk link (WebSocket), pairing with ToolBox Connect, and the bridge from a transcription to a call |
 | `src/HaakonyToolbox/Settings/` | The app window with its settings pages, the page navigation and the shortcut capture box |
 | `src/HaakonyToolbox/Ui/` | Theme (light/dark, accent colour, fonts) and the app's own buttons, switches, cards and menu renderer |
-| `src/HaakonyToolbox/Config/` | Shortcut parsing and the JSON config file |
+| `src/HaakonyToolbox/Config/` | Shortcut parsing, the JSON config file and the Windows Credential Manager store |
 | `src/HaakonyToolbox/Native/` | Win32 interop |
 | `tests/HaakonyToolbox.Tests/` | xUnit tests for the logic that doesn't need a desktop |
 | `tools/publish.ps1` | Builds and installs a Release copy (`-SelfContained` for the standalone version) |

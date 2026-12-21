@@ -168,6 +168,8 @@ internal sealed partial class AppWindow
         string baseUrl = _helpDesk.Base;
         // Refill the field only when the saved address changes, so a failed Connect keeps what was typed.
         if (baseUrl != _shownBase && !_helpDeskTarget.Focused) _helpDeskTarget.Text = _shownBase = baseUrl;
+        // Nothing saved yet: offer the team's HelpDesk, so Connect is all it takes.
+        if (baseUrl.Length == 0 && _helpDeskTarget.Text.Length == 0 && !_helpDeskTarget.Focused) _helpDeskTarget.Text = HelpDeskService.SuggestedAddress;
         _helpDeskEnabled.Enabled = baseUrl.Length > 0;
         _helpDeskWho.Text = _helpDesk.Who();
         string warning = _helpDesk.Warning;

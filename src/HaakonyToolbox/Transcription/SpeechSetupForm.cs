@@ -21,8 +21,7 @@ internal sealed class SpeechSetupForm : Form
         _model = model;
         _speakers = includeSpeakers && !assets.IsSpeakerRecognitionInstalled;
         _extraModel = extraModel != null && !assets.IsModelInstalled(extraModel) ? extraModel : null;
-        bool assistant = model == Assistant.AssistantBackends.LocalModel;
-        Text = assistant ? "Set up the call assistant" : "Set up transcription";
+        Text = "Set up transcription";
         Icon = icon;
         Theme.Apply(this);
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -38,8 +37,7 @@ internal sealed class SpeechSetupForm : Form
         var items = new List<string>();
         if (!assets.IsRuntimeInstalled) items.Add($"• Intel OpenVINO speech runtime ({SpeechAssets.RuntimeDownloadBytes / 1_000_000} MB, unpacks to about 220 MB)");
         if (!assets.IsModelInstalled(model))
-            items.Add(assistant ? $"• {model.Name} language model, from Alibaba's Qwen team in Intel's OpenVINO format ({model.SizeMB:N0} MB)"
-                                : $"• Whisper {model.Name} speech model ({model.SizeMB} MB)");
+            items.Add($"• Whisper {model.Name} speech model ({model.SizeMB} MB)");
         if (_speakers)
         {
             mb += (SpeechAssets.SpeakerDownloadBytes + SpeechAssets.OnnxReaderDownloadBytes) / 1_000_000;
@@ -55,9 +53,7 @@ internal sealed class SpeechSetupForm : Form
         {
             AutoSize = true,
             MaximumSize = new Size(LogicalToDeviceUnits(460), 0),
-            Text = (assistant
-                       ? "With \"On this PC\" the call assistant's language model runs on this PC, on its graphics chip. Nothing from your calls is sent anywhere.\n\n"
-                       : "Transcription runs entirely on this PC, on its graphics chip (or NPU, if you choose it in Settings). Nothing you record is sent anywhere.\n\n") +
+            Text = "Transcription runs entirely on this PC, on its graphics chip (or NPU, if you choose it in Settings). Nothing you record is sent anywhere.\n\n" +
                    $"It needs a one-time download of about {mb:N0} MB:\n{string.Join("\n", items)}\n\n" +
                    $"Files are checked against their published checksums and kept in {assets.Root}.",
         };

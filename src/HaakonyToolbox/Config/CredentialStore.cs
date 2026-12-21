@@ -1,15 +1,12 @@
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace HaakonyToolbox.Assistant;
+namespace HaakonyToolbox.Config;
 
-/// <summary>API keys live in Windows Credential Manager (encrypted for the signed-in user), not in
-/// the settings file.</summary>
+/// <summary>Secrets (the HelpDesk key) live in Windows Credential Manager (encrypted for the signed-in
+/// user), not in the settings file.</summary>
 internal static partial class CredentialStore
 {
-    public const string ClaudeKey = "Haakony Toolbox/Claude API key";
-    public const string OpenAiKey = "Haakony Toolbox/OpenAI API key";
-
     private const int CRED_TYPE_GENERIC = 1;
     private const int CRED_PERSIST_LOCAL_MACHINE = 2;
 

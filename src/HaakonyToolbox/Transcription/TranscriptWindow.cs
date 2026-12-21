@@ -17,9 +17,6 @@ internal sealed class TranscriptWindow : Form
     private readonly ModernButton _folder = new("", ButtonKind.Ghost, Glyphs.Folder);
     private readonly ToggleSwitch _saveAudio = new("Save audio");
     private readonly ToolTip _toolTip = new();
-    private readonly Assistant.CallAssistant? _assistant;
-    private readonly Assistant.AssistantPanel _assistantPanel = new();
-    private readonly ToggleSwitch _assistantOn = new("Assistant");
     private readonly System.Windows.Forms.Timer _tick = new() { Interval = 250 };
     private readonly HelpDesk.HelpDeskService? _helpDesk;
     private readonly HelpDesk.HelpDeskCall? _call;
@@ -35,24 +32,20 @@ internal sealed class TranscriptWindow : Form
 
     public event Action? StopFinished;
 
-    public TranscriptWindow(TranscriptionSession session, Icon icon, Assistant.CallAssistant? assistant = null,
-                            HelpDesk.HelpDeskService? helpDesk = null, HelpDesk.HelpDeskCall? call = null)
+    public TranscriptWindow(TranscriptionSession session, Icon icon, HelpDesk.HelpDeskService? helpDesk = null, HelpDesk.HelpDeskCall? call = null)
     {
         _session = session;
-        _assistant = assistant;
         if (call?.Id != null)
         {
             _helpDesk = helpDesk;
             _call = call;
         }
-        Text = assistant != null ? "Call - Haakony Toolbox" : "Transcription - Haakony Toolbox";
+        Text = _call != null ? "Call - Haakony Toolbox" : "Transcription - Haakony Toolbox";
         Icon = icon;
         Theme.Apply(this);
         AutoScaleMode = AutoScaleMode.Dpi;
         StartPosition = FormStartPosition.Manual;
-        Size = assistant != null
-            ? new Size(LogicalToDeviceUnits(1060), LogicalToDeviceUnits(700))
-            : new Size(LogicalToDeviceUnits(560), LogicalToDeviceUnits(620));
+        Size = new Size(LogicalToDeviceUnits(560), LogicalToDeviceUnits(620));
         MinimumSize = new Size(LogicalToDeviceUnits(420), LogicalToDeviceUnits(320));
         var area = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 800);
         Location = new Point(area.Right - Width - 24, area.Bottom - Height - 24);
@@ -85,7 +78,6 @@ internal sealed class TranscriptWindow : Form
             _engineStatus = text;
             UpdateStatus();
         };
-        if (assistant != null) WireAssistant(assistant);
         if (_helpDesk != null) WireHelpDesk(_helpDesk);
         session.Problem += text =>
         {
@@ -123,11 +115,6 @@ internal sealed class TranscriptWindow : Form
         var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Right, Margin = new Padding(0, LogicalToDeviceUnits(8), 0, 0) };
         _saveAudio.Margin = new Padding(LogicalToDeviceUnits(8), LogicalToDeviceUnits(4), 0, 0);
         actions.Controls.AddRange([_copy, _open, _folder, _saveAudio]);
-        if (_assistant != null)
-        {
-            _assistantOn.Margin = new Padding(LogicalToDeviceUnits(8), LogicalToDeviceUnits(4), 0, 0);
-            actions.Controls.Add(_assistantOn);
-        }
 
         header.Controls.Add(_dot, 0, 0);
         header.Controls.Add(titles, 1, 0);
@@ -158,24 +145,7 @@ internal sealed class TranscriptWindow : Form
         };
         var card = new RoundedPanel { Dock = DockStyle.Fill };
         card.Controls.Add(_view);
-        if (_assistant == null)
-        {
-            host.Controls.Add(card);
-            return host;
-        }
-
-        // On a call: the transcript on the left, the assistant on the right.
-        var columns = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, BackColor = Theme.Colors.Window, Margin = new Padding(0) };
-        columns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
-        columns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
-        columns.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        card.Margin = new Padding(0, 0, LogicalToDeviceUnits(6), 0);
-        var assistantCard = new RoundedPanel { Dock = DockStyle.Fill, Margin = new Padding(LogicalToDeviceUnits(6), 0, 0, 0) };
-        _assistantPanel.Dock = DockStyle.Fill;
-        assistantCard.Controls.Add(_assistantPanel);
-        columns.Controls.Add(card, 0, 0);
-        columns.Controls.Add(assistantCard, 1, 0);
-        host.Controls.Add(columns);
+        host.Controls.Add(card);
         return host;
     }
 
@@ -201,24 +171,6 @@ internal sealed class TranscriptWindow : Form
         }
         _detail.Text = string.Join("  ·  ", parts);
         _detail.ForeColor = c.SubtleText;
-    }
-
-    private void WireAssistant(Assistant.CallAssistant assistant)
-    {
-        var view = _assistantPanel.View;
-        var backend = assistant.Backend;
-        view.SetSource(backend.Name + (backend.SendsTo != null ? $" · the transcript is sent to {backend.SendsTo}" : " · stays on this PC"));
-        _assistantOn.Checked = true;
-        _toolTip.SetToolTip(_assistantOn, backend.SendsTo != null
-            ? $"Turn off to stop sending the call to {backend.SendsTo}, for example while the caller gives personal details."
-            : "Turn off to pause the suggestions.");
-        _assistantOn.CheckedChanged += (_, _) => assistant.Paused = !_assistantOn.Checked;
-        _session.SegmentAdded += (_, _) => assistant.TranscriptChanged();
-        _session.SpeakersChanged += assistant.TranscriptChanged;
-        assistant.Updated += view.SetInsight;
-        assistant.StatusChanged += view.SetStatus;
-        assistant.Failed += view.SetError;
-        view.Notice += Flash;
     }
 
     private void WireHelpDesk(HelpDesk.HelpDeskService helpDesk)

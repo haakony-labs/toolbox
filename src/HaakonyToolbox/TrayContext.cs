@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices;
 using HaakonyToolbox.App;
-using HaakonyToolbox.Assistant;
 using HaakonyToolbox.Capture;
 using HaakonyToolbox.Clips;
 using HaakonyToolbox.Config;
@@ -336,13 +335,6 @@ internal sealed class TrayContext : ApplicationContext
             using var setup = new SpeechSetupForm(_speech, model, _appIcon, includeSpeakers: speakers, extraModel: finalModel);
             if (setup.ShowDialog() != DialogResult.OK || !ready()) return;
         }
-        bool withAssistant = _config.AssistantEnabled;
-        if (withAssistant && _config.AssistantProvider == AssistantProvider.Local && !_speech.IsReady(AssistantBackends.LocalModel))
-        {
-            using var setup = new SpeechSetupForm(_speech, AssistantBackends.LocalModel, _appIcon);
-            withAssistant = setup.ShowDialog() == DialogResult.OK && _speech.IsReady(AssistantBackends.LocalModel);
-        }
-
         var session = new TranscriptionSession(new TranscriptionOptions(
             _speech, model, _config.SpeechDevice, _config.SpeechLanguage, _config.MicrophoneId,
             _config.RecordComputerAudio, TranscriptFiles.ResolveFolder(_config.TranscriptFolder), _config.SaveRecordings, _config.LiveDrafts, speakers, finalModel,
@@ -359,28 +351,15 @@ internal sealed class TrayContext : ApplicationContext
             return;
         }
 
-        CallAssistant? assistant = null;
-        if (withAssistant)
-        {
-            try
-            {
-                assistant = new CallAssistant(AssistantBackends.Create(_config, _speech), session.Transcript, _config.KnowledgeFolder);
-            }
-            catch (Exception ex) when (ex is AssistantException or InvalidOperationException or System.ComponentModel.Win32Exception)
-            {
-                Notify("The call assistant is off for this call", ex.Message, ToolTipIcon.Warning);
-            }
-        }
-
-        // With HelpDesk on, the transcription is also a call there.
+        // With HelpDesk on, the transcription is also a call there: only the text goes to HelpDesk, which
+        // does the answers and everything else (the app itself never calls a language model).
         var call = _helpDesk.SendsCalls ? new HelpDeskCall(_helpDesk, session, _config.SpeechLanguage, _config.RecordComputerAudio) : null;
-        var window = new TranscriptWindow(session, _appIcon, assistant, _helpDesk, call);
+        var window = new TranscriptWindow(session, _appIcon, _helpDesk, call);
         window.StopFinished += () => _tray.Text = "Haakony Toolbox";
         window.FormClosed += async (_, _) =>
         {
             if (_transcriptWindow == window) _transcriptWindow = null;
             await session.DisposeAsync();
-            if (assistant != null) await assistant.DisposeAsync();
             call?.End(); // if the window closed before it finished
             window.Dispose();
         };

@@ -61,17 +61,6 @@ internal sealed class AppConfig
     /// <summary>Finished sentences by the full Whisper Large v3 (a second engine) while the chosen model does the live drafts.</summary>
     public bool BestAccuracy { get; set; }
 
-    /// <summary>Show the call assistant (suggested fixes, questions, ticket notes) beside the live transcript.</summary>
-    public bool AssistantEnabled { get; set; }
-    public Assistant.AssistantProvider AssistantProvider { get; set; } = Assistant.AssistantProvider.Local;
-    /// <summary>Ollama server: "http://host:11434", or just a host name or address.</summary>
-    public string OllamaUrl { get; set; } = Assistant.AssistantBackends.DefaultOllamaUrl;
-    public string OllamaModel { get; set; } = Assistant.AssistantBackends.DefaultOllamaModel;
-    public string ClaudeModel { get; set; } = Assistant.AssistantBackends.DefaultClaudeModel;
-    public string OpenAiModel { get; set; } = Assistant.AssistantBackends.DefaultOpenAiModel;
-    /// <summary>Folder of the user's own .md/.txt help articles; empty for none.</summary>
-    public string KnowledgeFolder { get; set; } = "";
-
     /// <summary>"Activate HelpDesk features": the HelpDesk page in Settings and the HelpDesk bar in calls. While
     /// off, nothing about HelpDesk is shown and nothing is sent to it.</summary>
     public bool HelpDeskFeatures { get; set; }

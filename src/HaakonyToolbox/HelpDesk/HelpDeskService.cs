@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Reflection;
-using HaakonyToolbox.Assistant;
 using HaakonyToolbox.Config;
 
 namespace HaakonyToolbox.HelpDesk;
@@ -13,6 +12,8 @@ namespace HaakonyToolbox.HelpDesk;
 /// </summary>
 internal sealed class HelpDeskService : IDisposable
 {
+    /// <summary>The team's HelpDesk, filled in on the HelpDesk page until an address is saved.</summary>
+    public const string SuggestedAddress = "helpdesk.minihost.no";
     public const string KeyTarget = "Haakony Toolbox/HelpDesk key";
 
     private readonly Func<AppConfig> _config;
