@@ -51,7 +51,7 @@ jobs:
           llvm="$(cygpath -m "$VCINSTALLDIR")Tools/Llvm/x64/bin"
           printf 'CMAKE_GENERATOR=Ninja\nCMAKE_C_COMPILER=%s\nCMAKE_CXX_COMPILER=%s\n' "$llvm/clang-cl.exe" "$llvm/clang-cl.exe" >> "$GITHUB_ENV"
           printf 'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=%s\n' "$llvm/lld-link.exe" >> "$GITHUB_ENV"
-          printf 'CXXFLAGS_x86_64_pc_windows_msvc=/EHsc\n' >> "$GITHUB_ENV"
+          printf 'CXXFLAGS_x86_64_pc_windows_msvc=-EHsc\n' >> "$GITHUB_ENV"
       - name: Linux packages
         if: runner.os == 'Linux'
         run: |

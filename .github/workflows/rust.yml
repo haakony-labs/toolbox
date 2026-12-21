@@ -53,14 +53,15 @@ jobs:
         # The clang that comes with Visual Studio matches its C++ library (the separate LLVM
         # install can be too old for it). With the MSVC environment set, Git Bash's own link.exe
         # would shadow MSVC's, so Rust links with lld-link. The cmake crate replaces CMake's
-        # default C++ flags, which drops /EHsc, so it is passed back in.
+        # default C++ flags, which drops /EHsc, so it is passed back in (as -EHsc: Git Bash
+        # would turn /EHsc into a path).
         run: |
           llvm="$(cygpath -m "$VCINSTALLDIR")Tools/Llvm/x64/bin"
           [ -x "$llvm/clang-cl.exe" ] || { echo "Visual Studio's clang-cl is missing"; exit 1; }
           "$llvm/clang-cl.exe" --version
           printf 'CMAKE_GENERATOR=Ninja\nCMAKE_C_COMPILER=%s\nCMAKE_CXX_COMPILER=%s\n' "$llvm/clang-cl.exe" "$llvm/clang-cl.exe" >> "$GITHUB_ENV"
           printf 'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=%s\n' "$llvm/lld-link.exe" >> "$GITHUB_ENV"
-          printf 'CXXFLAGS_x86_64_pc_windows_msvc=/EHsc\n' >> "$GITHUB_ENV"
+          printf 'CXXFLAGS_x86_64_pc_windows_msvc=-EHsc\n' >> "$GITHUB_ENV"
       - name: Linux packages
         if: runner.os == 'Linux'
         run: |
