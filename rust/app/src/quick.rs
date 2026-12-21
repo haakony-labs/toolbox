@@ -63,6 +63,7 @@ pub async fn open(app: &AppHandle, toolbox: &Arc<Toolbox>) -> Result<(), String>
         Some(window) => window,
         None => WebviewWindowBuilder::new(app, "picker", WebviewUrl::App("picker.html".into()))
             .title("Quick picker")
+            .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
             .inner_size(WIDTH, HEIGHT)
             .resizable(false)
             .decorations(false)

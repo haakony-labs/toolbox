@@ -16,7 +16,8 @@
         "minWidth": 800,
         "minHeight": 590,
         "visible": false,
-        "create": false
+        "create": false,
+        "backgroundThrottling": "disabled"
       }
     ],
     "security": {
