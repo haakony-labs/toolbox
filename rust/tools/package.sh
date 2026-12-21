@@ -33,9 +33,14 @@ case "$triple" in
     ;;
   *)
     gpu_dir=target/gpu
-    case "$triple" in *windows*) gpu_dir=C:/g ;; esac  # MAX_PATH in the Vulkan shader build
+    gpu_env=()
+    case "$triple" in
+      # MAX_PATH in the Vulkan shader build; and MSVC's own compiler, as clang-cl with Ninja
+      # leaves some generated shaders unlinked.
+      *windows*) gpu_dir=C:/g; gpu_env=(-u CMAKE_GENERATOR -u CMAKE_C_COMPILER -u CMAKE_CXX_COMPILER -u CXXFLAGS_x86_64_pc_windows_msvc) ;;
+    esac
     cargo build --release -p toolbox-speech --features whisper --bin toolbox-whisper
-    cargo build --release -p toolbox-speech --features vulkan --bin toolbox-whisper --target-dir "$gpu_dir"
+    env "${gpu_env[@]}" cargo build --release -p toolbox-speech --features vulkan --bin toolbox-whisper --target-dir "$gpu_dir"
     cp "target/release/toolbox-whisper$exe" "$bin/toolbox-whisper-$triple$exe"
     cp "$gpu_dir/release/toolbox-whisper$exe" "$bin/toolbox-whisper-gpu-$triple$exe"
     ;;
