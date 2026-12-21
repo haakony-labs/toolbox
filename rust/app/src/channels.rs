@@ -12,6 +12,13 @@ pub const CALLS: &[&str] = &[
     "helpdeskTest", "helpdeskOpen", "helpdesk", "helpdeskConnect", "helpdeskCancel",
 ];
 
+/// Calls only the Tauri build has: sound is captured in Rust instead of the web view.
+pub const NATIVE_CALLS: &[&str] = &["audioDevices", "listenStart", "listenFlush", "listenRecord"];
+
+/// Calls answered with bytes through `ipc_bytes`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub const BYTE_CALLS: &[&str] = &["practiceAudio", "sampleAudio", "readImage"];
+
 /// Sent with `Emitter::emit`; listed for the test below.
 #[cfg_attr(not(test), allow(dead_code))]
 pub const EVENTS: &[&str] = &[
@@ -25,6 +32,9 @@ mod tests {
     fn shim_and_preload_list_the_same_channels() {
         let preload = include_str!("../../../desktop/app/preload.cjs");
         let shim = include_str!("shim.js");
+        for name in super::NATIVE_CALLS.iter().chain(super::BYTE_CALLS) {
+            assert!(shim.contains(&format!("'{name}'")) || shim.contains(&format!("{name}:")), "{name} missing from shim.js");
+        }
         for name in super::CALLS.iter().chain(super::EVENTS) {
             let quoted = format!("'{name}'");
             assert!(preload.contains(&quoted), "{name} missing from preload.cjs");

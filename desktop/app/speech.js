@@ -85,6 +85,10 @@ function echo(mic, system) {
 
 // Record the same opted-in inputs that feed Whisper, with no playback through local speakers.
 async function keepAudio(sound, fail) {
+  if (sound.native) {
+    await api.listenRecord(true)
+    return () => api.listenRecord(false)
+  }
   const mix = sound.context.createMediaStreamDestination()
   for (const {source} of sound.sources) source.connect(mix)
   const recording = new MediaRecorder(mix.stream, { mimeType: 'audio/webm;codecs=opus' })
@@ -125,7 +129,7 @@ async function listen() {
   }
   const phone = !data.mac && data.settings.phone
   if (!phone && !$('speechMic').checked && !$('speechComputer').checked) return notify('Choose at least one audio source.')
-  if (!phone && data.mac && $('speechComputer').checked && !data.settings.output &&
+  if (!phone && !api.native && data.mac && $('speechComputer').checked && !data.settings.output &&
       !confirm('Choose a screen to share system audio. Toolbox will immediately stop the video track and transcribe audio only.')) return
   $('playback').pause()
   setActivity('starting')
@@ -138,10 +142,12 @@ async function listen() {
   }
   try {
     await api.speech()
-    sound = phone ? await inputs(true, true, fail, 16000, undefined, phone)
+    const labels = phone ? ['Me', 'Them'] : [$('speechMic').checked && 'Me', $('speechComputer').checked && 'Them'].filter(Boolean)
+    sound = api.native ? await nativeInputs(labels, phone, fail)
+      : phone ? await inputs(true, true, fail, 16000, undefined, phone)
       : await inputs($('speechMic').checked, $('speechComputer').checked, fail, 16000)
     const {context, sources} = sound
-    await context.audioWorklet.addModule('audio-worklet.js')
+    if (!sound.native) await context.audioWorklet.addModule('audio-worklet.js')
     const heading = () => 'Transcript ' + new Date().toLocaleString() + '\n\n'
     let header = heading()
     if (live) await api.startText(header)
@@ -184,7 +190,7 @@ async function listen() {
       queue = queue.then(() => nextCall(heard)).catch(fail)
       notify('New conversation started')
     }
-    const node = new AudioWorkletNode(context, 'chunks', {
+    const node = sound.native ? null : new AudioWorkletNode(context, 'chunks', {
       numberOfInputs: sources.length, channelCount: 1, channelCountMode: 'explicit',
       processorOptions: { drafts: data.settings.drafts }
     })
@@ -203,7 +209,9 @@ async function listen() {
       const lines = {}
       for (const [index, audio] of samples.entries()) {
         if (mode === 'draft' && (stopping || revision !== version)) return {}
-        if (audio.length < 4000 || !audio.some(v => Math.abs(v) > 0.01)) continue
+        // A live phrase from the Rust build carries its peak instead of samples.
+        const loud = audio.peak !== undefined ? audio.peak > 0.01 : audio.some(v => Math.abs(v) > 0.01)
+        if (audio.length < 4000 || !loud) continue
         const line = (await api.speech(audio, mode === 'draft' || mode)).trim().replace(/\s+/g, ' ')
         if (line && !/^(thanks? for watching|thank you|takk for at du så på|please subscribe|\[silence\])[.! ]*$/i.test(line))
           lines[sources[index].label] = { line, audio }
@@ -259,7 +267,7 @@ async function listen() {
     }
     let done
     const flushed = new Promise(resolve => { done = resolve })
-    node.port.onmessage = ({ data: packet }) => {
+    function receive(packet) {
       if (!packet) return done()
       const { samples, start, draft } = packet
       heard = Math.max(heard, start + samples[0].length)
@@ -277,8 +285,11 @@ async function listen() {
       showQueue()
       if (pending > 12) fail(Error('Whisper fell behind. Finishing with the audio collected so far.'))
     }
-    sources.forEach(({source}, index) => source.connect(node, 0, index))
-    node.connect(context.destination)
+    if (node) {
+      node.port.onmessage = ({ data: packet }) => receive(packet)
+      sources.forEach(({source}, index) => source.connect(node, 0, index))
+      node.connect(context.destination)
+    } else sound.listen(receive)
     stopSpeech = async () => {
       if (stopping) return
       stopping = true
@@ -288,10 +299,12 @@ async function listen() {
       showQueue()
       try {
         clearDraft()
-        for (const {source} of sources) source.disconnect(node)
-        node.port.postMessage('flush')
+        if (node) {
+          for (const {source} of sources) source.disconnect(node)
+          node.port.postMessage('flush')
+        } else sound.flush().catch(failure)
         await flushed
-        node.disconnect()
+        node?.disconnect()
         await finishAudio?.()
         await sound.close()
         await queue

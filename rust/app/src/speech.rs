@@ -1,0 +1,178 @@
+//! Speech recognition for live calls and imports: the `speech`, `cancelDraft` and `identify`
+//! handlers of main.cjs and `session()` in compute.cjs. Every model runs in a toolbox-whisper
+//! worker; a GPU or NPU worker that fails falls back to a CPU worker with a warning.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::{Map, Value};
+use toolbox_speakers::model::Recognizer;
+use toolbox_speech::{Worker, WorkerOptions};
+
+use crate::compute::{self, Inventory};
+
+/// What to run a model on, picked once per session from the settings.
+#[derive(Clone)]
+struct Choice {
+    device: String,
+    label: String,
+    gpu: bool,
+    threads: usize,
+}
+
+fn choose(settings: &Map<String, Value>, inventory: &Inventory) -> Choice {
+    let described = compute::describe(settings, inventory);
+    let current = &described["current"];
+    let threads = described["threads"].as_u64().unwrap_or(4) as usize;
+    let kind = current["kind"].as_str().unwrap_or("cpu");
+    if kind == "cpu" {
+        return Choice { device: "cpu".into(), label: "CPU".into(), gpu: false, threads };
+    }
+    Choice {
+        device: current["key"].as_str().unwrap_or("cpu").into(),
+        label: format!("{} on {}", current["backend"].as_str().unwrap_or("GPU"), current["name"].as_str().unwrap_or("GPU")),
+        gpu: true,
+        threads,
+    }
+}
+
+pub struct Processor {
+    program: Option<PathBuf>,
+    language: String,
+    choice: Choice,
+    workers: HashMap<PathBuf, Arc<Mutex<Worker>>>,
+    /// Models whose accelerated worker failed; they run on the CPU from then on.
+    failed: HashSet<PathBuf>,
+    prompt: String,
+}
+
+/// A warning for the screens, and whether the live model is the one that fell back.
+pub type Warn = Box<dyn Fn(String, &Path) + Send + Sync>;
+
+impl Processor {
+    pub fn new(settings: &Map<String, Value>, inventory: &Inventory, language: &str) -> Self {
+        Self {
+            program: compute::worker_path(),
+            language: language.into(),
+            choice: choose(settings, inventory),
+            workers: HashMap::new(),
+            failed: HashSet::new(),
+            prompt: String::new(),
+        }
+    }
+
+    fn options(&self, model: &Path, cpu: bool) -> Result<WorkerOptions, String> {
+        let program = self.program.clone().ok_or("The Whisper worker is missing from this build.")?;
+        let choice = if cpu { Choice { device: "cpu".into(), label: "CPU".into(), gpu: false, threads: self.choice.threads } } else { self.choice.clone() };
+        Ok(WorkerOptions {
+            program,
+            model: model.into(),
+            language: self.language.clone(),
+            threads: choice.threads,
+            device: choice.device,
+            openvino: None,
+            ready_timeout: Duration::from_secs(120),
+            label: choice.label,
+        })
+    }
+
+    /// The worker for a model, started on first use. A failed accelerated start falls back to CPU.
+    pub fn worker(&mut self, model: &Path, warn: &Warn) -> Result<Arc<Mutex<Worker>>, String> {
+        if !model.is_file() {
+            return Err("Download or choose a Whisper model in Settings first.".into());
+        }
+        if let Some(worker) = self.workers.get(model)
+            && !worker.lock().unwrap().is_failed()
+        {
+            return Ok(worker.clone());
+        }
+        let accelerated = self.choice.gpu && !self.failed.contains(model);
+        let started = Worker::start(&self.options(model, !accelerated)?);
+        let mut worker = match started {
+            Ok(worker) => worker,
+            Err(error) if accelerated => {
+                self.failed.insert(model.into());
+                warn(format!("{error} Using CPU for this model."), model);
+                Worker::start(&self.options(model, true)?).map_err(|e| e.0)?
+            }
+            Err(error) => return Err(error.0),
+        };
+        if !self.prompt.is_empty() {
+            worker.prompt(&self.prompt).map_err(|e| e.0)?;
+        }
+        let worker = Arc::new(Mutex::new(worker));
+        self.workers.insert(model.into(), worker.clone());
+        Ok(worker)
+    }
+
+    pub fn set_prompt(&mut self, text: &str) {
+        self.prompt = text.chars().take(1000).collect();
+        for worker in self.workers.values() {
+            let _ = worker.lock().unwrap().prompt(&self.prompt);
+        }
+    }
+
+    /// Marks a model's accelerated worker as failed after it broke mid-session.
+    fn broke(&mut self, model: &Path, warn: &Warn) -> bool {
+        if !self.choice.gpu || self.failed.contains(model) {
+            return false;
+        }
+        self.failed.insert(model.into());
+        self.workers.remove(model);
+        warn(format!("{} could not process audio. Check the driver and model. Using CPU for this model.", self.choice.label), model);
+        true
+    }
+}
+
+/// The running speech session, shared by the screens' calls.
+#[derive(Default)]
+pub struct Speech {
+    pub processor: Mutex<Option<Processor>>,
+    pub voices: Mutex<Option<Recognizer>>,
+    /// Set by cancelDraft: the draft running now returns nothing.
+    pub cancel_draft: AtomicBool,
+    pub drafting: AtomicBool,
+}
+
+/// Runs one phrase, retrying once on the CPU if an accelerated worker breaks.
+pub fn run(speech: &Speech, model: &Path, samples: &[f32], warn: &Warn) -> Result<String, String> {
+    for _ in 0..2 {
+        let worker = {
+            let mut processor = speech.processor.lock().unwrap();
+            let processor = processor.as_mut().ok_or("Start transcription first.")?;
+            processor.worker(model, warn)?
+        };
+        let result = worker.lock().unwrap().transcribe(samples);
+        match result {
+            Ok(text) => return Ok(text),
+            Err(error) => {
+                let mut processor = speech.processor.lock().unwrap();
+                let Some(processor) = processor.as_mut() else { return Err(error.0) };
+                if !processor.broke(model, warn) {
+                    processor.workers.remove(model);
+                    return Err(error.0);
+                }
+            }
+        }
+    }
+    Err("Speech recognition failed.".into())
+}
+
+/// The ONNX Runtime library for the speaker model: TOOLBOX_ORT_LIB, or the one beside the app.
+pub fn onnx_runtime() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("TOOLBOX_ORT_LIB") {
+        return Some(PathBuf::from(path));
+    }
+    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    let names: &[&str] = if cfg!(windows) {
+        &["onnxruntime.dll"]
+    } else if cfg!(target_os = "macos") {
+        &["libonnxruntime.dylib"]
+    } else {
+        &["libonnxruntime.so", "libonnxruntime.so.1"]
+    };
+    names.iter().map(|n| dir.join(n)).find(|p| p.exists())
+}

@@ -1,6 +1,8 @@
 'use strict'
 let items = [], request = 0
-const mediaUrl = name => 'toolbox://media/' + encodeURIComponent(name)
+const mediaUrl = name => (api.mediaBase || 'toolbox://media/') + encodeURIComponent(name)
+// Call audio: webm from the Electron build, WAV from the Rust build.
+const audioFile = name => /\.(weba|wav)$/.test(name)
 const videoFile = name => /\.(webm|mp4)$/.test(name)
 const fileSize = size => size < 1048576 ? Math.ceil(size / 1024) + ' KB' : (size / 1048576).toFixed(1) + ' MB'
 
@@ -43,7 +45,7 @@ function renderMedia() {
   const filter = $('kind').value
   list.replaceChildren()
   for (const { name, size } of items) {
-    if (name.endsWith('.txt') || name.endsWith('.weba') || (filter === 'video' ? !videoFile(name) : !name.endsWith(filter))) continue
+    if (name.endsWith('.txt') || audioFile(name) || (filter === 'video' ? !videoFile(name) : !name.endsWith(filter))) continue
     const card = element('article')
     const preview = button('', () => {
       $('preview').replaceChildren(player(name, true))
@@ -113,7 +115,7 @@ async function renderTexts() {
     const row = element('div', '', 'row')
     row.append(description(name.slice(0,-4), subtitle), button('Read', () => openTranscript(text, { title: name.slice(0,-4), url: audio && mediaUrl(audio.name) })))
     fileActions(name, row)
-    const audio = items.find(i => i.name === name.replace(/\.txt$/, '.weba'))
+    const audio = items.find(i => audioFile(i.name) && i.name.replace(/\.\w+$/, '.txt') === name)
     if (audio) {
       const player = element('audio')
       player.controls = true
@@ -124,8 +126,8 @@ async function renderTexts() {
     list.append(row)
   }
   // Files deleted or moved outside Toolbox can leave a standalone audio recording.
-  for (const { name } of items.filter(i => i.name.endsWith('.weba'))) {
-    if (items.some(i => i.name === name.replace(/\.weba$/, '.txt')) || !words.every(w => name.toLowerCase().includes(w))) continue
+  for (const { name } of items.filter(i => audioFile(i.name))) {
+    if (items.some(i => i.name === name.replace(/\.\w+$/, '.txt')) || !words.every(w => name.toLowerCase().includes(w))) continue
     const row = element('div', '', 'row')
     const player = element('audio')
     player.controls = true

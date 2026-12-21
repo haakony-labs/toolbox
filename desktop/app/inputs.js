@@ -3,16 +3,24 @@ const monitorFeeds = new Map()
 let monitorError
 api.soundEvent(({ key, samples }) => monitorFeeds.get(key)?.(samples))
 api.soundErrorEvent(message => monitorError?.(message))
+// The Tauri build captures sound in Rust and sends phrases, not audio.
+let nativeFeed
+if (api.native) api.phraseEvent(packet => nativeFeed?.(packet))
 
 function release(stream) {
   stream?.getTracks().forEach(track => track.stop())
 }
 
-$('refreshInputs').onclick = async () => {
+async function audioInputs() {
+  if (api.native) return (await api.audioDevices()).filter(d => !d.output).map(d => ({ deviceId: d.name, label: d.name }))
   // Device names become available after granting microphone access.
   const permission = await navigator.mediaDevices.getUserMedia({ audio: true })
   release(permission)
-  const devices = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput' && d.deviceId !== 'default')
+  return (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput' && d.deviceId !== 'default')
+}
+
+$('refreshInputs').onclick = async () => {
+  const devices = await audioInputs()
   for (const id of ['microphone', 'output']) {
     const field = $(id)
     field.replaceChildren(field.options[0], ...devices.map((d, i) => new Option(d.label || 'Input ' + (i + 1), d.deviceId)))
@@ -91,4 +99,33 @@ async function inputs(mic, computer, onEnded, sampleRate = 48000, screenStream, 
     await context.resume()
     return { context, sources, close }
   } catch (err) { await close(); if (data.mac && !screenStream) await api.show(); throw err }
+}
+
+// Rust opens the inputs ('Me' microphone or phone input, 'Them' computer sound or phone output)
+// and cuts them into phrases. Each phrase arrives as lengths and peaks; the screens hand it back
+// by reference to api.speech and api.identify, so no audio passes through the web view.
+async function nativeInputs(labels, phone, onEnded) {
+  if (!phone && labels.length === 2 && data.settings.output && data.settings.output === data.settings.microphone)
+    throw Error('Select different inputs for microphone and computer sound.')
+  monitorError = onEnded
+  try { await api.listenStart(labels, !!phone) } catch (err) { monitorError = null; throw err }
+  let closed = false
+  return {
+    native: true,
+    sources: labels.map(label => ({ label })),
+    listen(receive) {
+      nativeFeed = packet => receive(packet && {
+        start: packet.start, draft: packet.draft,
+        samples: packet.inputs.map(({ length, peak }, input) => ({ ref: { phrase: packet.id, input }, length, peak }))
+      })
+    },
+    flush: () => api.listenFlush(),
+    async close() {
+      if (closed) return
+      closed = true
+      monitorError = null
+      await api.listenFlush()
+      nativeFeed = null
+    }
+  }
 }

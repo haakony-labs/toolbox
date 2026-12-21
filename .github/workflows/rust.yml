@@ -23,9 +23,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Linux, os: ubuntu-24.04, worker: whisper }
-          - { name: Windows, os: windows-2025, worker: whisper }
-          - { name: macOS, os: macos-15, worker: metal }
+          - { name: Linux, os: ubuntu-24.04, worker: whisper, gpu: vulkan }
+          - { name: Windows, os: windows-2025, worker: whisper, gpu: vulkan }
+          - { name: macOS, os: macos-15, worker: metal, gpu: metal }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -37,12 +37,25 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+          key: x86-flags
+      - name: CPU flags for whisper.cpp
+        if: runner.os != 'macOS'
+        # Shipped workers must run on any x86-64 PC from the last decade, not only the build
+        # machine: no -march=native, but AVX2 and FMA, which whisper.cpp needs to be fast.
+        run: printf 'GGML_NATIVE=OFF\nGGML_AVX=ON\nGGML_AVX2=ON\nGGML_FMA=ON\nGGML_F16C=ON\n' >> "$GITHUB_ENV"
       - name: Linux packages
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
-            libasound2-dev libpulse-dev libpipewire-0.3-dev libclang-dev libxdo-dev libssl-dev xvfb
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libclang-dev libxdo-dev libssl-dev xvfb \
+            libvulkan-dev glslc pulseaudio pulseaudio-utils python3-websockets
+      - name: Vulkan SDK
+        if: runner.os == 'Windows'
+        uses: jakoch/install-vulkan-sdk-action@v1
+        with:
+          install_runtime: false
+          cache: true
       - name: Generate the app icon
         working-directory: desktop
         run: node prepare.mjs
@@ -65,11 +78,16 @@ jobs:
           ./target/release/examples/transcribe ./target/release/toolbox-whisper "$model" \
             ../desktop/app/samples/wattn/audio/01-regning.wav no cpu | tee transcript.txt
           grep -qi "velkommen" transcript.txt
+      - name: Build the GPU worker (${{ matrix.gpu }})
+        run: cargo build --release -p toolbox-speech --features ${{ matrix.gpu }} --bin toolbox-whisper --target-dir target/gpu
       - name: Build the app
-        run: cargo build -p haakony-toolbox
+        run: cargo build -p haakony-toolbox && cargo build -p toolbox-speech --features ${{ matrix.worker }} --bin toolbox-whisper
       - name: Smoke test (Linux)
         if: runner.os == 'Linux'
         run: timeout 180 xvfb-run -a dbus-run-session -- ./target/debug/haakony-toolbox --smoke-test
+      - name: Live call test (Linux)
+        if: runner.os == 'Linux'
+        run: tools/call-test.sh ~/whisper-models/ggml-tiny.bin
       - name: Smoke test
         if: runner.os != 'Linux'
         run: perl -e 'alarm 180; exec @ARGV' ./target/debug/haakony-toolbox --smoke-test

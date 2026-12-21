@@ -1,11 +1,13 @@
 //! The renderer's calls (window.toolbox.*), routed by channel name as ipcMain.handle does in
 //! main.cjs. Channels not ported yet answer with an error the screens show as a notice.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use helpdesk_link::{CallStart, Config, FinalLine};
 use serde_json::{Map, Value, json};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::snippets::{self, Place, SnippetValue};
 use crate::toolbox::{LANGUAGES, Toolbox};
@@ -114,6 +116,161 @@ pub async fn configure_link(toolbox: &Toolbox) {
     }
 }
 
+/// Samples sent by the screens: an array (imports, practice) or a phrase reference from a live
+/// session ({ ref: { phrase, input } }).
+fn samples_of(toolbox: &Toolbox, value: &Value) -> Result<Vec<f32>, String> {
+    if let Some(list) = value.as_array() {
+        if list.is_empty() || list.len() > toolbox_speech::MAX_SAMPLES {
+            return Err("Invalid audio chunk.".into());
+        }
+        return list.iter().map(|v| v.as_f64().map(|f| f as f32).ok_or_else(|| "Invalid audio chunk.".to_string())).collect();
+    }
+    let reference = &value["ref"];
+    let (Some(phrase), Some(input)) = (reference["phrase"].as_u64(), reference["input"].as_u64()) else {
+        return Err("Invalid audio chunk.".into());
+    };
+    toolbox
+        .phrases
+        .lock()
+        .unwrap()
+        .get(phrase, input as usize)
+        .ok_or_else(|| "That phrase is no longer kept.".to_string())
+}
+
+fn warner(app: &AppHandle, model: &Path) -> crate::speech::Warn {
+    let app = app.clone();
+    let model = model.to_path_buf();
+    Box::new(move |message, file| {
+        let _ = app.emit("speechWarning", message);
+        if file == model {
+            let _ = app.emit("cpuFallback", ());
+        }
+    })
+}
+
+fn large_model(toolbox: &Toolbox) -> PathBuf {
+    toolbox.paths.models.join("ggml-large-v3-q5_0.bin")
+}
+
+/// Best accuracy: finished lines go through Large v3 while the live model keeps drafting.
+fn accurate(toolbox: &Toolbox) -> bool {
+    let large = large_model(toolbox);
+    toolbox.setting("accuracy").as_bool().unwrap_or(false) && Path::new(toolbox.setting("model").as_str().unwrap_or_default()) != large && large.exists()
+}
+
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work).await.map_err(|e| e.to_string())
+}
+
+fn end_processor(toolbox: &Toolbox) {
+    toolbox.speech.cancel_draft.store(true, Ordering::SeqCst);
+    toolbox.speech.processor.lock().unwrap().take();
+}
+
+async fn speech(app: &AppHandle, toolbox: Arc<Toolbox>, args: &[Value]) -> Result<Value, String> {
+    let practice = *toolbox.active.lock().unwrap() == "practice";
+    let model = PathBuf::from(toolbox.setting("model").as_str().unwrap_or_default());
+    let warn = warner(app, &model);
+    let input = arg(args, 0);
+    if input.is_null() {
+        end_processor(&toolbox);
+        let settings = toolbox.settings();
+        let inventory_missing = toolbox.inventory.lock().unwrap().is_none();
+        if inventory_missing {
+            let inventory = blocking(|| crate::compute::discover(crate::compute::worker_path().as_deref())).await?;
+            *toolbox.inventory.lock().unwrap() = Some(inventory);
+        }
+        let language = if practice { "no".to_string() } else { settings.get("language").and_then(Value::as_str).unwrap_or("auto").to_string() };
+        let mut processor = {
+            let inventory = toolbox.inventory.lock().unwrap();
+            crate::speech::Processor::new(&settings, inventory.as_ref().expect("discovered"), &language)
+        };
+        processor.set_prompt(&toolbox.prompt_text());
+        let processor = blocking(move || processor.worker(&model, &warn).map(|_| processor)).await??;
+        *toolbox.speech.processor.lock().unwrap() = Some(processor);
+        toolbox.speech.voices.lock().unwrap().take();
+        if !practice && settings.get("speakers").and_then(Value::as_bool).unwrap_or(false) {
+            let file = toolbox.paths.models.join("campplus.onnx");
+            let opened = match crate::speech::onnx_runtime() {
+                Some(library) => blocking(move || toolbox_speakers::model::Recognizer::open(&library, &file)).await?,
+                None => Err("ONNX Runtime is missing from this build.".into()),
+            };
+            match opened {
+                Ok(voices) => *toolbox.speech.voices.lock().unwrap() = Some(voices),
+                Err(error) => {
+                    let _ = app.emit("speechWarning", format!("Speaker labels are off: {error}"));
+                }
+            }
+        }
+        return Ok(Value::Null);
+    }
+    if toolbox.speech.processor.lock().unwrap().is_none() {
+        return Err("Start transcription first.".into());
+    }
+    let samples = samples_of(&toolbox, &input)?;
+    let preview = arg(args, 1);
+    let run = |model: PathBuf, warn: crate::speech::Warn| {
+        let toolbox = toolbox.clone();
+        let samples = samples.clone();
+        blocking(move || crate::speech::run(&toolbox.speech, &model, &samples, &warn))
+    };
+    if practice {
+        return run(model, warn).await?.map(Value::String);
+    }
+    // The whole sentence from the live model at once, shown while Large v3 corrects it.
+    if preview.as_str() == Some("quick") {
+        return if accurate(&toolbox) { run(model, warn).await?.map(Value::String) } else { Ok(json!("")) };
+    }
+    if flag(&preview) {
+        let speech = &toolbox.speech;
+        if !toolbox.setting("drafts").as_bool().unwrap_or(true) || speech.drafting.swap(true, Ordering::SeqCst) {
+            return Ok(json!(""));
+        }
+        speech.cancel_draft.store(false, Ordering::SeqCst);
+        let result = run(model, warn).await;
+        speech.drafting.store(false, Ordering::SeqCst);
+        // Drafts are disposable; final recognition reports any error.
+        let text = result.ok().and_then(Result::ok).unwrap_or_default();
+        return Ok(json!(if speech.cancel_draft.load(Ordering::SeqCst) { String::new() } else { text }));
+    }
+    if accurate(&toolbox) {
+        match run(large_model(&toolbox), warner(app, &model)).await? {
+            Ok(text) => return Ok(json!(text)),
+            Err(_) => {
+                let _ = app.emit("speechWarning", "Large v3 failed. Using the live model for this phrase.");
+            }
+        }
+    }
+    toolbox.speech.cancel_draft.store(true, Ordering::SeqCst);
+    run(model, warn).await?.map(Value::String)
+}
+
+/// Inputs for a live session from the labels the screen asks for and the Speech settings.
+fn session_inputs(toolbox: &Toolbox, labels: &[String], phone: bool) -> Result<Vec<crate::call::Input>, String> {
+    use toolbox_audio::capture::Source;
+    let setting = |key: &str| toolbox.setting(key).as_str().filter(|s| !s.is_empty()).map(String::from);
+    let phone_device = toolbox.setting("phone");
+    if phone && phone_device["input"].as_str().is_none_or(str::is_empty) {
+        return Err("Choose a phone device in Speech settings first.".into());
+    }
+    labels
+        .iter()
+        .map(|label| {
+            let source = match (label.as_str(), phone) {
+                ("Me", true) => Source::Microphone(phone_device["input"].as_str().map(String::from)),
+                ("Them", true) => Source::Loopback(phone_device["id"].as_str().map(String::from)),
+                ("Me", false) => Source::Microphone(setting("microphone")),
+                ("Them", false) => match setting("output") {
+                    Some(device) => Source::Microphone(Some(device)),
+                    None => Source::Loopback(None),
+                },
+                _ => return Err("Unknown input.".to_string()),
+            };
+            Ok(crate::call::Input { label: label.clone(), source })
+        })
+        .collect()
+}
+
 fn not_ported(channel: &str) -> String {
     format!("{channel} is not in the Rust build yet.")
 }
@@ -121,7 +278,7 @@ fn not_ported(channel: &str) -> String {
 #[tauri::command]
 pub async fn ipc(app: AppHandle, toolbox: State<'_, Arc<Toolbox>>, channel: String, args: Vec<Value>) -> Result<Value, String> {
     let toolbox = toolbox.inner().clone();
-    if !crate::channels::CALLS.contains(&channel.as_str()) {
+    if !crate::channels::CALLS.contains(&channel.as_str()) && !crate::channels::NATIVE_CALLS.contains(&channel.as_str()) {
         return Err("Unknown call.".into());
     }
     let window = app.get_webview_window("main");
@@ -132,7 +289,7 @@ pub async fn ipc(app: AppHandle, toolbox: State<'_, Arc<Toolbox>>, channel: Stri
             toolbox.update(changes)
         }
         "windowKeys" | "waylandSession" => Ok(Value::Null),
-        "history" | "list" => Ok(json!([])),
+        "history" => Ok(json!([])),
         "remove" | "clear" => Ok(Value::Null),
         "edit" => {
             let old = place(arg(&args, 0))?;
@@ -187,7 +344,7 @@ pub async fn ipc(app: AppHandle, toolbox: State<'_, Arc<Toolbox>>, channel: Stri
             *toolbox.inventory.lock().unwrap() = Some(inventory);
             Ok(described)
         }
-        "phoneDevices" => Ok(json!([])),
+        "phoneDevices" => Ok(json!(blocking(crate::call::phone_devices).await??)),
         "sampleCall" => std::fs::read_to_string(toolbox.paths.screens.join("samples/wattn/transcript.txt"))
             .map(Value::String)
             .map_err(|_| "The practice transcript is missing.".to_string()),
@@ -259,6 +416,122 @@ pub async fn ipc(app: AppHandle, toolbox: State<'_, Arc<Toolbox>>, channel: Stri
             *toolbox.link_status.lock().unwrap() = status;
             Ok(answer)
         }
+        "list" => Ok(toolbox.library().list()),
+        "readText" => toolbox.library().text(&text(&arg(&args, 0), 200)).map(Value::String),
+        "saveText" => toolbox.library().save_text(&text(&arg(&args, 0), usize::MAX)).map(Value::String),
+        "startText" => toolbox.library().start_transcript(&text(&arg(&args, 0), usize::MAX)).map(Value::String),
+        "addLine" => toolbox.library().add_line(&text(&arg(&args, 0), usize::MAX)).map(|_| Value::Null),
+        "replaceTranscript" => toolbox.library().replace_transcript(&text(&arg(&args, 0), usize::MAX)).map(|_| Value::Null),
+        "splitText" => {
+            if !matches!(toolbox.active.lock().unwrap().as_str(), "transcribe") {
+                return Err("Start transcription first.".into());
+            }
+            let library = toolbox.library();
+            library.finish_transcript();
+            library.start_transcript(&text(&arg(&args, 0), usize::MAX)).map(Value::String)
+        }
+        "finishText" => {
+            end_processor(&toolbox);
+            toolbox.library().finish_transcript();
+            toolbox.speech.voices.lock().unwrap().take();
+            Ok(Value::Null)
+        }
+        "beginAudio" => toolbox.library().begin_audio().map(|_| Value::Null),
+        "appendAudio" => {
+            let bytes: Vec<u8> = serde_json::from_value(arg(&args, 0)).map_err(|_| "Invalid audio.")?;
+            toolbox.library().append_audio(&bytes).map(|_| Value::Null)
+        }
+        "saveImage" => {
+            let bytes: Vec<u8> = serde_json::from_value(arg(&args, 0)).map_err(|_| "Invalid image.")?;
+            toolbox.library().save_image(&bytes).map(Value::String)
+        }
+        "reveal" | "open" => {
+            let file = toolbox.library().resolve(&text(&arg(&args, 0), 200))?;
+            let target = if channel == "reveal" { file.parent().map(Path::to_path_buf).unwrap_or(file) } else { file };
+            open::that_detached(&target).map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
+        "trash" => {
+            let name = text(&arg(&args, 0), 200);
+            let library = toolbox.library();
+            if library.active(&name) {
+                return Err("This file is still in use.".into());
+            }
+            trash::delete(library.resolve(&name)?).map_err(|e| format!("Could not move to the trash: {e}"))?;
+            Ok(Value::Null)
+        }
+        "folder" => {
+            let which = text(&arg(&args, 0), 40);
+            let dir = if which == "config" {
+                toolbox.paths.config.parent().map(Path::to_path_buf).unwrap_or_default()
+            } else {
+                toolbox.library().directory(&which)
+            };
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            open::that_detached(&dir).map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
+        "begin" => toolbox.library().begin_recording().map(|_| Value::Null),
+        "append" => {
+            let bytes: Vec<u8> = serde_json::from_value(arg(&args, 0)).map_err(|_| "Invalid video.")?;
+            toolbox.library().append_recording(&bytes).map(|_| Value::Null)
+        }
+        "end" => toolbox.library().end_recording().map(|name| json!(name)),
+        "speech" => speech(&app, toolbox.clone(), &args).await,
+        "cancelDraft" => {
+            toolbox.speech.cancel_draft.store(true, Ordering::SeqCst);
+            Ok(Value::Null)
+        }
+        "identify" => {
+            let side = text(&arg(&args, 0), 10);
+            if toolbox.speech.voices.lock().unwrap().is_none() {
+                return Ok(json!(side));
+            }
+            let samples = samples_of(&toolbox, &arg(&args, 1))?;
+            let toolbox = toolbox.clone();
+            blocking(move || match toolbox.speech.voices.lock().unwrap().as_mut() {
+                Some(voices) => voices.identify(&side, &samples).map(Value::String),
+                None => Ok(json!(side)),
+            })
+            .await?
+        }
+        "setPhone" => {
+            if !toolbox.active.lock().unwrap().is_empty() {
+                return Err("Finish the active session first.".into());
+            }
+            let id = text(&arg(&args, 0), 512);
+            let phone = if id.is_empty() {
+                Value::Null
+            } else {
+                blocking(crate::call::phone_devices).await??.into_iter().find(|d| d["id"] == id.as_str()).ok_or("That device is no longer connected.")?
+            };
+            toolbox.update(Map::from_iter([("phone".to_string(), phone)]))
+        }
+        "audioDevices" => blocking(crate::call::devices).await?,
+        "listenStart" => {
+            if toolbox.session.lock().unwrap().is_some() {
+                return Err("Transcription is already running.".into());
+            }
+            let labels: Vec<String> = serde_json::from_value(arg(&args, 0)).map_err(|_| "Unknown input.")?;
+            let inputs = session_inputs(&toolbox, &labels, flag(&arg(&args, 1)))?;
+            let drafts = toolbox.setting("drafts").as_bool().unwrap_or(true);
+            let (phrases, library) = (toolbox.phrases.clone(), toolbox.library());
+            let app = app.clone();
+            let session = blocking(move || crate::call::Session::start(app, inputs, drafts, phrases, library)).await??;
+            *toolbox.session.lock().unwrap() = Some(session);
+            Ok(Value::Null)
+        }
+        "listenFlush" => {
+            let session = toolbox.session.lock().unwrap().take();
+            if let Some(mut session) = session {
+                blocking(move || session.flush()).await?;
+            }
+            Ok(Value::Null)
+        }
+        "listenRecord" => {
+            let library = toolbox.library();
+            if flag(&arg(&args, 0)) { library.begin_wave() } else { library.finish_wave() }.map(|_| Value::Null)
+        }
         other => Err(not_ported(other)),
     }
 }
@@ -275,5 +548,32 @@ mod tests {
         for bad in ["V", "F12", "F25", "Ctrl+V", "Alt+v", "Alt+", "Alt+F0", "Alt+F01", "CommandOrControl+Alt+Space"] {
             assert!(!shortcut_valid(bad), "{bad}");
         }
+    }
+}
+
+/// Calls that answer with bytes (an ArrayBuffer in the screens) rather than JSON.
+#[tauri::command]
+pub async fn ipc_bytes(toolbox: State<'_, Arc<Toolbox>>, channel: String, args: Vec<Value>) -> Result<tauri::ipc::Response, String> {
+    let toolbox = toolbox.inner().clone();
+    let read = |path: PathBuf| std::fs::read(path).map(tauri::ipc::Response::new).map_err(|e| e.to_string());
+    let samples = toolbox.paths.screens.join("samples/wattn");
+    match channel.as_str() {
+        "practiceAudio" => {
+            let id = text(&arg(&args, 0), 40);
+            let call = id.strip_suffix("-natural").unwrap_or(&id);
+            if !["01-regning", "02-hytte", "03-faktura", "04-nyttaar"].contains(&call) {
+                return Err("Unknown recording.".into());
+            }
+            read(samples.join("audio").join(format!("{id}.wav")))
+        }
+        "sampleAudio" => read(samples.join("call.wav")),
+        "readImage" => {
+            let name = text(&arg(&args, 0), 200);
+            if !name.ends_with(".png") {
+                return Err("Select a PNG image.".into());
+            }
+            read(toolbox.library().resolve(&name)?)
+        }
+        _ => Err("Unknown call.".into()),
     }
 }

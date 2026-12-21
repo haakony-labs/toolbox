@@ -25,7 +25,6 @@ pub struct Paths {
     pub config: PathBuf,
     pub snippets: PathBuf,
     pub models: PathBuf,
-    pub root: PathBuf,
     /// desktop/app, for the practice calls and the demo.
     pub screens: PathBuf,
 }
@@ -42,6 +41,10 @@ pub struct Toolbox {
     pub glossary: Mutex<Vec<String>>,
     pub inventory: Mutex<Option<crate::compute::Inventory>>,
     pub active: Mutex<String>,
+    pub library: Mutex<std::sync::Arc<crate::library::Library>>,
+    pub speech: crate::speech::Speech,
+    pub phrases: std::sync::Arc<Mutex<crate::call::Phrases>>,
+    pub session: Mutex<Option<crate::call::Session>>,
 }
 
 pub fn read_json(file: &Path) -> Option<Value> {
@@ -145,6 +148,20 @@ pub fn base_of(url: &str) -> String {
 }
 
 impl Toolbox {
+    pub fn library(&self) -> std::sync::Arc<crate::library::Library> {
+        self.library.lock().unwrap().clone()
+    }
+
+    /// Glossary terms from the HelpDesk container, as Whisper's initial prompt.
+    pub fn prompt_text(&self) -> String {
+        let terms = self.glossary.lock().unwrap();
+        if terms.is_empty() {
+            return String::new();
+        }
+        let joined: String = terms.join(", ").chars().take(600).collect();
+        format!("{joined}.")
+    }
+
     pub fn settings(&self) -> Map<String, Value> {
         self.settings.lock().unwrap().clone()
     }
@@ -191,7 +208,7 @@ impl Toolbox {
             "shortcuts": [],
             "folders": snippets::list_folders(&tree),
             "snippets": snippets::list_snippets(&tree),
-            "root": self.paths.root.display().to_string(),
+            "root": self.library().root().display().to_string(),
             "packaged": false,
             "helpdesk": hd,
             "defaults": keys(self.wayland),

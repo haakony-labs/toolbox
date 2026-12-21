@@ -2,11 +2,15 @@
 //! that Electron's main process did (settings, snippets, the HelpDesk link, speech) in Rust.
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
 
+mod call;
 mod channels;
 mod compute;
 mod ipc;
+mod library;
+mod media;
 mod secrets;
 mod snippets;
+mod speech;
 mod toolbox;
 
 use std::path::PathBuf;
@@ -22,6 +26,18 @@ use crate::toolbox::{Paths, Toolbox, read_json};
 
 const SHIM: &str = include_str!("shim.js");
 const SMOKE_TEST: &str = include_str!("smoke.js");
+const CALL_TEST: &str = include_str!("calltest.js");
+
+/// Output from --call-test; `exit` ends the app.
+#[tauri::command]
+fn test_report(text: String, exit: bool) {
+    println!("{text}");
+    if exit {
+        let profile = std::env::temp_dir().join(format!("toolbox-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(profile);
+        std::process::exit(if text.starts_with("FAILED") { 1 } else { 0 });
+    }
+}
 
 fn user_data(smoke: Option<&PathBuf>) -> PathBuf {
     if let Some(profile) = smoke {
@@ -54,7 +70,8 @@ fn smoke_result(result: String) {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let smoke = args.iter().any(|a| a == "--smoke-test");
+    let call_test = args.iter().any(|a| a == "--call-test");
+    let smoke = call_test || args.iter().any(|a| a == "--smoke-test");
     let mac = cfg!(target_os = "macos");
     let wayland = !mac && std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v == "wayland");
     #[cfg(target_os = "linux")]
@@ -72,28 +89,54 @@ fn main() {
     let data = user_data(profile.as_ref());
     let config = data.join("settings.json");
     let saved = read_json(&config).unwrap_or(json!({}));
-    let settings = toolbox::load_settings(&saved, wayland, compute::max_threads());
+    let mut settings = toolbox::load_settings(&saved, wayland, compute::max_threads());
+    if call_test {
+        // The test profile is empty: take the model, and save the transcript and call audio.
+        let model = std::env::var("TOOLBOX_TEST_MODEL").unwrap_or_default();
+        for (key, value) in [("model", json!(model)), ("language", json!("no")), ("saveLive", json!(true)), ("saveSound", json!(true))] {
+            settings.insert(key.into(), value);
+        }
+    }
     let folder = settings.get("folder").and_then(Value::as_str).filter(|f| !f.is_empty()).map(PathBuf::from);
     let documents = profile.clone().or_else(dirs::document_dir).unwrap_or_else(std::env::temp_dir);
     let snippets_file = data.join("snippets.json");
     let tree = read_json(&snippets_file).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_else(snippets::examples);
+    let root = folder.unwrap_or_else(|| documents.join("Haakony Toolbox"));
+    let paths_setting = settings.get("paths").cloned().unwrap_or_default();
     let paths = Paths {
         models: data.join("speech"),
         config,
         snippets: snippets_file,
-        root: folder.unwrap_or_else(|| documents.join("Haakony Toolbox")),
         screens: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../desktop/app"),
     };
     let secrets = if smoke { secrets::Secrets::memory() } else { secrets::Secrets::load(&["helpdesk"]) };
+    if let Some(url) = std::env::var("TOOLBOX_TEST_HELPDESK").ok().filter(|_| call_test) {
+        // A test HelpDesk server for --call-test.
+        settings.insert("helpdesk".into(), json!({ "enabled": true, "url": url, "agent": "", "name": "" }));
+        let _ = secrets.set("helpdesk", "test-token");
+    }
 
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![ipc::ipc, smoke_result])
+        .invoke_handler(tauri::generate_handler![ipc::ipc, ipc::ipc_bytes, smoke_result, test_report])
+        .register_asynchronous_uri_scheme_protocol("toolbox", |context, request, responder| {
+            let app = context.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let response = match app.try_state::<Arc<Toolbox>>() {
+                    Some(toolbox) => media::serve(&toolbox, &request),
+                    None => tauri::http::Response::builder().status(503).body(Vec::new()).expect("response"),
+                };
+                responder.respond(response);
+            });
+        })
         .setup(move |app| {
             let handle = app.handle().clone();
             // The window is made here so window.toolbox exists before the screens' scripts run.
             let config = app.config().app.windows.first().cloned().expect("window config");
             let mut builder = WebviewWindowBuilder::from_config(&handle, &config)?.initialization_script(SHIM);
-            if smoke {
+            if call_test {
+                let seconds: u32 = std::env::var("TOOLBOX_TEST_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(75);
+                builder = builder.initialization_script(format!("window.__callTestSeconds = {seconds}")).initialization_script(CALL_TEST);
+            } else if smoke {
                 builder = builder.initialization_script(SMOKE_TEST);
             }
             let window = builder.build()?;
@@ -116,7 +159,13 @@ fn main() {
                             let _ = handle.emit("helpdesk", toolbox::status_json(&status));
                             *toolbox.link_status.lock().unwrap() = status;
                         }
-                        Event::Glossary(terms) => *toolbox.glossary.lock().unwrap() = terms,
+                        Event::Glossary(terms) => {
+                            *toolbox.glossary.lock().unwrap() = terms;
+                            let prompt = toolbox.prompt_text();
+                            if let Some(processor) = toolbox.speech.processor.lock().unwrap().as_mut() {
+                                processor.set_prompt(&prompt);
+                            }
+                        }
                     }
                 }
             };
@@ -133,6 +182,10 @@ fn main() {
                 glossary: Mutex::new(Vec::new()),
                 inventory: Mutex::new(None),
                 active: Mutex::new(String::new()),
+                library: Mutex::new(Arc::new(library::Library::new(root, paths_setting))),
+                speech: speech::Speech::default(),
+                phrases: Arc::new(Mutex::new(call::Phrases::default())),
+                session: Mutex::new(None),
             });
             app.manage(toolbox.clone());
             tauri::async_runtime::spawn({

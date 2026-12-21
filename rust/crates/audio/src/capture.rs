@@ -34,6 +34,7 @@ pub enum Source {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceInfo {
     pub name: String,
+    pub id: String,
     pub output: bool,
     pub default: bool,
 }
@@ -77,6 +78,16 @@ fn name(device: &Device) -> String {
     device.to_string()
 }
 
+/// The backend's own id for a device, such as a PulseAudio source name.
+fn id(device: &Device) -> String {
+    device.id().map(|id| id.id().to_string()).unwrap_or_default()
+}
+
+/// A device by the name shown in the pickers or by its backend id.
+fn matches(device: &Device, wanted: &str) -> bool {
+    name(device) == wanted || id(device) == wanted
+}
+
 /// Inputs and outputs, for the device pickers.
 pub fn devices(host: &Host) -> Result<Vec<DeviceInfo>, Error> {
     let default_in = host.default_input_device().map(|d| name(&d));
@@ -84,11 +95,11 @@ pub fn devices(host: &Host) -> Result<Vec<DeviceInfo>, Error> {
     let mut found = Vec::new();
     for device in host.input_devices().map_err(|e| error("listing inputs", e))? {
         let name = name(&device);
-        found.push(DeviceInfo { default: Some(&name) == default_in.as_ref(), name, output: false });
+        found.push(DeviceInfo { default: Some(&name) == default_in.as_ref(), id: id(&device), name, output: false });
     }
     for device in host.output_devices().map_err(|e| error("listing outputs", e))? {
         let name = name(&device);
-        found.push(DeviceInfo { default: Some(&name) == default_out.as_ref(), name, output: true });
+        found.push(DeviceInfo { default: Some(&name) == default_out.as_ref(), id: id(&device), name, output: true });
     }
     Ok(found)
 }
@@ -97,7 +108,7 @@ pub fn devices(host: &Host) -> Result<Vec<DeviceInfo>, Error> {
 fn open(host: &Host, source: &Source) -> Result<(Device, StreamConfig, SampleFormat), Error> {
     let find = |devices: Result<_, cpal::Error>, wanted: &str| -> Result<Option<Device>, Error> {
         let mut devices: Box<dyn Iterator<Item = Device>> = devices.map_err(|e| error("listing devices", e))?;
-        Ok(devices.find(|d| name(d) == wanted))
+        Ok(devices.find(|d| matches(d, wanted)))
     };
     let (device, loopback) = match source {
         Source::Microphone(None) => (host.default_input_device(), false),
@@ -109,14 +120,20 @@ fn open(host: &Host, source: &Source) -> Result<(Device, StreamConfig, SampleFor
             (find(host.output_devices().map(|d| Box::new(d) as Box<dyn Iterator<Item = Device>>), wanted)?, true)
         }
     };
-    let device = device.ok_or_else(|| Error(format!("no such device: {source:?}")))?;
+    let device = device.ok_or_else(|| match source {
+        Source::Microphone(Some(wanted)) | Source::Loopback(Some(wanted)) => {
+            Error(format!("{wanted} is not connected. Choose another device in Speech settings."))
+        }
+        Source::Microphone(None) => Error("No microphone found.".into()),
+        Source::Loopback(None) => Error("No sound output found to record from.".into()),
+    })?;
     if loopback && !device.supports_input() {
         // PulseAudio lists a sink's monitor as a separate input.
         let monitor = format!("Monitor of {}", name(&device));
         let inputs = host.input_devices().map_err(|e| error("listing inputs", e))?;
         if let Some(source) = inputs.into_iter().find(|d| {
             let n = name(d);
-            n == monitor || n.ends_with(".monitor") && n.contains(&name(&device))
+            n == monitor || id(d) == format!("{}.monitor", id(&device))
         }) {
             let config = source.default_input_config().map_err(|e| error("reading input config", e))?;
             return Ok((source, small_buffers(&config), config.sample_format()));

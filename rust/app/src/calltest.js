@@ -1,0 +1,21 @@
+// --call-test: transcribes live sound for a set time through the real call path (Rust capture,
+// phrases, the Whisper worker) and prints the transcript. Used with a virtual sound device.
+window.addEventListener('DOMContentLoaded', () => (async () => {
+  const report = (text, exit) => window.__TAURI_INTERNALS__.invoke('test_report', { text, exit })
+  await window.ready
+  for (let i = 0; data.helpdesk?.enabled && linkStatus.state !== 'connected' && i < 100; i++)
+    await new Promise(resolve => setTimeout(resolve, 100))
+  $('speechMic').checked = true
+  $('speechComputer').checked = true
+  $('saveAudio').checked = $('saveLive').checked = true
+  await listen()
+  if (activity !== 'transcribe') throw Error('Transcription did not start')
+  await report('LISTENING', false)
+  const seconds = Number(new URLSearchParams(location.search).get('seconds')) || window.__callTestSeconds || 75
+  await new Promise(resolve => setTimeout(resolve, seconds * 1000))
+  await stopSpeech()
+  while (activity) await new Promise(resolve => setTimeout(resolve, 200))
+  const items = await api.list()
+  await report('HELPDESK ' + linkStatus.state + ' ' + (linkStatus.agent || ''), false)
+  await report('TRANSCRIPT\n' + $('text').value + '\nFILES ' + items.map(i => i.name.split('.').pop()).sort().join(','), true)
+})().catch(error => window.__TAURI_INTERNALS__.invoke('test_report', { text: 'FAILED ' + (error?.message || error), exit: true })))
