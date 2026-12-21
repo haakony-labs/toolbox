@@ -49,6 +49,7 @@ pub struct Toolbox {
     pub downloading: Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
     /// Set while the device test runs; storing true cancels it.
     pub tester: Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
+    pub switcher: crate::switching::Switcher,
     /// The screen recording in progress.
     pub recording: crate::recorder::Slot,
 }
@@ -218,7 +219,7 @@ impl Toolbox {
             "folders": snippets::list_folders(&tree),
             "snippets": snippets::list_snippets(&tree),
             "root": self.library().root().display().to_string(),
-            "packaged": false,
+            "packaged": crate::login::PACKAGED,
             "helpdesk": hd,
             "defaults": keys(self.wayland),
             "version": VERSION,
@@ -232,6 +233,11 @@ impl Toolbox {
     pub fn update(&self, changes: Map<String, Value>) -> Result<Value, String> {
         {
             let mut settings = self.settings.lock().unwrap();
+            if let Some(login) = changes.get("login").and_then(Value::as_bool)
+                && settings.get("login").and_then(Value::as_bool) != Some(login)
+            {
+                crate::login::set(login)?;
+            }
             for (key, value) in changes {
                 settings.insert(key, value);
             }

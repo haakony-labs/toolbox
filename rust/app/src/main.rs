@@ -10,12 +10,14 @@ mod clips;
 mod compute;
 mod ipc;
 mod library;
+mod login;
 mod media;
 mod quick;
 mod recorder;
 mod models;
 mod secrets;
 mod snippets;
+mod switching;
 mod speech;
 mod toolbox;
 
@@ -24,7 +26,7 @@ use std::sync::{Arc, Mutex};
 
 use helpdesk_link::{Event, LinkHandle};
 use serde_json::{Value, json};
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
@@ -69,6 +71,15 @@ fn user_data(smoke: Option<&PathBuf>) -> PathBuf {
     }
     // Electron's userData, so settings and snippets carry over from the Electron build.
     dirs::config_dir().unwrap_or_else(std::env::temp_dir).join("Haakony Toolbox")
+}
+
+/// The tray's "Start at login" item, kept in step with the setting.
+pub struct LoginItem(CheckMenuItem<tauri::Wry>);
+
+pub fn sync_login_item(app: &tauri::AppHandle) {
+    if let (Some(item), Some(toolbox)) = (app.try_state::<LoginItem>(), app.try_state::<Arc<Toolbox>>()) {
+        let _ = item.0.set_checked(toolbox.setting("login").as_bool().unwrap_or(false));
+    }
 }
 
 pub fn show(window: &WebviewWindow, action: Option<&str>) {
@@ -237,6 +248,7 @@ fn main() {
                 downloading: Mutex::new(None),
                 tester: Mutex::new(None),
                 recording: Mutex::new(None),
+                switcher: Default::default(),
             });
             app.manage(toolbox.clone());
             tauri::async_runtime::spawn({
@@ -261,7 +273,11 @@ fn main() {
             let open = MenuItem::with_id(app, "open", "Open Haakony Toolbox", true, None::<&str>)?;
             let settings_item = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Haakony Toolbox", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &settings_item, &quit])?;
+            let login_on = toolbox.setting("login").as_bool().unwrap_or(false);
+            let login_item = CheckMenuItem::with_id(app, "login", "Start at login", login::PACKAGED, login_on, None::<&str>)?;
+            let separator = PredefinedMenuItem::separator(app)?;
+            let menu = Menu::with_items(app, &[&open, &settings_item, &separator, &login_item, &separator, &quit])?;
+            app.manage(LoginItem(login_item));
             TrayIconBuilder::with_id("main")
                 .icon(app.default_window_icon().cloned().expect("app icon"))
                 .tooltip("Haakony Toolbox")
@@ -272,6 +288,22 @@ fn main() {
                     match event.id.as_ref() {
                         "open" => show(&window, None),
                         "settings" => show(&window, Some("settings")),
+                        "login" => {
+                            let toolbox = app.state::<Arc<Toolbox>>();
+                            let wanted = !toolbox.setting("login").as_bool().unwrap_or(false);
+                            let mut change = serde_json::Map::new();
+                            change.insert("login".into(), serde_json::json!(wanted));
+                            match toolbox.update(change) {
+                                Ok(state) => {
+                                    let _ = window.emit("preferences", state);
+                                }
+                                Err(error) => {
+                                    use tauri_plugin_dialog::DialogExt;
+                                    app.dialog().message(error).title("Start at login").kind(tauri_plugin_dialog::MessageDialogKind::Error).show(|_| {});
+                                }
+                            }
+                            sync_login_item(app);
+                        }
                         "quit" => app.exit(0),
                         _ => {}
                     }

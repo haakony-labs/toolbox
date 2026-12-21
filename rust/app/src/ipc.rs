@@ -362,6 +362,31 @@ fn session_inputs(toolbox: &Toolbox, labels: &[String], phone: bool) -> Result<V
         .collect()
 }
 
+/// GNOME's same-app switching on Wayland: its state, or turned on or off.
+async fn window_keys(toolbox: &Toolbox, change: Value) -> Result<Value, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let gnome = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_lowercase().contains("gnome"));
+        if !toolbox.wayland || !gnome {
+            return Ok(Value::Null);
+        }
+        let change = change.as_bool();
+        blocking(move || {
+            let mut exec = |args: &[&str]| crate::switching::gnome::gsettings(args);
+            if change.is_some() {
+                crate::switching::gnome::bindings(change, &mut exec)?;
+            }
+            crate::switching::gnome::bindings(None, &mut exec)
+        })
+        .await?
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (toolbox, change);
+        Ok(Value::Null)
+    }
+}
+
 fn not_ported(channel: &str) -> String {
     format!("{channel} is not in the Rust build yet.")
 }
@@ -388,7 +413,9 @@ pub async fn ipc(
         "state" => Ok(toolbox.state()),
         "settings" => {
             let changes = settings_changes(&toolbox, &arg(&args, 0))?;
-            toolbox.update(changes)?;
+            let updated = toolbox.update(changes);
+            crate::sync_login_item(&app);
+            updated?;
             crate::quick::register(&app, &toolbox);
             crate::quick::refresh(&app, &toolbox, false);
             Ok(toolbox.state())
@@ -402,7 +429,8 @@ pub async fn ipc(
             crate::quick::dismiss(&app);
             Ok(Value::Null)
         }
-        "windowKeys" | "waylandSession" => Ok(Value::Null),
+        "windowKeys" => window_keys(&toolbox, arg(&args, 0)).await,
+        "waylandSession" => Ok(Value::Null),
         "history" => Ok(toolbox.clips.list()),
         "remove" => {
             toolbox.clips.remove(&text(&arg(&args, 0), 100));

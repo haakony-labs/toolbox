@@ -278,7 +278,26 @@ pub fn pressed(app: &AppHandle, id: u32) {
                 eprintln!("Quick picker: {error}");
             }
         } else if action == "nextWindow" || action == "previousWindow" {
-            // Window switching comes with the rest of phase 5.
+            let minimized = toolbox.setting("minimized").as_bool().unwrap_or(true);
+            let reverse = action == "previousWindow";
+            let switcher = toolbox.clone();
+            let done = tauri::async_runtime::spawn_blocking(move || switcher.switcher.switch(reverse, minimized)).await;
+            if let Ok(Err(error)) = done {
+                use tauri_plugin_dialog::DialogExt;
+                let help = if cfg!(target_os = "macos") {
+                    "Check Accessibility and Automation access."
+                } else if cfg!(windows) {
+                    "Windows did not allow it."
+                } else {
+                    "Install xprop and xdotool for X11."
+                };
+                eprintln!("Window switching: {error}");
+                app.dialog()
+                    .message(help)
+                    .title("Window switching unavailable")
+                    .kind(tauri_plugin_dialog::MessageDialogKind::Error)
+                    .show(|_| {});
+            }
         } else if let Some(window) = app.get_webview_window("main") {
             crate::show(&window, Some(&action));
         }
