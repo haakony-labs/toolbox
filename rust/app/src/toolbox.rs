@@ -50,6 +50,8 @@ pub struct Toolbox {
     /// Set while the device test runs; storing true cancels it.
     pub tester: Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
     pub switcher: crate::switching::Switcher,
+    /// The Wayland clipboard session (portal.py), when turned on.
+    pub portal: crate::portal::Bridge,
     /// The screen recording in progress.
     pub recording: crate::recorder::Slot,
 }
@@ -211,7 +213,7 @@ impl Toolbox {
             "wayland": self.wayland,
             "accurate": accurate,
             "compute": compute,
-            "portal": null,
+            "portal": if self.wayland { self.portal.status() } else { Value::Null },
             "speakerReady": self.paths.models.join("campplus.onnx").exists(),
             "settings": settings,
             // Global shortcuts come with the shortcuts port; none are registered yet.
@@ -241,13 +243,26 @@ impl Toolbox {
             for (key, value) in changes {
                 settings.insert(key, value);
             }
+            // On Wayland paste needs the portal session, which doesn't outlive the app.
             if self.wayland {
-                settings.insert("paste".into(), json!(false));
+                let mut saved = settings.clone();
+                saved.insert("paste".into(), json!(false));
+                write_json(&self.paths.config, &saved)?;
+                if !self.portal.target() {
+                    settings.insert("paste".into(), json!(false));
+                }
+            } else {
+                write_json(&self.paths.config, &*settings)?;
             }
-            write_json(&self.paths.config, &*settings)?;
         }
         let keep = self.keep();
-        if keep.history { self.clips.trim(&keep) } else { self.clips.clear() }
+        if keep.history {
+            self.clips.trim(&keep)
+        } else {
+            self.clips.clear();
+            self.portal.stop();
+            self.settings.lock().unwrap().insert("paste".into(), json!(false));
+        }
         Ok(self.state())
     }
 

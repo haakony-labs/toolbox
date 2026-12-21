@@ -12,6 +12,7 @@ mod ipc;
 mod library;
 mod login;
 mod media;
+mod portal;
 mod quick;
 mod recorder;
 mod models;
@@ -249,6 +250,7 @@ fn main() {
                 tester: Mutex::new(None),
                 recording: Mutex::new(None),
                 switcher: Default::default(),
+                portal: Default::default(),
             });
             app.manage(toolbox.clone());
             tauri::async_runtime::spawn({
@@ -317,6 +319,24 @@ fn main() {
                 })
                 .build(app)?;
             quick::register(app.handle(), &toolbox);
+            // tools/portal-test.sh: the Wayland clipboard session against a fake portal, without
+            // clicking through Settings.
+            if toolbox.wayland && std::env::var_os("TOOLBOX_TEST_PORTAL").is_some() {
+                let (handle, toolbox) = (app.handle().clone(), toolbox.clone());
+                if let Err(error) = toolbox.portal.start(&handle, &toolbox) {
+                    eprintln!("portal test: {error}");
+                }
+                // And turns on paste once the portal has given a keyboard, as Settings would.
+                std::thread::spawn(move || {
+                    for _ in 0..50 {
+                        if toolbox.portal.target() {
+                            toolbox.settings.lock().unwrap().insert("paste".into(), serde_json::json!(true));
+                            return;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                    }
+                });
+            }
             let launch = ["clipboard", "screenshot", "record", "transcribe"].into_iter().find(|k| args.iter().any(|a| a == &format!("--{k}")));
             let background = toolbox.setting("background").as_bool().unwrap_or(false);
             if !(args.iter().any(|a| a == "--login") && background) {

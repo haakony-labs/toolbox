@@ -111,6 +111,9 @@ jobs:
       - name: Quick picker and paste (Linux)
         if: runner.os == 'Linux'
         run: PYTHON=/usr/bin/python3 tools/picker-test.sh
+      - name: Wayland clipboard portal (Linux)
+        if: runner.os == 'Linux'
+        run: PYTHON=/usr/bin/python3 tools/portal-test.sh
       - name: Smoke test
         if: runner.os != 'Linux'
         run: perl -e 'alarm 180; exec @ARGV' ./target/debug/haakony-toolbox --smoke-test

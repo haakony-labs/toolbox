@@ -51,7 +51,13 @@ pub async fn open(app: &AppHandle, toolbox: &Arc<Toolbox>) -> Result<(), String>
     }
     let main_focused = app.get_webview_window("main").and_then(|w| w.is_focused().ok()).unwrap_or(false);
     let paste = toolbox.setting("paste").as_bool().unwrap_or(false);
-    let target = if paste && !main_focused { tauri::async_runtime::spawn_blocking(foreground).await.ok().flatten() } else { None };
+    let target = if !paste || main_focused {
+        None
+    } else if toolbox.wayland {
+        toolbox.portal.target().then(|| PORTAL.to_string())
+    } else {
+        tauri::async_runtime::spawn_blocking(foreground).await.ok().flatten()
+    };
     *toolbox.quick.target.lock().unwrap() = target;
     let window = match picker(app) {
         Some(window) => window,
@@ -140,7 +146,13 @@ pub async fn pick(app: &AppHandle, toolbox: &Arc<Toolbox>, id: String, index: Op
         let _ = window.hide();
         let target = toolbox.quick.target.lock().unwrap().clone();
         if let Some(target) = target.filter(|_| toolbox.setting("paste").as_bool().unwrap_or(false)) {
-            let pasted = tauri::async_runtime::spawn_blocking(move || paste(&target, back)).await.map_err(|e| e.to_string())?;
+            let pasted = if target == PORTAL {
+                tokio::time::sleep(Duration::from_millis(240)).await;
+                let focused = app.webview_windows().values().any(|w| w.is_focused().unwrap_or(false));
+                if focused { Err("Focus is still on Toolbox. Press Ctrl+V in the destination.".to_string()) } else { toolbox.portal.paste(back) }
+            } else {
+                tauri::async_runtime::spawn_blocking(move || paste(&target, back)).await.map_err(|e| e.to_string())?
+            };
             if let Err(message) = pasted {
                 use tauri_plugin_dialog::DialogExt;
                 app.dialog().message(message).title("Copied to clipboard").show(|_| {});
@@ -152,6 +164,9 @@ pub async fn pick(app: &AppHandle, toolbox: &Arc<Toolbox>, id: String, index: Op
     toolbox.quick.choosing.store(false, Ordering::SeqCst);
     result
 }
+
+/// The paste target on Wayland: the portal's keyboard, not a window.
+const PORTAL: &str = "portal";
 
 fn run(program: &str, args: &[&str]) -> Result<String, String> {
     let out = std::process::Command::new(program).args(args).output().map_err(|e| format!("{program}: {e}"))?;

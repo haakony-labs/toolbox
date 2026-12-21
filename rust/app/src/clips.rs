@@ -306,6 +306,34 @@ impl Clips {
         }
     }
 
+    /// Records a copy read some other way (the Wayland portal): text, a file URL list or PNG.
+    pub fn observe_external(&self, mime: &str, bytes: Vec<u8>, keep: &Keep) -> bool {
+        if !keep.history || bytes.len() > LIMIT {
+            return false;
+        }
+        let copy = match mime {
+            "image/png" => {
+                let Ok(image) = image::load_from_memory(&bytes) else { return false };
+                let image = image.to_rgba8();
+                let (width, height) = (image.width() as usize, image.height() as usize);
+                Copy::Image { width, height, rgba: image.into_raw() }
+            }
+            "text/uri-list" | "x-special/gnome-copied-files" => {
+                let files: Vec<PathBuf> = String::from_utf8_lossy(&bytes)
+                    .lines()
+                    .filter(|l| l.starts_with("file:///"))
+                    .filter_map(|l| url::Url::parse(l.trim()).ok()?.to_file_path().ok())
+                    .collect();
+                if files.is_empty() {
+                    return false;
+                }
+                Copy::Files(files)
+            }
+            _ => Copy::Text(String::from_utf8_lossy(&bytes).into_owned()),
+        };
+        self.observe(Some(copy), keep)
+    }
+
     /// Copies and records it as the newest entry (when that kind is kept).
     pub fn put(&self, kind: Kind, data: Vec<u8>, keep: &Keep) -> Result<(), String> {
         self.with_board(|board| write(board, kind, &data))?;
@@ -395,6 +423,18 @@ fn describe(item: &Item) -> Value {
 mod tests {
     use super::*;
     use chrono::TimeZone;
+
+    #[test]
+    fn portal_copies_are_recorded() {
+        let clips = Clips::default();
+        let keep = Keep { history: true, images: true, files: true, capacity: 10 };
+        assert!(clips.observe_external("text/plain", b"Hei".to_vec(), &keep));
+        assert!(!clips.observe_external("text/plain", b"Hei".to_vec(), &keep));
+        assert!(clips.observe_external("x-special/gnome-copied-files", b"copy\nfile:///tmp/a%20b.txt".to_vec(), &keep));
+        let history = clips.history.lock().unwrap();
+        assert_eq!(history.items[0].kind, Kind::Files);
+        assert_eq!(history.items[0].data, b"/tmp/a b.txt");
+    }
 
     #[test]
     fn history_keeps_newest_first_without_repeats() {

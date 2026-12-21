@@ -84,7 +84,7 @@ fn settings_changes(toolbox: &Toolbox, s: &Value) -> Result<Map<String, Value>, 
         "keys": bindings, "enabled": enabled,
         "minimized": flag(&s["minimized"]), "cursor": flag(&s["cursor"]), "center": flag(&s["center"]),
         "keepImages": flag(&s["keepImages"]), "keepFiles": flag(&s["keepFiles"]), "login": flag(&s["login"]),
-        "paste": !toolbox.wayland && flag(&s["paste"]), "fps": fps,
+        "paste": (!toolbox.wayland || toolbox.portal.target()) && flag(&s["paste"]), "fps": fps,
         "microphone": text(&s["microphone"], 512), "output": text(&s["output"], 512),
         "computeDevice": device, "cpuThreads": threads,
         "drafts": flag(&s["drafts"]), "speakers": flag(&s["speakers"]) && speaker.exists(),
@@ -430,7 +430,18 @@ pub async fn ipc(
             Ok(Value::Null)
         }
         "windowKeys" => window_keys(&toolbox, arg(&args, 0)).await,
-        "waylandSession" => Ok(Value::Null),
+        "waylandSession" => {
+            if !toolbox.wayland {
+                return Err("Requires Wayland.".into());
+            }
+            toolbox.settings.lock().unwrap().insert("paste".into(), json!(false));
+            if flag(&arg(&args, 0)) {
+                toolbox.portal.start(&app, &toolbox)?;
+            } else {
+                toolbox.portal.stop();
+            }
+            Ok(toolbox.state())
+        }
         "history" => Ok(toolbox.clips.list()),
         "remove" => {
             toolbox.clips.remove(&text(&arg(&args, 0), 100));
