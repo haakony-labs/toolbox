@@ -188,7 +188,7 @@ mod windows {
                 return false;
             }
             let mut cloaked: u32 = 0;
-            if DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&raw mut cloaked).cast(), 4) == 0 && cloaked != 0 {
+            if DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED as u32, (&raw mut cloaked).cast(), 4) == 0 && cloaked != 0 {
                 return false;
             }
             let style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
