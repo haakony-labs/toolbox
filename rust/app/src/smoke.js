@@ -43,9 +43,12 @@ window.addEventListener('DOMContentLoaded', () => (async () => {
   const copies = (await api.history()).map(c => c.text)
   if (copies.join('|') !== 'Toolbox smoke!?|Toolbox smoke') throw Error('Clipboard history failed: ' + copies.join('|'))
   await step('clipboard history')
-  // The quick picker opens; a pick while it is not focused does nothing.
+  // The quick picker opens. A pick does nothing while it is not focused (Xvfb); where it has focus
+  // (macOS), an unknown copy is refused.
   await api.quick()
-  await api.pick('x')
+  const picked = await api.pick('x').then(() => '', e => String(e && e.message || e))
+  if (picked && !picked.includes('no longer available')) throw Error('Quick pick failed: ' + picked)
+  await api.dismiss()
   await step('quick picker')
   // Screenshots come from Rust. macOS needs Screen Recording access, which CI does not grant.
   if (!data.mac) {

@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use helpdesk_link::{CallStart, Config, FinalLine};
 use serde_json::{Map, Value, json};
@@ -194,6 +194,30 @@ async fn save_dialog(app: &AppHandle) -> Option<PathBuf> {
     rx.await.ok().flatten()
 }
 
+/// Lists the compute devices into toolbox.inventory. Callers that arrive while a scan runs share
+/// its result, like scanDevices in main.cjs: two workers listing Metal devices at once can hang.
+async fn scan_devices(toolbox: &Arc<Toolbox>) -> Result<(), String> {
+    static SCAN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    static SCANS: AtomicU64 = AtomicU64::new(0);
+    let before = SCANS.load(Ordering::SeqCst);
+    let _scan = SCAN.lock().await;
+    if SCANS.load(Ordering::SeqCst) != before && toolbox.inventory.lock().unwrap().is_some() {
+        return Ok(());
+    }
+    let trace = std::env::var_os("TOOLBOX_TRACE").is_some();
+    let worker = crate::compute::gpu_worker_path();
+    if trace {
+        eprintln!("devices: listing with {worker:?}");
+    }
+    let inventory = blocking(move || crate::compute::discover(worker.as_deref())).await?;
+    *toolbox.inventory.lock().unwrap() = Some(inventory);
+    SCANS.fetch_add(1, Ordering::SeqCst);
+    if trace {
+        eprintln!("devices: listed");
+    }
+    Ok(())
+}
+
 /// Runs 8 seconds of the practice call on the chosen device, with no CPU fallback, as
 /// testDevice in main.cjs does.
 async fn device_test(toolbox: &Arc<Toolbox>) -> Result<Value, String> {
@@ -268,8 +292,7 @@ async fn speech(app: &AppHandle, toolbox: Arc<Toolbox>, args: &[Value]) -> Resul
         let settings = toolbox.settings();
         let inventory_missing = toolbox.inventory.lock().unwrap().is_none();
         if inventory_missing {
-            let inventory = blocking(|| crate::compute::discover(crate::compute::gpu_worker_path().as_deref())).await?;
-            *toolbox.inventory.lock().unwrap() = Some(inventory);
+            scan_devices(&toolbox).await?;
         }
         let language = if practice { "no".to_string() } else { settings.get("language").and_then(Value::as_str).unwrap_or("auto").to_string() };
         let mut processor = {
@@ -542,27 +565,10 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
             "sound": true
         })),
         "devices" => {
-            let trace = |what: &str| {
-                if std::env::var_os("TOOLBOX_TRACE").is_some() {
-                    eprintln!("devices: {what}");
-                }
-            };
-            trace("start");
-            let inventory = tauri::async_runtime::spawn_blocking(move || {
-                let worker = crate::compute::gpu_worker_path();
-                if std::env::var_os("TOOLBOX_TRACE").is_some() {
-                    eprintln!("devices: worker {worker:?}");
-                }
-                crate::compute::discover(worker.as_deref())
-            })
-            .await
-            .map_err(|e| e.to_string())?;
-            trace("listed");
-            let described = crate::compute::describe(&toolbox.settings(), &inventory);
-            trace("described");
-            *toolbox.inventory.lock().unwrap() = Some(inventory);
-            trace("stored");
-            Ok(described)
+            scan_devices(&toolbox).await?;
+            let settings = toolbox.settings();
+            let inventory = toolbox.inventory.lock().unwrap();
+            Ok(crate::compute::describe(&settings, inventory.as_ref().expect("scanned")))
         }
         "phoneDevices" => Ok(json!(blocking(crate::call::phone_devices).await??)),
         "sampleCall" => std::fs::read_to_string(toolbox.paths.screens.join("samples/wattn/transcript.txt"))
