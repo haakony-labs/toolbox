@@ -6,6 +6,12 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["load-dynamic", "std"], optional = true }
+sha2 = { version = "0.11.0", optional = true }
 
 [dev-dependencies]
 serde_json = "1.0.157"
+
+[features]
+# The CAM++ model through ONNX Runtime, loaded from a shared library at run time.
+onnx = ["dep:ort", "dep:sha2"]

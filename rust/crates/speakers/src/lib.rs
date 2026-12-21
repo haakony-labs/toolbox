@@ -8,6 +8,9 @@ use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::sync::OnceLock;
 
+#[cfg(feature = "onnx")]
+pub mod model;
+
 
 const FRAME: usize = 400;
 const HOP: usize = 160;

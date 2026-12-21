@@ -6,6 +6,17 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+cpal = { version = "0.18.2", optional = true }
 
 [dev-dependencies]
 serde_json = "1.0.157"
+
+[features]
+capture = ["dep:cpal"]
+# Capture through PipeWire or PulseAudio on Linux, for output (loopback) capture there.
+pipewire = ["capture", "cpal/pipewire"]
+pulseaudio = ["capture", "cpal/pulseaudio"]
+
+[[example]]
+name = "capture"
+required-features = ["capture"]
