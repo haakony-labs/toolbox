@@ -33,6 +33,7 @@ toolbox-audio = { path = "../crates/audio", features = ["capture"] }
 toolbox-speakers = { path = "../crates/speakers", features = ["onnx"] }
 toolbox-speech = { path = "../crates/speech" }
 xcap = { version = "0.10.2", default-features = false }
+tauri-plugin-single-instance = "2.4.5"
 
 [dev-dependencies]
 tempfile = "3"

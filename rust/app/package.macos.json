@@ -1,0 +1,15 @@
+{
+  "bundle": {
+    "targets": ["app", "dmg"],
+    "externalBin": ["package/bin/toolbox-whisper"],
+    "resources": {
+      "package/lib/libonnxruntime.dylib": "libonnxruntime.dylib",
+      "../../desktop/onnxruntime-LICENSE": "onnxruntime-LICENSE"
+    },
+    "macOS": {
+      "minimumSystemVersion": "14.6",
+      "infoPlist": "macos/Info.plist",
+      "entitlements": "macos/entitlements.plist"
+    }
+  }
+}

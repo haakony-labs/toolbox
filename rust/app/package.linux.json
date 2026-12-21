@@ -1,0 +1,44 @@
+{
+  "bundle": {
+    "targets": [
+      "rpm",
+      "deb",
+      "appimage"
+    ],
+    "externalBin": [
+      "package/bin/toolbox-whisper",
+      "package/bin/toolbox-whisper-gpu"
+    ],
+    "resources": {
+      "package/lib/libonnxruntime.so": "libonnxruntime.so",
+      "../../desktop/portal.py": "portal.py",
+      "../../desktop/onnxruntime-LICENSE": "onnxruntime-LICENSE"
+    },
+    "linux": {
+      "rpm": {
+        "recommends": [
+          "ffmpeg-free",
+          "python3-gobject-base",
+          "xdg-desktop-portal",
+          "pipewire",
+          "xdotool",
+          "xprop",
+          "vulkan-loader"
+        ],
+        "desktopTemplate": "linux/haakony-toolbox.desktop"
+      },
+      "deb": {
+        "recommends": [
+          "ffmpeg",
+          "python3-gi",
+          "xdg-desktop-portal",
+          "pipewire",
+          "xdotool",
+          "x11-utils",
+          "libvulkan1"
+        ],
+        "desktopTemplate": "linux/haakony-toolbox.desktop"
+      }
+    }
+  }
+}

@@ -7,3 +7,7 @@ version = "0.15.0"
 edition = "2024"
 rust-version = "1.85"
 publish = false
+
+[profile.release]
+# Smaller installers; panics still name the place.
+strip = "debuginfo"

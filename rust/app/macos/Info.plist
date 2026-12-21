@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Paste items and switch windows of the active app when you enable these shortcuts.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Include computer sound in a recording or transcription when selected.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Use your microphone for transcription or a screen recording you start.</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>Capture the screen or window you choose.</string>
+</dict>
+</plist>

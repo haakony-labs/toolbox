@@ -51,11 +51,7 @@ pub struct Bridge {
 }
 
 fn helper() -> Option<PathBuf> {
-    let bundled = std::env::current_exe().ok().and_then(|exe| {
-        let dir = exe.parent()?;
-        [dir.join("portal.py"), dir.join("../lib/haakony-toolbox/portal.py")].into_iter().find(|p| p.is_file())
-    });
-    bundled.or_else(|| {
+    crate::resource("portal.py").or_else(|| {
         let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../desktop/portal.py");
         source.is_file().then_some(source)
     })

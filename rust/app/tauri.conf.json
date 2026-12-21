@@ -33,6 +33,9 @@
     ],
     "macOS": {
       "minimumSystemVersion": "14.6"
-    }
+    },
+    "category": "Utility",
+    "shortDescription": "Clipboard, snippets, screen capture and local transcription",
+    "longDescription": "Haakony Toolbox keeps clipboard history in memory and provides local snippets, screenshot annotation, screen recording, local Whisper transcription and the HelpDesk call link."
   }
 }

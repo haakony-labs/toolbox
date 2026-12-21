@@ -74,6 +74,17 @@ fn user_data(smoke: Option<&PathBuf>) -> PathBuf {
     dirs::config_dir().unwrap_or_else(std::env::temp_dir).join("Haakony Toolbox")
 }
 
+/// A file the installer put beside the app or among its resources: Contents/Resources on macOS,
+/// /usr/lib/Haakony Toolbox on Linux, the install folder on Windows.
+pub fn resource(name: &str) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    [dir.to_path_buf(), dir.join("../Resources"), dir.join("../lib/Haakony Toolbox")]
+        .into_iter()
+        .map(|d| d.join(name))
+        .find(|p| p.is_file())
+}
+
 /// The tray's "Start at login" item, kept in step with the setting.
 pub struct LoginItem(CheckMenuItem<tauri::Wry>);
 
@@ -156,7 +167,27 @@ fn main() {
         windows_carry_over(&data, &mut settings, &secrets);
     }
 
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // A second start (a desktop action such as --screenshot, or the login item) goes to the
+    // running app, as Electron's second-instance did. Tests run their own copies.
+    if !smoke && !call_test {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let action = ["clipboard", "screenshot", "record", "transcribe"].into_iter().find(|k| args.iter().any(|a| a == &format!("--{k}")));
+                if action == Some("clipboard") {
+                    let (app, toolbox) = (app.clone(), app.state::<Arc<Toolbox>>().inner().clone());
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(error) = quick::open(&app, &toolbox).await {
+                            eprintln!("Quick picker: {error}");
+                        }
+                    });
+                } else {
+                    show(&window, action);
+                }
+            }
+        }));
+    }
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()

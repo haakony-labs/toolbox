@@ -12,11 +12,23 @@ pub struct Inventory {
 }
 
 /// The worker binary beside the app.
-pub fn worker_path() -> Option<PathBuf> {
+fn beside_app(name: &str) -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let name = if cfg!(windows) { "toolbox-whisper.exe" } else { "toolbox-whisper" };
+    let name = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
     let path = exe.parent()?.join(name);
     path.exists().then_some(path)
+}
+
+/// The Whisper worker for the CPU. Packages ship it beside the app.
+pub fn worker_path() -> Option<PathBuf> {
+    beside_app("toolbox-whisper")
+}
+
+/// The accelerated worker (Vulkan, or Metal on macOS). It is a separate program because a
+/// Vulkan build won't start on a PC without the Vulkan loader, and the CPU must still work
+/// there. Without one, the CPU worker is used (it may have been built accelerated).
+pub fn gpu_worker_path() -> Option<PathBuf> {
+    beside_app("toolbox-whisper-gpu").or_else(worker_path)
 }
 
 pub fn max_threads() -> usize {

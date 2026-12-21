@@ -41,6 +41,7 @@ fn choose(settings: &Map<String, Value>, inventory: &Inventory) -> Choice {
 
 pub struct Processor {
     program: Option<PathBuf>,
+    accelerated: Option<PathBuf>,
     language: String,
     choice: Choice,
     workers: HashMap<PathBuf, Arc<Mutex<Worker>>>,
@@ -56,6 +57,7 @@ impl Processor {
     pub fn new(settings: &Map<String, Value>, inventory: &Inventory, language: &str) -> Self {
         Self {
             program: compute::worker_path(),
+            accelerated: compute::gpu_worker_path(),
             language: language.into(),
             choice: choose(settings, inventory),
             workers: HashMap::new(),
@@ -65,8 +67,9 @@ impl Processor {
     }
 
     fn options(&self, model: &Path, cpu: bool) -> Result<WorkerOptions, String> {
-        let program = self.program.clone().ok_or("The Whisper worker is missing from this build.")?;
-        let choice = if cpu { Choice { device: "cpu".into(), label: "CPU".into(), gpu: false, threads: self.choice.threads } } else { self.choice.clone() };
+        let choice = if cpu || !self.choice.gpu { Choice { device: "cpu".into(), label: "CPU".into(), gpu: false, threads: self.choice.threads } } else { self.choice.clone() };
+        let program = if choice.gpu { &self.accelerated } else { &self.program };
+        let program = program.clone().ok_or("The Whisper worker is missing from this build.")?;
         Ok(WorkerOptions {
             program,
             model: model.into(),
@@ -171,7 +174,6 @@ pub fn onnx_runtime() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("TOOLBOX_ORT_LIB") {
         return Some(PathBuf::from(path));
     }
-    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
     let names: &[&str] = if cfg!(windows) {
         &["onnxruntime.dll"]
     } else if cfg!(target_os = "macos") {
@@ -179,5 +181,5 @@ pub fn onnx_runtime() -> Option<PathBuf> {
     } else {
         &["libonnxruntime.so", "libonnxruntime.so.1"]
     };
-    names.iter().map(|n| dir.join(n)).find(|p| p.exists())
+    names.iter().find_map(|n| crate::resource(n))
 }

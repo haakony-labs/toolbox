@@ -1,0 +1,26 @@
+[Desktop Entry]
+Type=Application
+Name={{name}}
+Comment=Manage snippets, screenshots, recordings and transcripts
+Exec={{exec}}
+Icon={{icon}}
+Terminal=false
+Categories=Utility;
+StartupWMClass={{exec}}
+Actions=Clipboard;Screenshot;Record;Transcribe;
+
+[Desktop Action Clipboard]
+Name=Open clipboard
+Exec={{exec}} --clipboard
+
+[Desktop Action Screenshot]
+Name=Take screenshot
+Exec={{exec}} --screenshot
+
+[Desktop Action Record]
+Name=Start or stop recording
+Exec={{exec}} --record
+
+[Desktop Action Transcribe]
+Name=Start or stop transcription
+Exec={{exec}} --transcribe

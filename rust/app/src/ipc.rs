@@ -268,7 +268,7 @@ async fn speech(app: &AppHandle, toolbox: Arc<Toolbox>, args: &[Value]) -> Resul
         let settings = toolbox.settings();
         let inventory_missing = toolbox.inventory.lock().unwrap().is_none();
         if inventory_missing {
-            let inventory = blocking(|| crate::compute::discover(crate::compute::worker_path().as_deref())).await?;
+            let inventory = blocking(|| crate::compute::discover(crate::compute::gpu_worker_path().as_deref())).await?;
             *toolbox.inventory.lock().unwrap() = Some(inventory);
         }
         let language = if practice { "no".to_string() } else { settings.get("language").and_then(Value::as_str).unwrap_or("auto").to_string() };
@@ -530,7 +530,7 @@ pub async fn ipc(
             "sound": true
         })),
         "devices" => {
-            let inventory = tauri::async_runtime::spawn_blocking(|| crate::compute::discover(crate::compute::worker_path().as_deref()))
+            let inventory = tauri::async_runtime::spawn_blocking(|| crate::compute::discover(crate::compute::gpu_worker_path().as_deref()))
                 .await
                 .map_err(|e| e.to_string())?;
             let described = crate::compute::describe(&toolbox.settings(), &inventory);
