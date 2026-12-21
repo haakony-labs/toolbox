@@ -28,6 +28,14 @@ window.addEventListener('DOMContentLoaded', () => (async () => {
   if (data.settings.computeDevice !== 'cpu' || data.settings.cpuThreads !== 1) throw Error('Hardware preferences failed')
   if (data.settings.language !== 'no') throw Error('Speech settings failed')
   await step('settings saved')
+  // Clipboard history: a copy and a snippet that pastes the clipboard back.
+  $('history').checked = true
+  await saveSettings()
+  await api.copyText('Toolbox smoke')
+  if (await api.snippet('{clipboard}!{cursor}?') !== 1) throw Error('Snippet caret failed')
+  const copies = (await api.history()).map(c => c.text)
+  if (copies.join('|') !== 'Toolbox smoke!?|Toolbox smoke') throw Error('Clipboard history failed: ' + copies.join('|'))
+  await step('clipboard history')
   const status = await api.helpdesk('pause', { on: true })
   if (status.state !== 'off') throw Error('HelpDesk link should be off')
 })().then(() => '', error => String(error?.message || error) + (error?.stack ? ' at ' + error.stack : ''))

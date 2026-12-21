@@ -39,6 +39,7 @@ pub struct Toolbox {
     pub phrases: std::sync::Arc<Mutex<crate::call::Phrases>>,
     pub session: Mutex<Option<crate::call::Session>>,
     pub pairing: Mutex<Option<helpdesk_link::Pairing>>,
+    pub clips: crate::clips::Clips,
     /// Set while a model downloads; storing true cancels it.
     pub downloading: Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
     /// Set while the device test runs; storing true cancels it.
@@ -232,7 +233,21 @@ impl Toolbox {
             }
             write_json(&self.paths.config, &*settings)?;
         }
+        let keep = self.keep();
+        if keep.history { self.clips.trim(&keep) } else { self.clips.clear() }
         Ok(self.state())
+    }
+
+    /// What the clipboard history keeps, from the settings.
+    pub fn keep(&self) -> crate::clips::Keep {
+        let settings = self.settings.lock().unwrap();
+        let on = |key: &str| settings.get(key).and_then(Value::as_bool).unwrap_or(false);
+        crate::clips::Keep {
+            history: on("history"),
+            images: on("keepImages"),
+            files: on("keepFiles"),
+            capacity: settings.get("capacity").and_then(Value::as_u64).unwrap_or(10).clamp(5, 30) as usize,
+        }
     }
 
     pub fn save_tree(&self, tree: Folder) -> Result<Value, String> {

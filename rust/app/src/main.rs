@@ -4,6 +4,8 @@
 
 mod call;
 mod channels;
+mod clip_types;
+mod clips;
 mod compute;
 mod ipc;
 mod library;
@@ -211,6 +213,7 @@ fn main() {
                 phrases: Arc::new(Mutex::new(call::Phrases::default())),
                 session: Mutex::new(None),
                 pairing: Mutex::new(None),
+                clips: Default::default(),
                 downloading: Mutex::new(None),
                 tester: Mutex::new(None),
             });
@@ -222,6 +225,17 @@ fn main() {
 
             if smoke {
                 return Ok(());
+            }
+            // Clipboard history: read the clipboard every 800 ms, as main.cjs does.
+            {
+                let toolbox = toolbox.clone();
+                let window = window.clone();
+                std::thread::spawn(move || loop {
+                    std::thread::sleep(std::time::Duration::from_millis(800));
+                    if toolbox.clips.poll(&toolbox.keep()) {
+                        let _ = window.emit("changed", ());
+                    }
+                });
             }
             let open = MenuItem::with_id(app, "open", "Open Haakony Toolbox", true, None::<&str>)?;
             let settings_item = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;

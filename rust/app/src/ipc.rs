@@ -380,8 +380,45 @@ pub async fn ipc(app: AppHandle, toolbox: State<'_, Arc<Toolbox>>, channel: Stri
             toolbox.update(changes)
         }
         "windowKeys" | "waylandSession" => Ok(Value::Null),
-        "history" => Ok(json!([])),
-        "remove" | "clear" => Ok(Value::Null),
+        "history" => Ok(toolbox.clips.list()),
+        "remove" => {
+            toolbox.clips.remove(&text(&arg(&args, 0), 100));
+            let _ = app.emit("changed", ());
+            Ok(Value::Null)
+        }
+        "clear" => {
+            toolbox.clips.clear();
+            let _ = app.emit("changed", ());
+            Ok(Value::Null)
+        }
+        "copy" => {
+            let id = text(&arg(&args, 0), 100);
+            let (clips, keep) = (toolbox.clone(), toolbox.keep());
+            blocking(move || clips.clips.copy(&id, &keep)).await??;
+            let _ = app.emit("changed", ());
+            Ok(Value::Null)
+        }
+        "snippet" => {
+            let template = text(&arg(&args, 0), 100_000);
+            let (clips, keep) = (toolbox.clone(), toolbox.keep());
+            let back = blocking(move || clips.clips.snippet(&template, &keep)).await??;
+            let _ = app.emit("changed", ());
+            Ok(json!(back))
+        }
+        "copyImage" => {
+            let bytes: Vec<u8> = serde_json::from_value(arg(&args, 0)).map_err(|_| "Invalid image.")?;
+            let (clips, keep) = (toolbox.clone(), toolbox.keep());
+            blocking(move || clips.clips.put(crate::clips::Kind::Png, bytes, &keep)).await??;
+            let _ = app.emit("changed", ());
+            Ok(Value::Null)
+        }
+        "copyFile" => {
+            let file = toolbox.library().resolve(&text(&arg(&args, 0), 200))?;
+            let (clips, keep) = (toolbox.clone(), toolbox.keep());
+            blocking(move || clips.clips.put(crate::clips::Kind::Files, file.display().to_string().into_bytes(), &keep)).await??;
+            let _ = app.emit("changed", ());
+            Ok(Value::Null)
+        }
         "edit" => {
             let old = place(arg(&args, 0))?;
             let value: Option<SnippetValue> =
@@ -419,7 +456,9 @@ pub async fn ipc(app: AppHandle, toolbox: State<'_, Arc<Toolbox>>, channel: Stri
         }
         "copyText" => {
             let value = text(&arg(&args, 0), 10_000_000);
-            arboard::Clipboard::new().and_then(|mut c| c.set_text(value)).map_err(|e| format!("Could not copy: {e}"))?;
+            let (clips, keep) = (toolbox.clone(), toolbox.keep());
+            blocking(move || clips.clips.put(crate::clips::Kind::Text, value.into_bytes(), &keep)).await??;
+            let _ = app.emit("changed", ());
             Ok(Value::Null)
         }
         "tools" => Ok(json!({

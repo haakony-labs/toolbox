@@ -10,7 +10,8 @@ publish.workspace = true
 tauri-build = { version = "2.5", features = [] }
 
 [dependencies]
-arboard = { version = "3.7.0", default-features = false }
+arboard = { version = "3.7.0", features = ["wayland-data-control"] }
+base64 = "0.22.1"
 chrono = { version = "0.4.46", default-features = false, features = ["clock", "std"] }
 dirs = "6"
 gethostname = "1.1.0"
@@ -22,6 +23,7 @@ reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no
 sha2 = "0.11.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"
+sys-locale = "0.3"
 trash = "5.2.9"
 tauri = { version = "2.11.6", features = ["tray-icon", "image-png"] }
 tauri-plugin-dialog = "2.9.0"
@@ -35,11 +37,16 @@ tempfile = "3"
 tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "io-util"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+wl-clipboard-rs = "0.9.3"
+x11rb = "0.13.2"
 keyring = { version = "3.6.3", features = ["sync-secret-service", "crypto-rust"] }
 toolbox-audio = { path = "../crates/audio", features = ["pipewire", "pulseaudio"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSPasteboard"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSString"] }
 keyring = { version = "3.6.3", features = ["apple-native"] }
 
 [target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_System_DataExchange"] }
 keyring = { version = "3.6.3", features = ["windows-native"] }

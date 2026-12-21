@@ -50,7 +50,10 @@ jobs:
         if: runner.os == 'Windows'
         # MSVC's cl builds ggml several times slower than clang (15 s against 0.8 s a phrase on
         # the tiny model), so whisper.cpp is built with clang-cl and Ninja.
-        run: printf 'CMAKE_GENERATOR=Ninja\nCMAKE_C_COMPILER=clang-cl\nCMAKE_CXX_COMPILER=clang-cl\n' >> "$GITHUB_ENV"
+        # With the MSVC environment set, Git Bash's own link.exe would shadow MSVC's: use lld-link.
+        run: |
+          printf 'CMAKE_GENERATOR=Ninja\nCMAKE_C_COMPILER=clang-cl\nCMAKE_CXX_COMPILER=clang-cl\n' >> "$GITHUB_ENV"
+          printf 'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=lld-link\n' >> "$GITHUB_ENV"
       - name: Linux packages
         if: runner.os == 'Linux'
         run: |
