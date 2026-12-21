@@ -400,6 +400,18 @@ pub async fn ipc(
     args: Vec<Value>,
 ) -> Result<Value, String> {
     let toolbox = toolbox.inner().clone();
+    // TOOLBOX_TRACE=1 logs each call and its end, to find one that never answers.
+    if std::env::var_os("TOOLBOX_TRACE").is_none() {
+        return dispatch(app, webview, toolbox, channel, args).await;
+    }
+    eprintln!("ipc {channel} from {}", webview.label());
+    let name = channel.clone();
+    let result = dispatch(app, webview, toolbox, channel, args).await;
+    eprintln!("ipc {name} done ({})", if result.is_ok() { "ok" } else { "error" });
+    result
+}
+
+async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>, channel: String, args: Vec<Value>) -> Result<Value, String> {
     if !crate::channels::CALLS.contains(&channel.as_str()) && !crate::channels::NATIVE_CALLS.contains(&channel.as_str()) {
         return Err("Unknown call.".into());
     }
