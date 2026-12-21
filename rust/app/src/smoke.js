@@ -45,6 +45,13 @@ window.addEventListener('DOMContentLoaded', () => (async () => {
   await api.quick()
   await api.pick('x')
   await step('quick picker')
+  // Screenshots come from Rust. macOS needs Screen Recording access, which CI does not grant.
+  if (!data.mac) {
+    const sources = await api.screenSources()
+    const png = await api.grabScreen(sources[0].id)
+    if (!sources[0].image.startsWith('data:image/png') || png[1] !== 0x50 || png[2] !== 0x4e) throw Error('Screenshot failed')
+    await step('screenshot ' + sources.length + ' sources')
+  }
   const status = await api.helpdesk('pause', { on: true })
   if (status.state !== 'off') throw Error('HelpDesk link should be off')
 })().then(() => '', error => String(error?.message || error) + (error?.stack ? ' at ' + error.stack : ''))

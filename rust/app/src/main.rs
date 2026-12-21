@@ -3,6 +3,7 @@
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
 
 mod call;
+mod capture;
 mod channels;
 mod clip_types;
 mod clips;
@@ -120,7 +121,12 @@ fn main() {
         }
     }
     let folder = settings.get("folder").and_then(Value::as_str).filter(|f| !f.is_empty()).map(PathBuf::from);
-    let documents = profile.clone().or_else(dirs::document_dir).unwrap_or_else(std::env::temp_dir);
+    // Like Electron's getPath('documents'): ~/Documents when the XDG folder isn't set up.
+    let documents = profile
+        .clone()
+        .or_else(dirs::document_dir)
+        .or_else(|| dirs::home_dir().map(|h| h.join("Documents")))
+        .unwrap_or_else(std::env::temp_dir);
     let snippets_file = data.join("snippets.json");
     let tree = read_json(&snippets_file).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_else(snippets::examples);
     let root = folder.unwrap_or_else(|| documents.join("Haakony Toolbox"));

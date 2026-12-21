@@ -13,11 +13,11 @@ pub const CALLS: &[&str] = &[
 ];
 
 /// Calls only the Tauri build has: sound is captured in Rust instead of the web view.
-pub const NATIVE_CALLS: &[&str] = &["audioDevices", "listenStart", "listenFlush", "listenRecord"];
+pub const NATIVE_CALLS: &[&str] = &["audioDevices", "listenStart", "listenFlush", "listenRecord", "screenSources"];
 
 /// Calls answered with bytes through `ipc_bytes`.
 #[cfg_attr(not(test), allow(dead_code))]
-pub const BYTE_CALLS: &[&str] = &["practiceAudio", "sampleAudio", "readImage"];
+pub const BYTE_CALLS: &[&str] = &["practiceAudio", "sampleAudio", "readImage", "grabScreen"];
 
 /// Sent with `Emitter::emit`; listed for the test below.
 #[cfg_attr(not(test), allow(dead_code))]

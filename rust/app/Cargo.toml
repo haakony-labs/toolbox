@@ -32,6 +32,7 @@ tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "sync", "
 toolbox-audio = { path = "../crates/audio", features = ["capture"] }
 toolbox-speakers = { path = "../crates/speakers", features = ["onnx"] }
 toolbox-speech = { path = "../crates/speech" }
+xcap = { version = "0.10.2", default-features = false }
 
 [dev-dependencies]
 tempfile = "3"

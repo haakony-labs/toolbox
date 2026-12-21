@@ -849,6 +849,7 @@ pub async fn ipc(
             toolbox.update(Map::from_iter([("phone".to_string(), phone)]))
         }
         "audioDevices" => blocking(crate::call::devices).await?,
+        "screenSources" => blocking(crate::capture::sources).await?,
         "listenStart" => {
             if toolbox.session.lock().unwrap().is_some() {
                 return Err("Transcription is already running.".into());
@@ -894,7 +895,15 @@ mod tests {
 
 /// Calls that answer with bytes (an ArrayBuffer in the screens) rather than JSON.
 #[tauri::command]
-pub async fn ipc_bytes(toolbox: State<'_, Arc<Toolbox>>, channel: String, args: Vec<Value>) -> Result<tauri::ipc::Response, String> {
+pub async fn ipc_bytes(
+    webview: tauri::Webview,
+    toolbox: State<'_, Arc<Toolbox>>,
+    channel: String,
+    args: Vec<Value>,
+) -> Result<tauri::ipc::Response, String> {
+    if webview.label() != "main" {
+        return Err("Unexpected sender".into());
+    }
     let toolbox = toolbox.inner().clone();
     let read = |path: PathBuf| std::fs::read(path).map(tauri::ipc::Response::new).map_err(|e| e.to_string());
     let samples = toolbox.paths.screens.join("samples/wattn");
@@ -908,6 +917,10 @@ pub async fn ipc_bytes(toolbox: State<'_, Arc<Toolbox>>, channel: String, args: 
             read(samples.join("audio").join(format!("{id}.wav")))
         }
         "sampleAudio" => read(samples.join("call.wav")),
+        "grabScreen" => {
+            let id = text(&arg(&args, 0), 100);
+            blocking(move || crate::capture::grab(&id)).await?.map(tauri::ipc::Response::new)
+        }
         "readImage" => {
             let name = text(&arg(&args, 0), 200);
             if !name.ends_with(".png") {

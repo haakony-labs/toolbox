@@ -21,9 +21,9 @@
     'portalNotice', 'preferences', 'helpdesk', 'helpdeskPairing'
   ]
   // Only in this build: sound is captured in Rust and phrases arrive by reference.
-  const native = ['audioDevices', 'listenStart', 'listenFlush', 'listenRecord']
+  const native = ['audioDevices', 'listenStart', 'listenFlush', 'listenRecord', 'screenSources', 'grabScreen']
   // These answer with bytes; readImage gives a Uint8Array as Electron's Buffer did.
-  const bytes = { practiceAudio: buffer => buffer, sampleAudio: buffer => buffer, readImage: buffer => new Uint8Array(buffer) }
+  const bytes = { practiceAudio: buffer => buffer, sampleAudio: buffer => buffer, readImage: buffer => new Uint8Array(buffer), grabScreen: buffer => new Uint8Array(buffer) }
   const failed = error => { throw Error(typeof error === 'string' ? error : error?.message || String(error)) }
   const api = { native: true, mediaBase: /Windows/.test(navigator.userAgent) ? 'http://toolbox.localhost/media/' : 'toolbox://media/' }
   for (const channel of [...calls, ...native])

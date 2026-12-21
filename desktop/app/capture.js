@@ -1,6 +1,7 @@
 'use strict'
 let recorder
-api.choicesEvent(options => {
+// Screens and windows to capture; resolves with the chosen id, or '' when cancelled.
+function showChoices(options) {
   const picker = $('picker')
   $('choices').replaceChildren()
   for (const option of options) {
@@ -12,10 +13,13 @@ api.choicesEvent(options => {
     $('choices').append(item)
   }
   picker.returnValue = ''
-  picker.onclose = () => api.sources(picker.returnValue)
   $('cancelPick').onclick = () => picker.close()
-  picker.showModal()
-})
+  return new Promise(resolve => {
+    picker.onclose = () => resolve(picker.returnValue)
+    picker.showModal()
+  })
+}
+api.choicesEvent(options => showChoices(options).then(id => api.sources(id)))
 
 async function chooseRegion(preview, track) {
   const dialog = $('regionDialog'), canvas = $('regionCanvas')
@@ -69,11 +73,11 @@ async function chooseRegion(preview, track) {
   await new Promise(resolve => {
     dialog.onclose = resolve
     dialog.showModal()
-    track.onended = () => dialog.close('')
-    if (track.readyState === 'ended') dialog.close('')
+    if (track) track.onended = () => dialog.close('')
+    if (track?.readyState === 'ended') dialog.close('')
   })
   canvas.width = 1
-  track.onended = null
+  if (track) track.onended = null
   if (dialog.returnValue !== 'use') { image.close(); return }
   const cropped = await createImageBitmap(image, ...selection)
   image.close()
@@ -164,8 +168,30 @@ async function record(stream, preview, area, fps) {
   } catch (err) { await cleanup(); throw err }
 }
 
+// The Rust build grabs screenshots natively: WebKitGTK has no usable getDisplayMedia.
+async function nativeShot(region) {
+  setActivity('starting')
+  try {
+    const id = await showChoices(await api.screenSources())
+    if (!id) return
+    await api.minimize()
+    await new Promise(resolve => setTimeout(resolve, 400))
+    const bytes = await api.grabScreen(id)
+    await api.show()
+    const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }))
+    const area = region && await chooseRegion(image, null)
+    if (region && !area) return image.close()
+    if (area) image.close()
+    editor.open(area?.cropped || image)
+  } catch (err) { failure(err) } finally {
+    if (activity === 'starting') setActivity('')
+    await api.show()
+  }
+}
+
 async function capture(video) {
   if (activity || (!video && !await editor.discard())) return
+  if (api.native && !video) return nativeShot($('region').checked)
   const region = $('region').checked
   const fps = Number($('fps').value)
   setActivity('starting')
