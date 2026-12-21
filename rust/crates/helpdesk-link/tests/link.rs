@@ -433,3 +433,17 @@ mod over_a_socket {
         assert_eq!(test_connection(&refusing, "kari", "x", "0.15.0").await, Err("Nei".to_string()));
     }
 }
+
+// wss:// needs a TLS crypto provider: a server that drops the handshake is an error, not a panic.
+#[tokio::test]
+async fn wss_failure_is_an_error() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            drop(socket);
+        }
+    });
+    let answer = helpdesk_link::test_connection(&format!("wss://localhost:{port}/ws/toolbox"), "kari", "hd_token", "0").await;
+    assert_eq!(answer.unwrap_err(), "Could not connect to the server.");
+}

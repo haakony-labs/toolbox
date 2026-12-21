@@ -39,6 +39,24 @@ fn test_report(text: String, exit: bool) {
     }
 }
 
+/// The first time the Rust app starts on a PC that ran the Windows (.NET) app, the HelpDesk
+/// address and key from that app carry over, so the agent does not pair again.
+#[cfg(windows)]
+fn windows_carry_over(data: &std::path::Path, settings: &mut serde_json::Map<String, Value>, secrets: &secrets::Secrets) {
+    let has_url = settings.get("helpdesk").and_then(|h| h.get("url")).and_then(Value::as_str).is_some_and(|u| !u.is_empty());
+    if has_url {
+        return;
+    }
+    let Some(helpdesk) = read_json(&data.join("config.json")).and_then(|c| toolbox::dotnet_helpdesk(&c)) else { return };
+    if secrets.get("helpdesk").is_empty() {
+        if let Some(key) = secrets::dotnet_helpdesk_key() {
+            let _ = secrets.set("helpdesk", &key);
+        }
+    }
+    settings.insert("helpdesk".into(), Value::Object(helpdesk));
+    let _ = toolbox::write_json(&data.join("settings.json"), &settings);
+}
+
 fn user_data(smoke: Option<&PathBuf>) -> PathBuf {
     if let Some(profile) = smoke {
         return profile.clone();
@@ -109,11 +127,10 @@ fn main() {
         snippets: snippets_file,
         screens: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../desktop/app"),
     };
-    let secrets = if smoke { secrets::Secrets::memory() } else { secrets::Secrets::load(&["helpdesk"]) };
-    if let Some(url) = std::env::var("TOOLBOX_TEST_HELPDESK").ok().filter(|_| call_test) {
-        // A test HelpDesk server for --call-test.
-        settings.insert("helpdesk".into(), json!({ "enabled": true, "url": url, "agent": "", "name": "" }));
-        let _ = secrets.set("helpdesk", "test-token");
+    let secrets = if smoke || call_test { secrets::Secrets::memory() } else { secrets::Secrets::load(&["helpdesk"]) };
+    #[cfg(windows)]
+    if !smoke {
+        windows_carry_over(&data, &mut settings, &secrets);
     }
 
     tauri::Builder::default()
@@ -135,11 +152,16 @@ fn main() {
             let mut builder = WebviewWindowBuilder::from_config(&handle, &config)?.initialization_script(SHIM);
             if call_test {
                 let seconds: u32 = std::env::var("TOOLBOX_TEST_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(75);
-                builder = builder.initialization_script(format!("window.__callTestSeconds = {seconds}")).initialization_script(CALL_TEST);
+                // TOOLBOX_TEST_PAIR is a test HelpDesk to pair with through the settings page first.
+                let pair = serde_json::to_string(&std::env::var("TOOLBOX_TEST_PAIR").unwrap_or_default()).unwrap_or_default();
+                builder = builder.initialization_script(format!("window.__callTestSeconds = {seconds}; window.__callTestPair = {pair}")).initialization_script(CALL_TEST);
             } else if smoke {
                 builder = builder.initialization_script(SMOKE_TEST);
             }
             let window = builder.build()?;
+            if smoke {
+                println!("smoke: window built");
+            }
             // The link task reports status and glossary changes to the screens.
             let events = {
                 let handle = handle.clone();
@@ -186,6 +208,7 @@ fn main() {
                 speech: speech::Speech::default(),
                 phrases: Arc::new(Mutex::new(call::Phrases::default())),
                 session: Mutex::new(None),
+                pairing: Mutex::new(None),
             });
             app.manage(toolbox.clone());
             tauri::async_runtime::spawn({

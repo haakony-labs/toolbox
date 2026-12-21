@@ -6,7 +6,17 @@
 pub mod address;
 pub mod driver;
 pub mod link;
+pub mod pair;
 
 pub use address::{check_url, private_host};
 pub use driver::{Event, LinkHandle, test_connection};
+pub use pair::{Code, Found, Pairing, Target, base_of, link_url, parse_target};
 pub use link::{BACKOFF, CAP, CallStart, Config, DRAFT_GAP, Effect, FinalLine, Link, State, Status};
+
+/// Picks rustls's crypto provider once, before the first TLS connection (wss:// or https://).
+pub fn tls() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    });
+}

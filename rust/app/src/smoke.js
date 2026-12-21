@@ -1,6 +1,10 @@
 // The renderer half of the Electron smoke test (main.cjs), for the parts the Rust build has.
 window.addEventListener('DOMContentLoaded', () => (async () => {
+  // Steps go to stdout, so a hang in CI shows where it stopped.
+  const step = text => window.__TAURI_INTERNALS__.invoke('test_report', { text: 'smoke: ' + text, exit: false })
+  await step('page loaded')
   await window.ready
+  await step('state loaded')
   if (document.querySelectorAll('#snippets .row').length !== 3) throw Error('Missing snippets')
   for (const tab of document.querySelectorAll('nav button')) tab.click()
   if (document.querySelector('#settings').hidden) throw Error('Navigation failed')
@@ -12,7 +16,9 @@ window.addEventListener('DOMContentLoaded', () => (async () => {
   await applyState(api.editFolder(null, 'Work / Staff'))
   renderFolders()
   if (!$('folders').querySelector('option[value="Work / Staff"]')) throw Error('Nested folders failed')
+  await step('settings pages')
   await api.devices()
+  await step('compute devices')
   await applyState(api.state())
   if (!$('computeDevice').querySelector('option[value="cpu"]')) throw Error('CPU selection unavailable')
   $('computeDevice').value = 'cpu'
@@ -21,6 +27,7 @@ window.addEventListener('DOMContentLoaded', () => (async () => {
   await saveSettings()
   if (data.settings.computeDevice !== 'cpu' || data.settings.cpuThreads !== 1) throw Error('Hardware preferences failed')
   if (data.settings.language !== 'no') throw Error('Speech settings failed')
+  await step('settings saved')
   const status = await api.helpdesk('pause', { on: true })
   if (status.state !== 'off') throw Error('HelpDesk link should be off')
 })().then(() => '', error => String(error?.message || error) + (error?.stack ? ' at ' + error.stack : ''))

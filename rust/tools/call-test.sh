@@ -24,7 +24,7 @@ python3 tools/split-practice.py ../desktop/app/samples/wattn/audio/01-regning.wa
 python3 tools/fake-helpdesk.py "$work/helpdesk.log" &
 sleep 1
 
-export TOOLBOX_TEST_MODEL=$model TOOLBOX_TEST_SECONDS=$seconds TOOLBOX_TEST_HELPDESK=ws://127.0.0.1:8799/ws/toolbox
+export TOOLBOX_TEST_MODEL=$model TOOLBOX_TEST_SECONDS=$seconds TOOLBOX_TEST_PAIR=127.0.0.1:8799
 xvfb-run -a dbus-run-session -- ./target/debug/haakony-toolbox --call-test > "$work/app.log" 2>&1 &
 app=$!
 for _ in $(seq 1 240); do grep -q "LISTENING\|FAILED" "$work/app.log" && break; sleep 0.5; done
@@ -32,7 +32,7 @@ grep -q LISTENING "$work/app.log" || { tail -30 "$work/app.log"; exit 1; }
 paplay --device=micsink "$work/agent.wav" &
 paplay --device=speakers "$work/caller.wav" &
 wait $app
-sed -n '/^HELPDESK/,$p' "$work/app.log"
+sed -n '/^PAIRED/p;/^HELPDESK/,$p' "$work/app.log"
 
 python3 - "$work/app.log" "$work/helpdesk.log" <<'PY'
 import json, re, sys
@@ -42,6 +42,11 @@ assert len(lines) >= 4, 'too few transcript lines'
 assert {'Me', 'Them'} <= {side for side, _ in lines}, 'agent and caller were not both heard'
 assert 'velkommen' in lines[0][1].lower() and lines[0][0] == 'Me', 'the agent greeting should come first'
 assert 'FILES txt,wav' in app, 'transcript and call audio should be saved'
+assert re.search(r'^PAIRED TEST-0001 jonas Jonas Test ws://127\.0\.0\.1:8799/ws/toolbox$', app, re.M), 'pairing failed'
+paths = [m['path'] for m in helpdesk if m['type'] == 'http']
+assert paths == ['/api/pair/start', '/api/pair/poll', '/api/pair/poll'], paths
+helpdesk = [m for m in helpdesk if m['type'] != 'http']
+assert helpdesk[0]['token'] == 'hd_' + 'test' * 8, 'the paired key should be used'
 types = [m['type'] for m in helpdesk]
 assert types[0] == 'hello' and 'call.start' in types and types[-1] == 'call.end', types
 finals = [m for m in helpdesk if m['type'] == 'utterance.final']

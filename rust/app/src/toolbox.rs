@@ -45,6 +45,7 @@ pub struct Toolbox {
     pub speech: crate::speech::Speech,
     pub phrases: std::sync::Arc<Mutex<crate::call::Phrases>>,
     pub session: Mutex<Option<crate::call::Session>>,
+    pub pairing: Mutex<Option<helpdesk_link::Pairing>>,
 }
 
 pub fn read_json(file: &Path) -> Option<Value> {
@@ -135,16 +136,19 @@ pub fn status_json(status: &Status) -> Value {
     })
 }
 
-/// The base a saved link address belongs to, for showing in the field (baseOf in helpdesk-pair.cjs).
-pub fn base_of(url: &str) -> String {
-    let Ok(parsed) = url::Url::parse(url) else { return String::new() };
-    let Some(host) = parsed.host_str() else { return String::new() };
-    let host = match parsed.port() {
-        Some(port) => format!("{host}:{port}"),
-        None if host.contains(':') => format!("[{host}]"),
-        None => host.to_string(),
-    };
-    format!("{}://{host}", if parsed.scheme() == "wss" { "https" } else { "http" })
+/// The HelpDesk settings of the Windows (.NET) app's config.json, in this app's shape. Sending is
+/// on only if both "Activate HelpDesk features" and "Send calls to HelpDesk" were on there.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn dotnet_helpdesk(config: &Value) -> Option<Map<String, Value>> {
+    let field = |key: &str| config.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+    let url = helpdesk_link::check_url(&field("helpDeskUrl")).ok()?.url;
+    let on = |key: &str| config.get(key).and_then(Value::as_bool).unwrap_or(false);
+    let helpdesk = json!({
+        "enabled": on("helpDeskFeatures") && on("helpDeskEnabled"), "url": url,
+        "agent": field("helpDeskAgent").chars().take(64).collect::<String>(),
+        "name": field("helpDeskName").chars().take(100).collect::<String>()
+    });
+    helpdesk.as_object().cloned()
 }
 
 impl Toolbox {
@@ -183,7 +187,7 @@ impl Toolbox {
         hd.insert("token".into(), json!(!self.secrets.get("helpdesk").is_empty()));
         hd.insert("tokenMode".into(), json!(self.secrets.mode()));
         hd.insert("status".into(), status_json(&self.link_status.lock().unwrap()));
-        hd.insert("base".into(), json!(base_of(&url)));
+        hd.insert("base".into(), json!(helpdesk_link::base_of(&url)));
         let warning = if url.is_empty() {
             String::new()
         } else {
@@ -262,9 +266,16 @@ mod tests {
     }
 
     #[test]
-    fn base_of_matches_helpdesk_pair() {
-        assert_eq!(base_of("wss://helpdesk.example.no/ws/toolbox"), "https://helpdesk.example.no");
-        assert_eq!(base_of("ws://192.168.1.235:8080/ws/toolbox"), "http://192.168.1.235:8080");
-        assert_eq!(base_of("nonsense"), "");
+    fn windows_app_helpdesk_settings_carry_over() {
+        let config = json!({ "helpDeskFeatures": true, "helpDeskEnabled": true, "helpDeskUrl": "wss://helpdesk.minihost.no/ws/toolbox",
+            "helpDeskAgent": "kari", "helpDeskName": "Kari Nordmann", "theme": "dark" });
+        assert_eq!(
+            Value::Object(dotnet_helpdesk(&config).unwrap()),
+            json!({ "enabled": true, "url": "wss://helpdesk.minihost.no/ws/toolbox", "agent": "kari", "name": "Kari Nordmann" })
+        );
+        let off = json!({ "helpDeskFeatures": false, "helpDeskEnabled": true, "helpDeskUrl": "ws://192.168.1.235:8700/ws/toolbox" });
+        assert_eq!(dotnet_helpdesk(&off).unwrap()["enabled"], json!(false));
+        assert!(dotnet_helpdesk(&json!({ "helpDeskUrl": "" })).is_none());
+        assert!(dotnet_helpdesk(&json!({ "helpDeskUrl": "ws://helpdesk.example/ws/toolbox" })).is_none());
     }
 }

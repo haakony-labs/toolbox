@@ -3,6 +3,15 @@
 window.addEventListener('DOMContentLoaded', () => (async () => {
   const report = (text, exit) => window.__TAURI_INTERNALS__.invoke('test_report', { text, exit })
   await window.ready
+  if (window.__callTestPair) {
+    // Pair the way an agent does: the address in the HelpDesk page, then Connect.
+    let shown = ''
+    api.helpdeskPairingEvent(code => { if (code) shown = code.code })
+    $('helpdeskTarget').value = window.__callTestPair
+    await helpdeskConnect()
+    if (!data.helpdesk?.enabled || !data.helpdesk.token) throw Error('Pairing did not save a key')
+    await report('PAIRED ' + shown + ' ' + data.helpdesk.agent + ' ' + data.helpdesk.name + ' ' + data.helpdesk.url, false)
+  }
   for (let i = 0; data.helpdesk?.enabled && linkStatus.state !== 'connected' && i < 100; i++)
     await new Promise(resolve => setTimeout(resolve, 100))
   $('speechMic').checked = true

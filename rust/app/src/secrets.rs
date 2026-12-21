@@ -10,6 +10,13 @@ use std::sync::Mutex;
 
 const SERVICE: &str = "Haakony Toolbox";
 
+/// The HelpDesk key the Windows (.NET) app keeps in Credential Manager.
+#[cfg(windows)]
+pub fn dotnet_helpdesk_key() -> Option<String> {
+    let entry = keyring::Entry::new_with_target("Haakony Toolbox/HelpDesk key", SERVICE, SERVICE).ok()?;
+    entry.get_password().ok().filter(|key| key.starts_with("hd_"))
+}
+
 pub struct Secrets {
     keyring: bool,
     values: Mutex<HashMap<String, String>>,

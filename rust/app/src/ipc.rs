@@ -357,6 +357,53 @@ pub async fn ipc(app: AppHandle, toolbox: State<'_, Arc<Toolbox>>, channel: Stri
             configure_link(&toolbox).await;
             Ok(toolbox.state())
         }
+        // An address pairs through the browser; a key line (or a bare key for the saved address) is used as it is.
+        "helpdeskConnect" => {
+            let saved = toolbox.helpdesk().get("url").and_then(Value::as_str).map(helpdesk_link::base_of).unwrap_or_default();
+            let target = helpdesk_link::parse_target(&text(&arg(&args, 0), 2000), &saved)?;
+            if let Some(old) = toolbox.pairing.lock().unwrap().take() {
+                old.cancel();
+            }
+            let found = if target.token.is_empty() {
+                let pairing = helpdesk_link::Pairing::default();
+                *toolbox.pairing.lock().unwrap() = Some(pairing.clone());
+                let device = gethostname::gethostname().to_string_lossy().into_owned();
+                let shown = app.clone();
+                let result = pairing
+                    .run(&target.base, &device, crate::toolbox::VERSION, move |code| {
+                        let _ = shown.emit("helpdeskPairing", json!({ "code": code.code, "url": code.url }));
+                        if std::env::var_os("TOOLBOX_TEST_PAIR").is_none() {
+                            let _ = open::that_detached(&code.url);
+                        }
+                    })
+                    .await;
+                {
+                    let mut current = toolbox.pairing.lock().unwrap();
+                    if current.as_ref().is_some_and(|p| p.same(&pairing)) {
+                        *current = None;
+                        let _ = app.emit("helpdeskPairing", Value::Null);
+                    }
+                }
+                match result {
+                    Err(error) if error == helpdesk_link::pair::CANCELLED => return Ok(Value::Null),
+                    other => other?,
+                }
+            } else {
+                helpdesk_link::Found { token: target.token.clone(), agent: String::new(), name: String::new() }
+            };
+            toolbox.secrets.set("helpdesk", &found.token)?;
+            let url = helpdesk_link::link_url(&target.base)?.url;
+            let helpdesk = json!({ "enabled": true, "url": url, "agent": found.agent, "name": found.name });
+            toolbox.update(Map::from_iter([("helpdesk".to_string(), helpdesk)]))?;
+            configure_link(&toolbox).await;
+            Ok(toolbox.state())
+        }
+        "helpdeskCancel" => {
+            if let Some(pairing) = toolbox.pairing.lock().unwrap().as_ref() {
+                pairing.cancel();
+            }
+            Ok(Value::Null)
+        }
         "helpdeskToken" => {
             let token = text(&arg(&args, 0), 10_000).trim().to_string();
             if token.chars().count() > 512 || token.chars().any(|c| (c as u32) <= 0x20) {
@@ -371,7 +418,7 @@ pub async fn ipc(app: AppHandle, toolbox: State<'_, Arc<Toolbox>>, channel: Stri
             let get = |key: &str| helpdesk.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
             helpdesk_link::test_connection(&get("url"), &get("agent"), &toolbox.secrets.get("helpdesk"), crate::toolbox::VERSION)
                 .await
-                .map(Value::String)
+                .map(|agent| json!({ "agent": agent }))
         }
         "helpdeskOpen" => {
             let screen = toolbox.link_status.lock().unwrap().screen.clone();

@@ -137,7 +137,7 @@ async fn run(mut link: Link, mut commands: mpsc::UnboundedReceiver<Command>, eve
                         task.abort();
                     }
                     opening = Some((conn, tokio::spawn(async move {
-                        connect_async(url.as_str()).await.map(|(ws, _)| ws).map_err(|e| e.to_string())
+                        { crate::tls(); connect_async(url.as_str()).await }.map(|(ws, _)| ws).map_err(|e| e.to_string())
                     })));
                 }
                 Effect::Send { conn, text } => {
@@ -177,6 +177,7 @@ pub async fn test_connection(url: &str, agent: &str, token: &str, version: &str)
     if token.is_empty() {
         return Err("Press Connect first.".into());
     }
+    crate::tls();
     let attempt = async {
         let (mut ws, _) = connect_async(address.as_str()).await.map_err(|_| "Could not connect to the server.".to_string())?;
         let hello = helpdesk_protocol::Outgoing::Hello {

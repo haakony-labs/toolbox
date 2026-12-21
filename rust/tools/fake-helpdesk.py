@@ -1,23 +1,102 @@
-"""A stand-in HelpDesk container for the call test: python3 fake-helpdesk.py <log> (port 8799)."""
-import asyncio, json, sys, websockets
+"""A stand-in HelpDesk container for the call test: python3 fake-helpdesk.py <log> (port 8799).
+
+Answers pairing (POST /api/pair/start and /api/pair/poll, approved on the second poll) and the
+ToolBox link (/ws/toolbox) on one port, as HelpDesk does. Standard library only."""
+import asyncio, base64, hashlib, json, struct, sys
+
+KEY = 'hd_' + 'test' * 8
 log = open(sys.argv[1], 'w')
-async def handle(ws):
-    try:
-        await serve_one(ws)
-    except websockets.ConnectionClosed:
-        pass  # The app quits without a close frame at the end of the test.
-async def serve_one(ws):
-    async for raw in ws:
-        m = json.loads(raw)
-        log.write(raw + '\n'); log.flush()
+polls = 0
+
+
+def write(entry):
+    log.write(json.dumps(entry) + '\n')
+    log.flush()
+
+
+async def answer(writer, status, body):
+    data = json.dumps(body).encode()
+    writer.write(b'HTTP/1.1 %d X\r\ncontent-type: application/json\r\ncontent-length: %d\r\nconnection: close\r\n\r\n' % (status, len(data)) + data)
+    await writer.drain()
+    writer.close()
+
+
+async def pairing(path, body, writer):
+    global polls
+    write({'type': 'http', 'path': path, 'body': body})
+    if path == '/api/pair/start':
+        return await answer(writer, 200, {'code': 'TEST-0001', 'device_code': 'hd_dc', 'interval': 1, 'expires_in': 60})
+    if path == '/api/pair/poll':
+        polls += 1
+        if polls < 2:
+            return await answer(writer, 200, {'status': 'pending'})
+        return await answer(writer, 200, {'status': 'approved', 'token': KEY, 'agent': 'jonas', 'name': 'Jonas Test'})
+    await answer(writer, 404, {'error': 'not found'})
+
+
+async def frames(reader):
+    while True:
+        head = await reader.readexactly(2)
+        opcode, length = head[0] & 0x0F, head[1] & 0x7F
+        if length == 126:
+            length = struct.unpack('>H', await reader.readexactly(2))[0]
+        elif length == 127:
+            length = struct.unpack('>Q', await reader.readexactly(8))[0]
+        mask = await reader.readexactly(4) if head[1] & 0x80 else b'\0\0\0\0'
+        payload = bytes(b ^ mask[i % 4] for i, b in enumerate(await reader.readexactly(length)))
+        yield opcode, payload
+
+
+async def send(writer, text):
+    data = text.encode()
+    n = len(data)
+    head = bytes([0x81, n]) if n < 126 else bytes([0x81, 126]) + struct.pack('>H', n) if n < 65536 else bytes([0x81, 127]) + struct.pack('>Q', n)
+    writer.write(head + data)
+    await writer.drain()
+
+
+async def link(headers, reader, writer):
+    accept = base64.b64encode(hashlib.sha1((headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest())
+    writer.write(b'HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: ' + accept + b'\r\n\r\n')
+    await writer.drain()
+    async for opcode, payload in frames(reader):
+        if opcode == 8:
+            break
+        if opcode != 1:
+            continue
+        m = json.loads(payload)
+        write(m)
         if m.get('type') == 'hello':
-            await ws.send(json.dumps({'type': 'welcome', 'agent': 'jonas'}))
-            await ws.send(json.dumps({'type': 'glossary', 'terms': ['Norgespris', 'nettleie', 'Strømselskap']}))
+            if m.get('token') != KEY:
+                await send(writer, json.dumps({'type': 'error', 'code': 'auth', 'message': 'Unknown key.'}))
+                continue
+            await send(writer, json.dumps({'type': 'welcome', 'agent': 'jonas'}))
+            await send(writer, json.dumps({'type': 'glossary', 'terms': ['Norgespris', 'nettleie', 'Strømselskap']}))
         elif 'seq' in m:
-            await ws.send(json.dumps({'type': 'ack', 'call': m['call'], 'seq': m['seq']}))
+            await send(writer, json.dumps({'type': 'ack', 'call': m['call'], 'seq': m['seq']}))
         if m.get('type') == 'call.start':
-            await ws.send(json.dumps({'type': 'screen', 'call': m['call'], 'url': 'http://127.0.0.1:8799/screen/' + m['call']}))
+            await send(writer, json.dumps({'type': 'screen', 'call': m['call'], 'url': 'http://127.0.0.1:8799/screen/' + m['call']}))
+
+
+async def handle(reader, writer):
+    try:
+        request = (await reader.readuntil(b'\r\n\r\n')).decode('latin-1').split('\r\n')
+        method, path = request[0].split(' ')[:2]
+        headers = {k.strip().lower(): v.strip() for k, v in (line.split(':', 1) for line in request[1:] if ':' in line)}
+        if method == 'POST':
+            body = await reader.readexactly(int(headers.get('content-length', '0')))
+            await pairing(path, json.loads(body or b'null'), writer)
+        elif path == '/ws/toolbox' and headers.get('upgrade', '').lower() == 'websocket':
+            await link(headers, reader, writer)
+        else:
+            await answer(writer, 404, {'error': 'not found'})
+    except (asyncio.IncompleteReadError, ConnectionError):
+        pass  # The app quits without a close frame at the end of the test.
+
+
 async def main():
-    async with websockets.serve(handle, '127.0.0.1', 8799):
-        await asyncio.Future()
+    server = await asyncio.start_server(handle, '127.0.0.1', 8799)
+    async with server:
+        await server.serve_forever()
+
 asyncio.run(main())
