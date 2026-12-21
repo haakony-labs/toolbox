@@ -17,6 +17,8 @@ window.addEventListener('DOMContentLoaded', () => (async () => {
   renderFolders()
   if (!$('folders').querySelector('option[value="Work / Staff"]')) throw Error('Nested folders failed')
   await step('settings pages')
+  await api.tools()
+  await step('tools')
   await api.devices()
   await step('compute devices')
   await applyState(api.state())

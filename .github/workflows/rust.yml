@@ -118,6 +118,10 @@ jobs:
       - name: Wayland clipboard portal (Linux)
         if: runner.os == 'Linux'
         run: PYTHON=/usr/bin/python3 tools/portal-test.sh
+      - name: Worker device list
+        if: runner.os != 'Linux'
+        # The macOS smoke test has stopped at the device list: show what the worker does alone.
+        run: perl -e 'alarm 30; exec @ARGV' ./target/debug/toolbox-whisper --list; echo "exit $?"
       - name: Smoke test
         if: runner.os != 'Linux'
         run: perl -e 'alarm 180; exec @ARGV' ./target/debug/haakony-toolbox --smoke-test
