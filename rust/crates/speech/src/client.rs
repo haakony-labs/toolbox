@@ -202,7 +202,16 @@ pub fn list_devices(program: &std::path::Path) -> Result<Vec<crate::Device>, Err
     });
     match rx.recv_timeout(Duration::from_secs(15)) {
         Ok(text) => {
-            let _ = child.wait();
+            // The list is complete once stdout closes. A GPU driver can still hang the worker
+            // while it shuts down (seen with Metal on CI), so don't wait for it for long.
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            while matches!(child.try_wait(), Ok(None)) && std::time::Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(20));
+            }
+            if matches!(child.try_wait(), Ok(None)) {
+                let _ = child.kill();
+                thread::spawn(move || child.wait());
+            }
             Ok(crate::parse_devices(&text))
         }
         Err(_) => {

@@ -430,10 +430,14 @@ mod tests {
         let keep = Keep { history: true, images: true, files: true, capacity: 10 };
         assert!(clips.observe_external("text/plain", b"Hei".to_vec(), &keep));
         assert!(!clips.observe_external("text/plain", b"Hei".to_vec(), &keep));
-        assert!(clips.observe_external("x-special/gnome-copied-files", b"copy\nfile:///tmp/a%20b.txt".to_vec(), &keep));
-        let history = clips.history.lock().unwrap();
-        assert_eq!(history.items[0].kind, Kind::Files);
-        assert_eq!(history.items[0].data, b"/tmp/a b.txt");
+        // The portal is Linux only; file URLs there have no drive letter.
+        #[cfg(unix)]
+        {
+            assert!(clips.observe_external("x-special/gnome-copied-files", b"copy\nfile:///tmp/a%20b.txt".to_vec(), &keep));
+            let history = clips.history.lock().unwrap();
+            assert_eq!(history.items[0].kind, Kind::Files);
+            assert_eq!(history.items[0].data, b"/tmp/a b.txt");
+        }
     }
 
     #[test]
