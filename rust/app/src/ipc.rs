@@ -530,11 +530,26 @@ pub async fn ipc(
             "sound": true
         })),
         "devices" => {
-            let inventory = tauri::async_runtime::spawn_blocking(|| crate::compute::discover(crate::compute::gpu_worker_path().as_deref()))
-                .await
-                .map_err(|e| e.to_string())?;
+            let trace = |what: &str| {
+                if std::env::var_os("TOOLBOX_TRACE").is_some() {
+                    eprintln!("devices: {what}");
+                }
+            };
+            trace("start");
+            let inventory = tauri::async_runtime::spawn_blocking(move || {
+                let worker = crate::compute::gpu_worker_path();
+                if std::env::var_os("TOOLBOX_TRACE").is_some() {
+                    eprintln!("devices: worker {worker:?}");
+                }
+                crate::compute::discover(worker.as_deref())
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            trace("listed");
             let described = crate::compute::describe(&toolbox.settings(), &inventory);
+            trace("described");
             *toolbox.inventory.lock().unwrap() = Some(inventory);
+            trace("stored");
             Ok(described)
         }
         "phoneDevices" => Ok(json!(blocking(crate::call::phone_devices).await??)),

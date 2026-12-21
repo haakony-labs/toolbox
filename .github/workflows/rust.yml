@@ -124,7 +124,7 @@ jobs:
         run: perl -e 'alarm 30; exec @ARGV' ./target/debug/toolbox-whisper --list; echo "exit $?"
       - name: Smoke test
         if: runner.os != 'Linux'
-        run: perl -e 'alarm 180; exec @ARGV' ./target/debug/haakony-toolbox --smoke-test
+        run: TOOLBOX_TRACE=1 perl -e 'alarm 180; exec @ARGV' ./target/debug/haakony-toolbox --smoke-test
 
   speaker-model:
     name: Speaker model matches the JS

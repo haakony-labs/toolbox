@@ -60,11 +60,18 @@ pub fn preferences(settings: &Map<String, Value>, max: usize) -> (String, usize)
     (device.to_string(), threads)
 }
 
+fn traced(listed: Result<Vec<Device>, toolbox_speech::Error>) -> Result<Vec<Device>, toolbox_speech::Error> {
+    if std::env::var_os("TOOLBOX_TRACE").is_some() {
+        eprintln!("devices: worker answered {:?}", listed.as_ref().map(Vec::len).map_err(|e| e.0.clone()));
+    }
+    listed
+}
+
 pub fn discover(worker: Option<&Path>) -> Inventory {
     let backend = if cfg!(target_os = "macos") { "Metal" } else { "Vulkan" };
     let (devices, issue) = match worker {
         None => (Vec::new(), format!("{backend} is not included in this build.")),
-        Some(worker) => match toolbox_speech::list_devices(worker) {
+        Some(worker) => match traced(toolbox_speech::list_devices(worker)) {
             Ok(devices) => (devices, String::new()),
             Err(_) => (Vec::new(), format!("Could not start {backend}. Check the driver and try again.")),
         },
