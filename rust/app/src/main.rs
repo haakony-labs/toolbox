@@ -8,6 +8,7 @@ mod compute;
 mod ipc;
 mod library;
 mod media;
+mod models;
 mod secrets;
 mod snippets;
 mod speech;
@@ -109,7 +110,7 @@ fn main() {
     let saved = read_json(&config).unwrap_or(json!({}));
     let mut settings = toolbox::load_settings(&saved, wayland, compute::max_threads());
     if call_test {
-        // The test profile is empty: take the model, and save the transcript and call audio.
+        // The test profile is empty: take the model (or download it), and save the transcript and call audio.
         let model = std::env::var("TOOLBOX_TEST_MODEL").unwrap_or_default();
         for (key, value) in [("model", json!(model)), ("language", json!("no")), ("saveLive", json!(true)), ("saveSound", json!(true))] {
             settings.insert(key.into(), value);
@@ -134,6 +135,7 @@ fn main() {
     }
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![ipc::ipc, ipc::ipc_bytes, smoke_result, test_report])
         .register_asynchronous_uri_scheme_protocol("toolbox", |context, request, responder| {
             let app = context.app_handle().clone();
@@ -209,6 +211,8 @@ fn main() {
                 phrases: Arc::new(Mutex::new(call::Phrases::default())),
                 session: Mutex::new(None),
                 pairing: Mutex::new(None),
+                downloading: Mutex::new(None),
+                tester: Mutex::new(None),
             });
             app.manage(toolbox.clone());
             tauri::async_runtime::spawn({

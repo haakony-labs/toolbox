@@ -11,13 +11,6 @@ use crate::secrets::Secrets;
 use crate::snippets::{self, Folder};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const MODELS: &[(&str, u64)] = &[
-    ("large-v3-q5_0", 1_081_140_203),
-    ("tiny", 77_691_713),
-    ("base", 147_951_465),
-    ("small", 487_601_967),
-    ("large-v3-turbo-q5_0", 574_041_195),
-];
 pub const LANGUAGES: &[&str] = &["auto", "en", "no", "sv", "da", "de", "fr", "es"];
 
 pub struct Paths {
@@ -46,6 +39,10 @@ pub struct Toolbox {
     pub phrases: std::sync::Arc<Mutex<crate::call::Phrases>>,
     pub session: Mutex<Option<crate::call::Session>>,
     pub pairing: Mutex<Option<helpdesk_link::Pairing>>,
+    /// Set while a model downloads; storing true cancels it.
+    pub downloading: Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
+    /// Set while the device test runs; storing true cancels it.
+    pub tester: Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
 }
 
 pub fn read_json(file: &Path) -> Option<Value> {
@@ -217,7 +214,7 @@ impl Toolbox {
             "helpdesk": hd,
             "defaults": keys(self.wayland),
             "version": VERSION,
-            "models": MODELS.iter().map(|(id, size)| json!({
+            "models": crate::models::MODELS.iter().map(|(id, size, _)| json!({
                 "id": id, "size": size, "cached": self.paths.models.join(format!("ggml-{id}.bin")).exists()
             })).collect::<Vec<_>>(),
         })

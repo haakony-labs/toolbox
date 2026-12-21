@@ -12,6 +12,17 @@ window.addEventListener('DOMContentLoaded', () => (async () => {
     if (!data.helpdesk?.enabled || !data.helpdesk.token) throw Error('Pairing did not save a key')
     await report('PAIRED ' + shown + ' ' + data.helpdesk.agent + ' ' + data.helpdesk.name + ' ' + data.helpdesk.url, false)
   }
+  if (!data.settings.model) {
+    // Download the model the way Speech settings do, from the test server in TOOLBOX_MODEL_BASE.
+    let steps = 0
+    api.progressEvent(() => steps++)
+    await applyState(api.download('tiny'))
+    await report('DOWNLOADED ' + data.settings.model.split(/[\\/]/).pop() + ' ' + steps + ' steps', false)
+  }
+  await api.devices()
+  const test = await api.testDevice()
+  if (!(test.seconds > 0) || !test.text.trim()) throw Error('Device test failed')
+  await report('DEVICE TEST ' + test.device + ' ' + test.seconds.toFixed(1) + ' s', false)
   for (let i = 0; data.helpdesk?.enabled && linkStatus.state !== 'connected' && i < 100; i++)
     await new Promise(resolve => setTimeout(resolve, 100))
   $('speechMic').checked = true

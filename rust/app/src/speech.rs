@@ -108,6 +108,11 @@ impl Processor {
         Ok(worker)
     }
 
+    /// Worker options on the chosen device with no CPU fallback, for the device test.
+    pub fn test_options(&self, model: &Path) -> Result<WorkerOptions, String> {
+        self.options(model, false)
+    }
+
     pub fn set_prompt(&mut self, text: &str) {
         self.prompt = text.chars().take(1000).collect();
         for worker in self.workers.values() {

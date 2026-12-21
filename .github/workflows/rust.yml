@@ -37,12 +37,20 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
-          key: x86-flags
+          key: x86-clangcl
       - name: CPU flags for whisper.cpp
         if: runner.os != 'macOS'
         # Shipped workers must run on any x86-64 PC from the last decade, not only the build
         # machine: no -march=native, but AVX2 and FMA, which whisper.cpp needs to be fast.
         run: printf 'GGML_NATIVE=OFF\nGGML_AVX=ON\nGGML_AVX2=ON\nGGML_FMA=ON\nGGML_F16C=ON\n' >> "$GITHUB_ENV"
+      - name: MSVC tools
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: clang-cl for whisper.cpp
+        if: runner.os == 'Windows'
+        # MSVC's cl builds ggml several times slower than clang (15 s against 0.8 s a phrase on
+        # the tiny model), so whisper.cpp is built with clang-cl and Ninja.
+        run: printf 'CMAKE_GENERATOR=Ninja\nCMAKE_C_COMPILER=clang-cl\nCMAKE_CXX_COMPILER=clang-cl\n' >> "$GITHUB_ENV"
       - name: Linux packages
         if: runner.os == 'Linux'
         run: |
@@ -79,7 +87,8 @@ jobs:
             ../desktop/app/samples/wattn/audio/01-regning.wav no cpu | tee transcript.txt
           grep -qi "velkommen" transcript.txt
       - name: Build the GPU worker (${{ matrix.gpu }})
-        run: cargo build --release -p toolbox-speech --features ${{ matrix.gpu }} --bin toolbox-whisper --target-dir target/gpu
+        # A short folder on Windows: the Vulkan shader tool's build paths pass 260 characters.
+        run: cargo build --release -p toolbox-speech --features ${{ matrix.gpu }} --bin toolbox-whisper --target-dir ${{ runner.os == 'Windows' && 'C:/g' || 'target/gpu' }}
       - name: Build the app
         run: cargo build -p haakony-toolbox && cargo build -p toolbox-speech --features ${{ matrix.worker }} --bin toolbox-whisper
       - name: Smoke test (Linux)

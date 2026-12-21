@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use helpdesk_link::{CallStart, Config, FinalLine};
 use serde_json::{Map, Value, json};
@@ -156,6 +156,97 @@ fn large_model(toolbox: &Toolbox) -> PathBuf {
 fn accurate(toolbox: &Toolbox) -> bool {
     let large = large_model(toolbox);
     toolbox.setting("accuracy").as_bool().unwrap_or(false) && Path::new(toolbox.setting("model").as_str().unwrap_or_default()) != large && large.exists()
+}
+
+enum Pick {
+    Folder,
+    Model,
+}
+
+/// A folder, or a whisper.cpp model file; None when the dialog is closed.
+async fn pick(app: &AppHandle, what: Pick) -> Option<PathBuf> {
+    use tauri_plugin_dialog::DialogExt;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let mut dialog = app.dialog().file();
+    if let Some(window) = app.get_webview_window("main") {
+        dialog = dialog.set_parent(&window);
+    }
+    let done = move |path: Option<tauri_plugin_dialog::FilePath>| {
+        let _ = tx.send(path.and_then(|p| p.into_path().ok()));
+    };
+    match what {
+        Pick::Folder => dialog.set_can_create_directories(true).pick_folder(done),
+        Pick::Model => dialog.set_title("Choose a whisper.cpp model").add_filter("Whisper GGML model", &["bin"]).pick_file(done),
+    }
+    rx.await.ok().flatten()
+}
+
+async fn save_dialog(app: &AppHandle) -> Option<PathBuf> {
+    use tauri_plugin_dialog::DialogExt;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let mut dialog = app.dialog().file().set_file_name("Screenshot.png").add_filter("PNG", &["png"]).add_filter("JPEG", &["jpg", "jpeg"]);
+    if let Some(window) = app.get_webview_window("main") {
+        dialog = dialog.set_parent(&window);
+    }
+    dialog.save_file(move |path| {
+        let _ = tx.send(path.and_then(|p| p.into_path().ok()));
+    });
+    rx.await.ok().flatten()
+}
+
+/// Runs 8 seconds of the practice call on the chosen device, with no CPU fallback, as
+/// testDevice in main.cjs does.
+async fn device_test(toolbox: &Arc<Toolbox>) -> Result<Value, String> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let busy = !toolbox.active.lock().unwrap().is_empty() || toolbox.downloading.lock().unwrap().is_some();
+        let inventory_missing = toolbox.inventory.lock().unwrap().is_none();
+        let mut tester = toolbox.tester.lock().unwrap();
+        if busy || tester.is_some() || inventory_missing {
+            return Err("Wait for the current task to finish.".into());
+        }
+        *tester = Some(cancel.clone());
+    }
+    let mut settings = toolbox.settings();
+    settings.insert("language".into(), json!("no"));
+    let (options, device) = {
+        let inventory = toolbox.inventory.lock().unwrap();
+        let inventory = inventory.as_ref().expect("checked above");
+        let processor = crate::speech::Processor::new(&settings, inventory, "no");
+        let model = PathBuf::from(settings.get("model").and_then(Value::as_str).unwrap_or_default());
+        let device = crate::compute::describe(&settings, inventory)["current"]["name"].clone();
+        (processor.test_options(&model), device)
+    };
+    let wav = toolbox.paths.screens.join("samples/wattn/audio/01-regning.wav");
+    let stop = cancel.clone();
+    let result = blocking(move || -> Result<Value, String> {
+        let options = options?;
+        if !options.model.is_file() {
+            return Err("Download or choose a Whisper model in Settings first.".into());
+        }
+        let samples = crate::models::test_sample(&std::fs::read(&wav).map_err(|_| "The test sample is missing.")?)?;
+        let start = std::time::Instant::now();
+        let mut worker = toolbox_speech::Worker::start(&options).map_err(|e| e.0)?;
+        if stop.load(Ordering::SeqCst) {
+            return Ok(json!({ "cancelled": true }));
+        }
+        let text = worker.transcribe(&samples).map_err(|e| e.0)?;
+        worker.stop();
+        if stop.load(Ordering::SeqCst) {
+            return Ok(json!({ "cancelled": true }));
+        }
+        if text.trim().is_empty() {
+            return Err("No words recognized in the test sample.".into());
+        }
+        Ok(json!({ "seconds": start.elapsed().as_secs_f64(), "text": text }))
+    })
+    .await;
+    toolbox.tester.lock().unwrap().take();
+    let mut answer = result??;
+    if answer.get("seconds").is_some() {
+        answer["device"] = device;
+    }
+    Ok(answer)
 }
 
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
@@ -487,6 +578,146 @@ pub async fn ipc(app: AppHandle, toolbox: State<'_, Arc<Toolbox>>, channel: Stri
         "appendAudio" => {
             let bytes: Vec<u8> = serde_json::from_value(arg(&args, 0)).map_err(|_| "Invalid audio.")?;
             toolbox.library().append_audio(&bytes).map(|_| Value::Null)
+        }
+        "saveAs" => {
+            let bytes: Vec<u8> = serde_json::from_value(arg(&args, 0)).map_err(|_| "Invalid image.")?;
+            let image = image::load_from_memory(&bytes).map_err(|_| "Invalid image.")?;
+            let Some(path) = save_dialog(&app).await else { return Ok(json!(false)) };
+            let jpeg = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg"));
+            blocking(move || -> Result<(), String> {
+                let mut out = Vec::new();
+                if jpeg {
+                    let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 94);
+                    image.to_rgb8().write_with_encoder(encoder).map_err(|e| e.to_string())?;
+                } else {
+                    image.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).map_err(|e| e.to_string())?;
+                }
+                crate::library::write_private(&path, &out)
+            })
+            .await??;
+            Ok(json!(true))
+        }
+        "chooseFolder" => {
+            if !toolbox.active.lock().unwrap().is_empty() {
+                return Err("Finish the active session first.".into());
+            }
+            let kind = text(&arg(&args, 0), 20);
+            let root = toolbox.library().root().to_path_buf();
+            if kind == "resetPaths" {
+                *toolbox.library.lock().unwrap() = Arc::new(crate::library::Library::new(root, json!({})));
+                return toolbox.update(Map::from_iter([("paths".to_string(), json!({}))]));
+            }
+            let Some(folder) = pick(&app, Pick::Folder).await else { return Ok(toolbox.state()) };
+            let mut paths = toolbox.setting("paths");
+            if ["Recording", "Transcript", "Screenshot"].contains(&kind.as_str()) {
+                if !paths.is_object() {
+                    paths = json!({});
+                }
+                paths[kind.as_str()] = json!(folder.display().to_string());
+                *toolbox.library.lock().unwrap() = Arc::new(crate::library::Library::new(root, paths.clone()));
+                return toolbox.update(Map::from_iter([("paths".to_string(), paths)]));
+            }
+            *toolbox.library.lock().unwrap() = Arc::new(crate::library::Library::new(folder.clone(), paths));
+            toolbox.update(Map::from_iter([("folder".to_string(), json!(folder.display().to_string()))]))
+        }
+        "model" => {
+            let Some(file) = pick(&app, Pick::Model).await else { return Ok(toolbox.state()) };
+            toolbox.update(Map::from_iter([("model".to_string(), json!(file.display().to_string()))]))
+        }
+        "download" => {
+            if !toolbox.active.lock().unwrap().is_empty() {
+                return Err("Finish the current session first.".into());
+            }
+            let id = text(&arg(&args, 0), 40);
+            let accuracy = flag(&arg(&args, 1));
+            let cancel = Arc::new(AtomicBool::new(false));
+            {
+                let mut downloading = toolbox.downloading.lock().unwrap();
+                if downloading.is_some() {
+                    return Err("A download is already running.".into());
+                }
+                *downloading = Some(cancel.clone());
+            }
+            let shown = app.clone();
+            let progress = move |percent: u64| {
+                let _ = shown.emit("progress", percent);
+            };
+            let base = std::env::var("TOOLBOX_MODEL_BASE").unwrap_or_else(|_| crate::models::WHISPER_BASE.to_string());
+            let result = crate::models::download(&toolbox.paths.models, &id, &base, &progress, cancel).await;
+            toolbox.downloading.lock().unwrap().take();
+            let model = result?;
+            let large = crate::models::model_file(&toolbox.paths.models, crate::models::LARGE);
+            let change = if id == "speaker" {
+                ("speakers", json!(true))
+            } else if accuracy && model == large {
+                ("accuracy", json!(true))
+            } else {
+                ("model", json!(model.display().to_string()))
+            };
+            toolbox.update(Map::from_iter([(change.0.to_string(), change.1)]))
+        }
+        "cancelDownload" => {
+            if let Some(cancel) = toolbox.downloading.lock().unwrap().as_ref() {
+                cancel.store(true, Ordering::SeqCst);
+            }
+            Ok(Value::Null)
+        }
+        "clearSpeech" => {
+            if toolbox.downloading.lock().unwrap().is_some() || !toolbox.active.lock().unwrap().is_empty() {
+                return Err("Finish the active task first.".into());
+            }
+            let folder = &toolbox.paths.models;
+            let mut files = vec![folder.join(crate::models::SPEAKER_FILE)];
+            files.extend(crate::models::MODELS.iter().map(|(id, ..)| crate::models::model_file(folder, id)));
+            let current = PathBuf::from(toolbox.setting("model").as_str().unwrap_or_default());
+            for file in files.iter().filter(|f| f.exists()) {
+                trash::delete(file).map_err(|e| format!("Could not move {} to the trash: {e}", file.display()))?;
+            }
+            let mut changes = Map::from_iter([("speakers".to_string(), json!(false)), ("accuracy".to_string(), json!(false))]);
+            if files.contains(&current) {
+                changes.insert("model".into(), json!(""));
+            }
+            toolbox.update(changes)
+        }
+        "forgetModel" => {
+            let id = text(&arg(&args, 0), 40);
+            let busy = toolbox.downloading.lock().unwrap().is_some() || !toolbox.active.lock().unwrap().is_empty();
+            let folder = &toolbox.paths.models;
+            if id == "speaker" && !busy {
+                let file = folder.join(crate::models::SPEAKER_FILE);
+                if file.exists() {
+                    trash::delete(&file).map_err(|e| e.to_string())?;
+                }
+                return toolbox.update(Map::from_iter([("speakers".to_string(), json!(false))]));
+            }
+            if busy || !crate::models::MODELS.iter().any(|(m, ..)| *m == id) {
+                return Err("Finish the active task first.".into());
+            }
+            let file = crate::models::model_file(folder, &id);
+            if file.exists() {
+                trash::delete(&file).map_err(|e| e.to_string())?;
+            }
+            let mut changes = Map::new();
+            if toolbox.setting("model").as_str() == Some(&*file.display().to_string()) {
+                changes.insert("model".into(), json!(""));
+            }
+            if id == crate::models::LARGE {
+                changes.insert("accuracy".into(), json!(false));
+            }
+            toolbox.update(changes)
+        }
+        "testDevice" => device_test(&toolbox).await,
+        "cancelDeviceTest" => {
+            if let Some(cancel) = toolbox.tester.lock().unwrap().as_ref() {
+                cancel.store(true, Ordering::SeqCst);
+            }
+            Ok(Value::Null)
+        }
+        "convert" => {
+            let name = text(&arg(&args, 0), 200);
+            let format = text(&arg(&args, 1), 8);
+            let library = toolbox.library();
+            blocking(move || library.convert(&name, &format)).await?.map(Value::String)
         }
         "saveImage" => {
             let bytes: Vec<u8> = serde_json::from_value(arg(&args, 0)).map_err(|_| "Invalid image.")?;

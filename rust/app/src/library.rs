@@ -33,6 +33,29 @@ fn private_file(path: &Path, create_new: bool) -> std::io::Result<File> {
     options.open(path)
 }
 
+/// Writes a whole file readable only by the user, replacing one that is there (Save as).
+pub fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(path).map_err(|e| format!("Could not save {}: {e}", path.display()))?;
+    file.write_all(bytes).map_err(|e| format!("Could not save {}: {e}", path.display()))
+}
+
+fn ffmpeg(args: &[&std::ffi::OsStr]) -> Result<String, String> {
+    let mut command = std::process::Command::new("ffmpeg");
+    command.args(args).stdin(std::process::Stdio::null());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+    match command.output() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err("Install FFmpeg to export GIF or MP4.".into()),
+        Err(e) => Err(e.to_string()),
+        Ok(out) if !out.status.success() => Err(String::from_utf8_lossy(&out.stderr).trim().chars().take(2000).collect()),
+        Ok(out) => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
+    }
+}
+
 fn private_dir(path: &Path) -> std::io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
@@ -177,6 +200,40 @@ impl Library {
         }
         items.sort_by(|a, b| b["modified"].as_f64().partial_cmp(&a["modified"].as_f64()).unwrap_or(std::cmp::Ordering::Equal));
         Value::Array(items)
+    }
+
+    /// A screen recording as GIF (first minute, 10 fps, at most 800 wide) or MP4, with FFmpeg.
+    pub fn convert(&self, name: &str, format: &str) -> Result<String, String> {
+        if !name.ends_with(".webm") || !["gif", "mp4"].contains(&format) {
+            return Err("Invalid conversion.".into());
+        }
+        let source = self.resolve(name)?;
+        let dest_name = format!("Recording {}.{format}", stamp());
+        let dest = self.resolve(&dest_name)?;
+        let dir = self.directory("Recording");
+        let temporary = dir.join(format!(".export-{}-{}", std::process::id(), stamp().replace([' ', '.'], "")));
+        private_dir(&temporary).map_err(|e| e.to_string())?;
+        let output = temporary.join(format!("video.{format}"));
+        let result = (|| {
+            let args: Vec<String> = if format == "mp4" {
+                let encoders = ffmpeg(&["-hide_banner".as_ref(), "-encoders".as_ref()])?;
+                // Fedora's ffmpeg-free commonly ships OpenH264 instead of x264.
+                let codec = if encoders.contains("libx264 ") { "libx264" } else { "libopenh264" };
+                ["-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", codec, "-pix_fmt", "yuv420p", "-c:a", "aac"].map(String::from).to_vec()
+            } else {
+                ["-t", "60", "-vf", "fps=10,scale='min(800,iw)':-1:flags=lanczos"].map(String::from).to_vec()
+            };
+            let mut all: Vec<&std::ffi::OsStr> = vec!["-nostdin".as_ref(), "-n".as_ref(), "-v".as_ref(), "error".as_ref(), "-i".as_ref(), source.as_os_str()];
+            all.extend(args.iter().map(|a| std::ffi::OsStr::new(a.as_str())));
+            all.push(output.as_os_str());
+            ffmpeg(&all)?;
+            #[cfg(unix)]
+            fs::set_permissions(&output, std::os::unix::fs::PermissionsExt::from_mode(0o600)).map_err(|e| e.to_string())?;
+            fs::hard_link(&output, &dest).or_else(|_| fs::copy(&output, &dest).map(|_| ())).map_err(|e| e.to_string())?;
+            Ok(dest_name.clone())
+        })();
+        let _ = fs::remove_dir_all(&temporary);
+        result
     }
 
     pub fn save_text(&self, text: &str) -> Result<String, String> {
@@ -338,5 +395,28 @@ mod tests {
         assert!(shots.join(&name).exists());
         assert_eq!(library.list().as_array().unwrap().len(), 1);
         assert!(library.resolve("Screenshot ../../etc.png").is_err());
+    }
+
+    #[test]
+    fn recordings_export_to_gif_and_mp4_when_ffmpeg_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::new(dir.path().to_path_buf(), json!({}));
+        let name = "Recording 2026-12-21 10.00.00.000.webm";
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=10", "-t", "1", "-c:v", "libvpx"])
+            .arg(dir.path().join(name))
+            .status();
+        if !made.is_ok_and(|s| s.success()) {
+            eprintln!("FFmpeg with libvpx is not installed; skipping");
+            return;
+        }
+        for format in ["gif", "mp4"] {
+            let out = library.convert(name, format).unwrap();
+            assert!(out.starts_with("Recording ") && out.ends_with(&format!(".{format}")), "{out}");
+            assert!(fs::metadata(library.resolve(&out).unwrap()).unwrap().len() > 0);
+        }
+        assert_eq!(library.convert(name, "avi").unwrap_err(), "Invalid conversion.");
+        // No export folders are left behind.
+        assert!(fs::read_dir(dir.path()).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with(".export")));
     }
 }
