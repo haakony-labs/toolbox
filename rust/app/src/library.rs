@@ -43,11 +43,32 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     file.write_all(bytes).map_err(|e| format!("Could not save {}: {e}", path.display()))
 }
 
-fn ffmpeg(args: &[&std::ffi::OsStr]) -> Result<String, String> {
-    let mut command = std::process::Command::new("ffmpeg");
-    command.args(args).stdin(std::process::Stdio::null());
+/// FFmpeg shipped next to the app if there is one, else the one on the PATH. No console window
+/// on Windows.
+pub fn ffmpeg_command() -> std::process::Command {
+    let name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+    let bundled = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join(name))).filter(|p| p.is_file());
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut command = std::process::Command::new(bundled.as_deref().unwrap_or(Path::new("ffmpeg")));
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+    command
+}
+
+/// Whether FFmpeg runs, for `tools`.
+pub fn has_ffmpeg() -> bool {
+    ffmpeg_command()
+        .arg("-version")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+pub fn ffmpeg(args: &[&std::ffi::OsStr]) -> Result<String, String> {
+    let mut command = ffmpeg_command();
+    command.args(args).stdin(std::process::Stdio::null());
     match command.output() {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err("Install FFmpeg to export GIF or MP4.".into()),
         Err(e) => Err(e.to_string()),
@@ -337,6 +358,22 @@ impl Library {
         let mut live = self.live.lock().unwrap();
         let (_, file) = live.recording.as_mut().ok_or("Recording has ended.")?;
         file.write_all(bytes).map_err(|e| e.to_string())
+    }
+
+    /// Fills the open recording from a finished file (the native screen recorder writes its
+    /// own file first).
+    pub fn fill_recording(&self, from: &Path) -> Result<(), String> {
+        let mut source = File::open(from).map_err(|e| e.to_string())?;
+        let mut live = self.live.lock().unwrap();
+        let (_, file) = live.recording.as_mut().ok_or("Recording has ended.")?;
+        std::io::copy(&mut source, file).map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    /// A private folder for work files next to the recordings, removed by the caller.
+    pub fn work_dir(&self, prefix: &str) -> Result<PathBuf, String> {
+        let dir = self.directory("Recording").join(format!(".{prefix}-{}-{}", std::process::id(), stamp().replace([' ', '.'], "")));
+        private_dir(&dir).map_err(|e| e.to_string())?;
+        Ok(dir)
     }
 
     pub fn end_recording(&self) -> Result<Option<String>, String> {

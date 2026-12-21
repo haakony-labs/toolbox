@@ -189,9 +189,80 @@ async function nativeShot(region) {
   }
 }
 
+// And records natively too: Rust grabs the frames and sound, FFmpeg writes the WebM. `recorder`
+// gets the parts of a MediaRecorder the buttons use.
+async function nativeRecord(region, fps) {
+  setActivity('starting')
+  try {
+    const source = await showChoices(await api.screenSources())
+    if (!source) return
+    let area
+    if (region) {
+      await api.minimize()
+      await new Promise(resolve => setTimeout(resolve, 400))
+      const image = await createImageBitmap(new Blob([await api.grabScreen(source)], { type: 'image/png' }))
+      const chosen = await chooseRegion(image, null)
+      image.close()
+      if (!chosen) return
+      chosen.cropped.close()
+      area = chosen.selection
+    }
+    await api.minimize()
+    await new Promise(resolve => setTimeout(resolve, 400))
+    await api.startRecording({ source, area, fps, cursor: !!data.settings.cursor, mic: $('mic').checked, computer: $('computer').checked })
+    let discard = false
+    const recording = {
+      state: 'recording',
+      pause() { this.state = 'paused'; api.pauseRecording(true) },
+      resume() { this.state = 'recording'; api.pauseRecording(false) },
+      async stop() {
+        if (this.state === 'inactive') return
+        this.state = 'inactive'
+        $('record').disabled = $('stop').disabled = $('pause').disabled = true
+        try {
+          const name = await api.stopRecording()
+          if (discard) {
+            await api.trash(name)
+            notify('Recording moved to the trash')
+            return
+          }
+          notify('Recording saved')
+          if (data.settings.autoMp4) {
+            notify('WebM saved. Exporting MP4…')
+            api.convert(name, 'mp4').then(() => { notify('MP4 saved'); refreshLibrary() }).catch(failure)
+          }
+        } catch (err) { failure(err) } finally {
+          recorder = null
+          $('record').disabled = $('stop').disabled = $('pause').disabled = false
+          $('discardVideo').hidden = $('pause').hidden = true
+          setActivity('')
+          await api.show()
+          await refreshLibrary()
+        }
+      }
+    }
+    recorder = recording
+    $('discardVideo').hidden = $('pause').hidden = false
+    $('discardVideo').onclick = () => {
+      if (recording.state === 'inactive' || !confirm('Stop and move this recording to the trash?')) return
+      discard = true
+      recording.stop()
+    }
+    $('pause').textContent = 'Pause recording'
+    setActivity('record')
+  } catch (err) { failure(err) } finally {
+    if (activity === 'starting') setActivity('')
+    if (activity === 'record') await api.minimize()
+    else await api.show()
+  }
+}
+// The screen or window went away, as a shared screen's track ends.
+if (api.native) api.recordingEndedEvent(() => recorder?.stop())
+
 async function capture(video) {
   if (activity || (!video && !await editor.discard())) return
   if (api.native && !video) return nativeShot($('region').checked)
+  if (api.native) return nativeRecord($('region').checked, Number($('fps').value))
   const region = $('region').checked
   const fps = Number($('fps').value)
   setActivity('starting')

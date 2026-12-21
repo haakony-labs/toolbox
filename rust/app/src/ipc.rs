@@ -487,7 +487,7 @@ pub async fn ipc(
         }
         "tools" => Ok(json!({
             "speech": crate::compute::worker_path().is_some(),
-            "ffmpeg": false,
+            "ffmpeg": crate::library::has_ffmpeg(),
             "sound": true
         })),
         "devices" => {
@@ -850,6 +850,48 @@ pub async fn ipc(
         }
         "audioDevices" => blocking(crate::call::devices).await?,
         "screenSources" => blocking(crate::capture::sources).await?,
+        "startRecording" => {
+            if toolbox.recording.lock().unwrap().is_some() {
+                return Err("Already recording.".into());
+            }
+            let options = arg(&args, 0);
+            let mut labels = Vec::new();
+            if flag(&options["mic"]) {
+                labels.push("Me".to_string());
+            }
+            if flag(&options["computer"]) {
+                labels.push("Them".to_string());
+            }
+            if labels.len() == 2 && toolbox.setting("output").as_str().is_some_and(|o| !o.is_empty()) && toolbox.setting("output") == toolbox.setting("microphone") {
+                return Err("Select different inputs for microphone and computer sound.".into());
+            }
+            let sound = session_inputs(&toolbox, &labels, false)?.into_iter().map(|i| i.source).collect();
+            let area = serde_json::from_value::<[f64; 4]>(options["area"].clone()).ok().map(|a| a.map(|n| n.max(0.0).round() as u32));
+            let options = crate::recorder::Options {
+                source: options["source"].as_str().unwrap_or_default().to_string(),
+                area,
+                fps: options["fps"].as_u64().unwrap_or(30) as u32,
+                cursor: flag(&options["cursor"]),
+                sound,
+            };
+            let library = toolbox.library();
+            let started = tauri::async_runtime::spawn_blocking(move || crate::recorder::Recording::start(app, library, options))
+                .await
+                .map_err(|e| e.to_string())??;
+            *toolbox.recording.lock().unwrap() = Some(started);
+            Ok(Value::Null)
+        }
+        "pauseRecording" => {
+            if let Some(recording) = toolbox.recording.lock().unwrap().as_ref() {
+                recording.pause(flag(&arg(&args, 0)));
+            }
+            Ok(Value::Null)
+        }
+        "stopRecording" => {
+            let recording = toolbox.recording.lock().unwrap().take().ok_or("Not recording.")?;
+            let name = tauri::async_runtime::spawn_blocking(move || recording.stop()).await.map_err(|e| e.to_string())??;
+            Ok(json!(name))
+        }
         "listenStart" => {
             if toolbox.session.lock().unwrap().is_some() {
                 return Err("Transcription is already running.".into());

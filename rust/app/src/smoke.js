@@ -51,6 +51,19 @@ window.addEventListener('DOMContentLoaded', () => (async () => {
     const png = await api.grabScreen(sources[0].id)
     if (!sources[0].image.startsWith('data:image/png') || png[1] !== 0x50 || png[2] !== 0x4e) throw Error('Screenshot failed')
     await step('screenshot ' + sources.length + ' sources')
+    if ((await api.tools()).ffmpeg) {
+      const before = (await api.list()).length
+      await api.startRecording({ source: sources[0].id, area: [0, 0, 64, 48], fps: 10, mic: false, computer: false })
+      await api.pauseRecording(true)
+      await new Promise(resolve => setTimeout(resolve, 300))
+      await api.pauseRecording(false)
+      await new Promise(resolve => setTimeout(resolve, 1500))
+      const name = await api.stopRecording()
+      const items = await api.list()
+      const item = items.find(i => i.name === name)
+      if (!/\.webm$/.test(name) || items.length !== before + 1 || !(item?.size > 0)) throw Error('Recording failed: ' + name)
+      await step('screen recording ' + item.size + ' bytes')
+    } else await step('screen recording skipped (no FFmpeg)')
   }
   const status = await api.helpdesk('pause', { on: true })
   if (status.state !== 'off') throw Error('HelpDesk link should be off')

@@ -12,6 +12,7 @@ mod ipc;
 mod library;
 mod media;
 mod quick;
+mod recorder;
 mod models;
 mod secrets;
 mod snippets;
@@ -235,6 +236,7 @@ fn main() {
                 testing: smoke || call_test,
                 downloading: Mutex::new(None),
                 tester: Mutex::new(None),
+                recording: Mutex::new(None),
             });
             app.manage(toolbox.clone());
             tauri::async_runtime::spawn({

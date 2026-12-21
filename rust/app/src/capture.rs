@@ -48,17 +48,28 @@ pub fn sources() -> Result<Value, String> {
     Ok(Value::Array(options))
 }
 
+fn gone() -> String {
+    "That screen or window is no longer there.".to_string()
+}
+
+/// A screen by the id `sources` gave it (`screen:<n>`).
+pub fn monitor(id: &str) -> Result<xcap::Monitor, String> {
+    let id: u32 = id.strip_prefix("screen:").and_then(|n| n.parse().ok()).ok_or_else(gone)?;
+    xcap::Monitor::all().map_err(|e| e.to_string())?.into_iter().find(|m| m.id().ok() == Some(id)).ok_or_else(gone)
+}
+
+/// A window by the id `sources` gave it (`window:<n>`).
+pub fn window(id: &str) -> Result<xcap::Window, String> {
+    let id: u32 = id.strip_prefix("window:").and_then(|n| n.parse().ok()).ok_or_else(gone)?;
+    xcap::Window::all().map_err(|e| e.to_string())?.into_iter().find(|w| w.id().ok() == Some(id)).ok_or_else(gone)
+}
+
 /// The chosen screen or window as PNG.
 pub fn grab(id: &str) -> Result<Vec<u8>, String> {
-    let gone = || "That screen or window is no longer there.".to_string();
-    let image = if let Some(id) = id.strip_prefix("screen:") {
-        let id: u32 = id.parse().map_err(|_| gone())?;
-        let monitor = xcap::Monitor::all().map_err(|e| e.to_string())?.into_iter().find(|m| m.id().ok() == Some(id)).ok_or_else(gone)?;
-        monitor.capture_image().map_err(|e| format!("Could not capture the screen: {e}"))?
-    } else if let Some(id) = id.strip_prefix("window:") {
-        let id: u32 = id.parse().map_err(|_| gone())?;
-        let window = xcap::Window::all().map_err(|e| e.to_string())?.into_iter().find(|w| w.id().ok() == Some(id)).ok_or_else(gone)?;
-        window.capture_image().map_err(|e| format!("Could not capture the window: {e}"))?
+    let image = if id.starts_with("screen:") {
+        monitor(id)?.capture_image().map_err(|e| format!("Could not capture the screen: {e}"))?
+    } else if id.starts_with("window:") {
+        window(id)?.capture_image().map_err(|e| format!("Could not capture the window: {e}"))?
     } else {
         return Err(gone());
     };

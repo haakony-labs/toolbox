@@ -49,6 +49,8 @@ pub struct Toolbox {
     pub downloading: Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
     /// Set while the device test runs; storing true cancels it.
     pub tester: Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
+    /// The screen recording in progress.
+    pub recording: crate::recorder::Slot,
 }
 
 pub fn read_json(file: &Path) -> Option<Value> {

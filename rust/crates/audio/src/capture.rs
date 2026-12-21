@@ -190,7 +190,7 @@ fn to_f32(data: &Data, out: &mut Vec<f32>) -> bool {
 pub struct Capture {
     stop: Option<Sender<()>>,
     thread: Option<JoinHandle<()>>,
-    /// The rate each input was opened at, before conversion to [`RATE`].
+    /// The rate each input was opened at, before conversion to [`RATE`] (or the rate asked for).
     pub rates: Vec<u32>,
 }
 
@@ -198,11 +198,17 @@ impl Capture {
     /// Opens every source and starts sending [`Message`]s. Fails, with nothing left running, if any
     /// source cannot be opened.
     pub fn start(sources: Vec<Source>, sink: Sender<Message>) -> Result<Self, Error> {
+        Self::start_at(sources, RATE, sink)
+    }
+
+    /// As [`start`](Self::start), converting to `rate` instead of [`RATE`] (screen recordings
+    /// keep 48 kHz).
+    pub fn start_at(sources: Vec<Source>, rate: u32, sink: Sender<Message>) -> Result<Self, Error> {
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let (stop_tx, stop_rx) = mpsc::channel();
         let thread = thread::Builder::new()
             .name("audio-capture".into())
-            .spawn(move || run(sources, sink, ready_tx, stop_rx))
+            .spawn(move || run(sources, rate, sink, ready_tx, stop_rx))
             .map_err(|e| error("starting capture thread", e))?;
         match ready_rx.recv() {
             Ok(Ok(rates)) => Ok(Self { stop: Some(stop_tx), thread: Some(thread), rates }),
@@ -270,7 +276,7 @@ where
     attempt(config).or_else(|_| attempt(StreamConfig { buffer_size: cpal::BufferSize::Default, ..config }))
 }
 
-fn run(sources: Vec<Source>, sink: Sender<Message>, ready: SyncSender<Result<Vec<u32>, Error>>, stop: Receiver<()>) {
+fn run(sources: Vec<Source>, target: u32, sink: Sender<Message>, ready: SyncSender<Result<Vec<u32>, Error>>, stop: Receiver<()>) {
     let host = host();
     let mut streams = Vec::new();
     let mut rates = Vec::new();
@@ -278,7 +284,7 @@ fn run(sources: Vec<Source>, sink: Sender<Message>, ready: SyncSender<Result<Vec
         let opened = open(&host, source).and_then(|(device, config, format)| {
             let rate = config.sample_rate;
             let channels = usize::from(config.channels);
-            let mut resampler = Resampler::new(rate, RATE);
+            let mut resampler = Resampler::new(rate, target);
             let mut raw = Vec::new();
             let mut mono = Vec::new();
             let data_sink = sink.clone();
@@ -290,7 +296,7 @@ fn run(sources: Vec<Source>, sink: Sender<Message>, ready: SyncSender<Result<Vec
                     return;
                 }
                 downmix(&raw, channels, &mut mono);
-                let mut samples = Vec::with_capacity(mono.len() * RATE as usize / rate as usize + 2);
+                let mut samples = Vec::with_capacity(mono.len() * target as usize / rate as usize + 2);
                 resampler.process(&mono, &mut samples);
                 if !samples.is_empty() {
                     let _ = data_sink.send(Message::Samples { input, samples });
