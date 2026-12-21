@@ -1,0 +1,279 @@
+//! The renderer's calls (window.toolbox.*), routed by channel name as ipcMain.handle does in
+//! main.cjs. Channels not ported yet answer with an error the screens show as a notice.
+
+use std::sync::Arc;
+
+use helpdesk_link::{CallStart, Config, FinalLine};
+use serde_json::{Map, Value, json};
+use tauri::{AppHandle, Manager, State};
+
+use crate::snippets::{self, Place, SnippetValue};
+use crate::toolbox::{LANGUAGES, Toolbox};
+
+fn arg(args: &[Value], index: usize) -> Value {
+    args.get(index).cloned().unwrap_or(Value::Null)
+}
+
+fn text(value: &Value, max: usize) -> String {
+    value.as_str().map(|s| s.chars().take(max).collect()).unwrap_or_default()
+}
+
+fn flag(value: &Value) -> bool {
+    match value {
+        Value::Bool(b) => *b,
+        Value::Null => false,
+        Value::Number(n) => n.as_f64().is_some_and(|n| n != 0.0),
+        Value::String(s) => !s.is_empty(),
+        _ => true,
+    }
+}
+
+fn place(value: Value) -> Result<Option<Place>, String> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    serde_json::from_value(value).map(Some).map_err(|_| "Unexpected item.".to_string())
+}
+
+fn shortcut_valid(value: &str) -> bool {
+    let function = |key: &str, range: std::ops::RangeInclusive<u32>| {
+        key.strip_prefix('F')
+            .and_then(|digits| digits.parse::<u32>().ok().filter(|n| n.to_string() == digits))
+            .is_some_and(|n| range.contains(&n))
+    };
+    if function(value, 13..=24) {
+        return true;
+    }
+    let mut parts: Vec<&str> = value.split('+').collect();
+    let Some(key) = parts.pop() else { return false };
+    let key_ok = (key.len() == 1 && key.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())) || function(key, 1..=24);
+    key_ok && !parts.is_empty() && parts.iter().all(|m| matches!(*m, "CommandOrControl" | "Alt" | "Shift" | "Super"))
+}
+
+/// The settings form, checked the way the `settings` handler in main.cjs checks it.
+fn settings_changes(toolbox: &Toolbox, s: &Value) -> Result<Map<String, Value>, String> {
+    let defaults = crate::toolbox::keys(toolbox.wayland);
+    let mut bindings = Map::new();
+    let mut enabled = Map::new();
+    for name in defaults.keys() {
+        let value = s["keys"][name].as_str().unwrap_or_default();
+        if !shortcut_valid(value) {
+            return Err("Invalid shortcut".into());
+        }
+        bindings.insert(name.clone(), json!(value));
+        enabled.insert(name.clone(), json!(flag(&s["enabled"][name])));
+    }
+    let unique: std::collections::HashSet<&Value> = bindings.values().collect();
+    if unique.len() != defaults.len() {
+        return Err("Choose a different shortcut for each tool.".into());
+    }
+    let number = |key: &str| s[key].as_f64().or_else(|| s[key].as_str().and_then(|v| v.parse().ok()));
+    let fps = number("fps").filter(|f| [15.0, 30.0, 60.0].contains(f)).unwrap_or(30.0) as u64;
+    let split = number("splitAfter").filter(|f| [0.0, 30.0, 60.0, 120.0, 300.0].contains(f)).unwrap_or(60.0) as u64;
+    let capacity = number("capacity").filter(|c| *c != 0.0).unwrap_or(10.0).clamp(5.0, 30.0) as u64;
+    let language = s["language"].as_str().filter(|l| LANGUAGES.contains(l)).unwrap_or("auto");
+    // A running session keeps its processor choice.
+    let busy = !toolbox.active.lock().unwrap().is_empty();
+    let source = if busy { Value::Object(toolbox.settings()) } else { s.clone() };
+    let (device, threads) = crate::compute::preferences(source.as_object().unwrap_or(&Map::new()), crate::compute::max_threads());
+    let large = toolbox.paths.models.join("ggml-large-v3-q5_0.bin");
+    let speaker = toolbox.paths.models.join("campplus.onnx");
+    let changes = json!({
+        "keys": bindings, "enabled": enabled,
+        "minimized": flag(&s["minimized"]), "cursor": flag(&s["cursor"]), "center": flag(&s["center"]),
+        "keepImages": flag(&s["keepImages"]), "keepFiles": flag(&s["keepFiles"]), "login": flag(&s["login"]),
+        "paste": !toolbox.wayland && flag(&s["paste"]), "fps": fps,
+        "microphone": text(&s["microphone"], 512), "output": text(&s["output"], 512),
+        "computeDevice": device, "cpuThreads": threads,
+        "drafts": flag(&s["drafts"]), "speakers": flag(&s["speakers"]) && speaker.exists(),
+        "accuracy": flag(&s["accuracy"]) && large.exists(), "saveSound": flag(&s["saveSound"]),
+        "autoSave": flag(&s["autoSave"]), "autoMp4": flag(&s["autoMp4"]), "saveLive": flag(&s["saveLive"]),
+        "splitAfter": split, "history": flag(&s["history"]), "capacity": capacity,
+        "shortcuts": flag(&s["shortcuts"]), "background": flag(&s["background"]), "language": language
+    });
+    Ok(changes.as_object().cloned().unwrap_or_default())
+}
+
+pub async fn configure_link(toolbox: &Toolbox) {
+    let helpdesk = toolbox.helpdesk();
+    let get = |key: &str| helpdesk.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+    let config = Config {
+        enabled: helpdesk.get("enabled").and_then(Value::as_bool).unwrap_or(false),
+        url: get("url"),
+        agent: get("agent"),
+        token: toolbox.secrets.get("helpdesk"),
+    };
+    let enabled = config.enabled;
+    let status = match toolbox.link.configure(config).await {
+        Ok(status) => status,
+        Err(_) => toolbox.link.configure(Config::default()).await.unwrap_or_default(),
+    };
+    *toolbox.link_status.lock().unwrap() = status;
+    if !enabled {
+        toolbox.glossary.lock().unwrap().clear();
+    }
+}
+
+fn not_ported(channel: &str) -> String {
+    format!("{channel} is not in the Rust build yet.")
+}
+
+#[tauri::command]
+pub async fn ipc(app: AppHandle, toolbox: State<'_, Arc<Toolbox>>, channel: String, args: Vec<Value>) -> Result<Value, String> {
+    let toolbox = toolbox.inner().clone();
+    if !crate::channels::CALLS.contains(&channel.as_str()) {
+        return Err("Unknown call.".into());
+    }
+    let window = app.get_webview_window("main");
+    match channel.as_str() {
+        "state" => Ok(toolbox.state()),
+        "settings" => {
+            let changes = settings_changes(&toolbox, &arg(&args, 0))?;
+            toolbox.update(changes)
+        }
+        "windowKeys" | "waylandSession" => Ok(Value::Null),
+        "history" | "list" => Ok(json!([])),
+        "remove" | "clear" => Ok(Value::Null),
+        "edit" => {
+            let old = place(arg(&args, 0))?;
+            let value: Option<SnippetValue> =
+                if arg(&args, 1).is_null() { None } else { Some(serde_json::from_value(arg(&args, 1)).map_err(|_| "Unexpected snippet.")?) };
+            let tree = snippets::edit_snippet(&toolbox.tree.lock().unwrap(), old, value)?;
+            toolbox.save_tree(tree)
+        }
+        "editFolder" => {
+            let old = place(arg(&args, 0))?;
+            let name = arg(&args, 1);
+            let tree = snippets::edit_folder(&toolbox.tree.lock().unwrap(), old, name.as_str())?;
+            toolbox.save_tree(tree)
+        }
+        "show" => {
+            if let Some(window) = window {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+            Ok(Value::Null)
+        }
+        "minimize" => {
+            if let Some(window) = window {
+                let _ = window.minimize();
+            }
+            Ok(Value::Null)
+        }
+        "activity" => {
+            *toolbox.active.lock().unwrap() = text(&arg(&args, 0), 40);
+            Ok(Value::Null)
+        }
+        "quit" => {
+            app.exit(0);
+            Ok(Value::Null)
+        }
+        "copyText" => {
+            let value = text(&arg(&args, 0), 10_000_000);
+            arboard::Clipboard::new().and_then(|mut c| c.set_text(value)).map_err(|e| format!("Could not copy: {e}"))?;
+            Ok(Value::Null)
+        }
+        "tools" => Ok(json!({
+            "speech": crate::compute::worker_path().is_some(),
+            "ffmpeg": false,
+            "sound": true
+        })),
+        "devices" => {
+            let inventory = tauri::async_runtime::spawn_blocking(|| crate::compute::discover(crate::compute::worker_path().as_deref()))
+                .await
+                .map_err(|e| e.to_string())?;
+            let described = crate::compute::describe(&toolbox.settings(), &inventory);
+            *toolbox.inventory.lock().unwrap() = Some(inventory);
+            Ok(described)
+        }
+        "phoneDevices" => Ok(json!([])),
+        "sampleCall" => std::fs::read_to_string(toolbox.paths.screens.join("samples/wattn/transcript.txt"))
+            .map(Value::String)
+            .map_err(|_| "The practice transcript is missing.".to_string()),
+        "helpdeskConfig" => {
+            let s = arg(&args, 0);
+            let mut helpdesk = toolbox.helpdesk();
+            let has_url = helpdesk.get("url").and_then(Value::as_str).is_some_and(|u| !u.is_empty());
+            helpdesk.insert("enabled".into(), json!(flag(&s["enabled"]) && has_url));
+            toolbox.update(Map::from_iter([("helpdesk".to_string(), Value::Object(helpdesk))]))?;
+            configure_link(&toolbox).await;
+            Ok(toolbox.state())
+        }
+        "helpdeskToken" => {
+            let token = text(&arg(&args, 0), 10_000).trim().to_string();
+            if token.chars().count() > 512 || token.chars().any(|c| (c as u32) <= 0x20) {
+                return Err("Paste the token without spaces.".into());
+            }
+            toolbox.secrets.set("helpdesk", &token)?;
+            configure_link(&toolbox).await;
+            Ok(toolbox.state())
+        }
+        "helpdeskTest" => {
+            let helpdesk = toolbox.helpdesk();
+            let get = |key: &str| helpdesk.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+            helpdesk_link::test_connection(&get("url"), &get("agent"), &toolbox.secrets.get("helpdesk"), crate::toolbox::VERSION)
+                .await
+                .map(Value::String)
+        }
+        "helpdeskOpen" => {
+            let screen = toolbox.link_status.lock().unwrap().screen.clone();
+            let lower = screen.to_ascii_lowercase();
+            if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+                return Err("HelpDesk has not sent a call screen yet.".into());
+            }
+            open::that_detached(&screen).map_err(|e| format!("Could not open the browser: {e}"))?;
+            Ok(Value::Null)
+        }
+        "helpdesk" => {
+            let kind = text(&arg(&args, 0), 20);
+            let p = arg(&args, 1);
+            let link = &toolbox.link;
+            match kind.as_str() {
+                "start" => {
+                    let lang = text(&p["lang"], 8);
+                    let channels = p["channels"].as_array().map(|list| list.iter().map(|c| text(c, 10)).collect());
+                    let start = CallStart {
+                        lang: if lang.is_empty() { "auto".into() } else { lang },
+                        channels: channels.unwrap_or_else(|| vec!["agent".into(), "caller".into()]),
+                        device: text(&p["device"], 200),
+                    };
+                    link.start_call(start).await;
+                }
+                "draft" => link.draft(&text(&p["id"], 64), &text(&p["channel"], 10), &text(&p["text"], 20_000)),
+                "final" => link.final_line(FinalLine {
+                    id: text(&p["id"], 64),
+                    channel: text(&p["channel"], 10),
+                    speaker: text(&p["speaker"], 50),
+                    t0: p["t0"].as_f64().unwrap_or(f64::NAN),
+                    t1: p["t1"].as_f64().unwrap_or(f64::NAN),
+                    text: text(&p["text"], 20_000),
+                }),
+                "rename" => link.rename(&text(&p["from"], 50), &text(&p["to"], 50)),
+                "pause" => link.pause_ai(flag(&p["on"])),
+                "end" => link.end_call(),
+                _ => return Err("Unknown HelpDesk event.".into()),
+            }
+            let status = link.status().await;
+            let answer = crate::toolbox::status_json(&status);
+            *toolbox.link_status.lock().unwrap() = status;
+            Ok(answer)
+        }
+        other => Err(not_ported(other)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcuts_follow_the_main_cjs_pattern() {
+        for good in ["CommandOrControl+Alt+V", "Alt+F6", "Alt+Shift+F6", "Super+1", "F13", "F24", "Shift+F12"] {
+            assert!(shortcut_valid(good), "{good}");
+        }
+        for bad in ["V", "F12", "F25", "Ctrl+V", "Alt+v", "Alt+", "Alt+F0", "Alt+F01", "CommandOrControl+Alt+Space"] {
+            assert!(!shortcut_valid(bad), "{bad}");
+        }
+    }
+}

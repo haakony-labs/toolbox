@@ -61,12 +61,18 @@ impl Recognizer {
             return Err("Invalid speaker sample.".into());
         }
         let seconds = samples.len() as f64 / 16000.0;
-        let Some(audio) = prepare(samples) else { return Ok(self.tracker.assign(side, &[], seconds)) };
+        let vector = self.embed(samples)?.unwrap_or_default();
+        Ok(self.tracker.assign(side, &vector, seconds))
+    }
+
+    /// The unit-length voice vector for a phrase, or `None` when it is under 0.8 seconds.
+    pub fn embed(&mut self, samples: &[f32]) -> Result<Option<Vec<f64>>, String> {
+        let Some(audio) = prepare(samples) else { return Ok(None) };
         let data = features(&audio);
         let frames = data.len() / 80;
         let input = Tensor::from_array(([1usize, frames, 80], data)).map_err(|e| e.to_string())?;
         let outputs = self.session.run(ort::inputs!["feats" => input]).map_err(|e| e.to_string())?;
         let (_, embedding) = outputs["embs"].try_extract_tensor::<f32>().map_err(|e| e.to_string())?;
-        Ok(self.tracker.assign(side, &normalize(embedding), seconds))
+        Ok(Some(normalize(embedding)))
     }
 }

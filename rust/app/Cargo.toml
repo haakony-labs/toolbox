@@ -1,0 +1,33 @@
+[package]
+name = "haakony-toolbox"
+description = "Haakony Toolbox: one Tauri app for Windows, macOS and Linux"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2.5", features = [] }
+
+[dependencies]
+arboard = { version = "3.7.0", default-features = false }
+dirs = "6"
+url = "2.5.9"
+helpdesk-link = { path = "../crates/helpdesk-link" }
+open = "5.4.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.157"
+tauri = { version = "2.11.6", features = ["tray-icon", "image-png"] }
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "sync", "time"] }
+toolbox-audio = { path = "../crates/audio", features = ["capture"] }
+toolbox-speech = { path = "../crates/speech" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6.3", features = ["sync-secret-service", "crypto-rust"] }
+toolbox-audio = { path = "../crates/audio", features = ["pipewire", "pulseaudio"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6.3", features = ["apple-native"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6.3", features = ["windows-native"] }

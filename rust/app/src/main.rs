@@ -1,0 +1,197 @@
+//! Haakony Toolbox in Tauri: the screens from desktop/app in the system web view, with the work
+//! that Electron's main process did (settings, snippets, the HelpDesk link, speech) in Rust.
+#![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
+
+mod channels;
+mod compute;
+mod ipc;
+mod secrets;
+mod snippets;
+mod toolbox;
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use helpdesk_link::{Event, LinkHandle};
+use serde_json::{Value, json};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Emitter, Manager, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+
+use crate::toolbox::{Paths, Toolbox, read_json};
+
+const SHIM: &str = include_str!("shim.js");
+const SMOKE_TEST: &str = include_str!("smoke.js");
+
+fn user_data(smoke: Option<&PathBuf>) -> PathBuf {
+    if let Some(profile) = smoke {
+        return profile.clone();
+    }
+    // Electron's userData, so settings and snippets carry over from the Electron build.
+    dirs::config_dir().unwrap_or_else(std::env::temp_dir).join("Haakony Toolbox")
+}
+
+fn show(window: &WebviewWindow, action: Option<&str>) {
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+    if let Some(action) = action {
+        let _ = window.emit("action", action);
+    }
+}
+
+#[tauri::command]
+fn smoke_result(result: String) {
+    let profile = std::env::temp_dir().join(format!("toolbox-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(profile);
+    if result.is_empty() {
+        println!("Haakony Toolbox smoke test passed");
+        std::process::exit(0);
+    }
+    eprintln!("Smoke test failed: {result}");
+    std::process::exit(1);
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let smoke = args.iter().any(|a| a == "--smoke-test");
+    let mac = cfg!(target_os = "macos");
+    let wayland = !mac && std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v == "wayland");
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() && std::path::Path::new("/proc/driver/nvidia").exists() {
+        // WebKitGTK shows a blank window on NVIDIA's driver with the DMA-BUF renderer.
+        // SAFETY: set before any other thread starts.
+        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
+    }
+
+    let profile = smoke.then(|| {
+        let dir = std::env::temp_dir().join(format!("toolbox-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    });
+    let data = user_data(profile.as_ref());
+    let config = data.join("settings.json");
+    let saved = read_json(&config).unwrap_or(json!({}));
+    let settings = toolbox::load_settings(&saved, wayland, compute::max_threads());
+    let folder = settings.get("folder").and_then(Value::as_str).filter(|f| !f.is_empty()).map(PathBuf::from);
+    let documents = profile.clone().or_else(dirs::document_dir).unwrap_or_else(std::env::temp_dir);
+    let snippets_file = data.join("snippets.json");
+    let tree = read_json(&snippets_file).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_else(snippets::examples);
+    let paths = Paths {
+        models: data.join("speech"),
+        config,
+        snippets: snippets_file,
+        root: folder.unwrap_or_else(|| documents.join("Haakony Toolbox")),
+        screens: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../desktop/app"),
+    };
+    let secrets = if smoke { secrets::Secrets::memory() } else { secrets::Secrets::load(&["helpdesk"]) };
+
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![ipc::ipc, smoke_result])
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            // The window is made here so window.toolbox exists before the screens' scripts run.
+            let config = app.config().app.windows.first().cloned().expect("window config");
+            let mut builder = WebviewWindowBuilder::from_config(&handle, &config)?.initialization_script(SHIM);
+            if smoke {
+                builder = builder.initialization_script(SMOKE_TEST);
+            }
+            let window = builder.build()?;
+            // The link task reports status and glossary changes to the screens.
+            let events = {
+                let handle = handle.clone();
+                move |event: Event| {
+                    let Some(toolbox) = handle.try_state::<Arc<Toolbox>>() else { return };
+                    match event {
+                        Event::Status(status) => {
+                            let agent = status.agent.clone();
+                            let current = toolbox.helpdesk();
+                            if !agent.is_empty() && current.get("agent").and_then(Value::as_str) != Some(agent.as_str()) {
+                                // A pasted key learns its agent from welcome: keep it for the next start.
+                                let mut next = current;
+                                next.insert("agent".into(), json!(agent));
+                                next.insert("name".into(), json!(""));
+                                let _ = toolbox.update(serde_json::Map::from_iter([("helpdesk".into(), Value::Object(next))]));
+                            }
+                            let _ = handle.emit("helpdesk", toolbox::status_json(&status));
+                            *toolbox.link_status.lock().unwrap() = status;
+                        }
+                        Event::Glossary(terms) => *toolbox.glossary.lock().unwrap() = terms,
+                    }
+                }
+            };
+            let link = tauri::async_runtime::block_on(async { LinkHandle::spawn(toolbox::VERSION, events) });
+            let toolbox = Arc::new(Toolbox {
+                paths,
+                mac,
+                wayland,
+                settings: Mutex::new(settings),
+                tree: Mutex::new(tree),
+                secrets,
+                link,
+                link_status: Mutex::new(Default::default()),
+                glossary: Mutex::new(Vec::new()),
+                inventory: Mutex::new(None),
+                active: Mutex::new(String::new()),
+            });
+            app.manage(toolbox.clone());
+            tauri::async_runtime::spawn({
+                let toolbox = toolbox.clone();
+                async move { ipc::configure_link(&toolbox).await }
+            });
+
+            if smoke {
+                return Ok(());
+            }
+            let open = MenuItem::with_id(app, "open", "Open Haakony Toolbox", true, None::<&str>)?;
+            let settings_item = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit Haakony Toolbox", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open, &settings_item, &quit])?;
+            TrayIconBuilder::with_id("main")
+                .icon(app.default_window_icon().cloned().expect("app icon"))
+                .tooltip("Haakony Toolbox")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| {
+                    let Some(window) = app.get_webview_window("main") else { return };
+                    match event.id.as_ref() {
+                        "open" => show(&window, None),
+                        "settings" => show(&window, Some("settings")),
+                        "quit" => app.exit(0),
+                        _ => {}
+                    }
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event
+                        && let Some(window) = tray.app_handle().get_webview_window("main")
+                    {
+                        show(&window, None);
+                    }
+                })
+                .build(app)?;
+            let launch = ["clipboard", "screenshot", "record", "transcribe"].into_iter().find(|k| args.iter().any(|a| a == &format!("--{k}")));
+            let background = toolbox.setting("background").as_bool().unwrap_or(false);
+            if !(args.iter().any(|a| a == "--login") && background) {
+                show(&window, launch);
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let Some(toolbox) = window.try_state::<Arc<Toolbox>>() else { return };
+                let busy = !toolbox.active.lock().unwrap().is_empty();
+                if busy {
+                    api.prevent_close();
+                    let _ = window.emit("action", "busy");
+                } else if toolbox.setting("background").as_bool().unwrap_or(false) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running Haakony Toolbox");
+    if let Some(profile) = profile {
+        let _ = std::fs::remove_dir_all(profile);
+    }
+}

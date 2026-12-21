@@ -29,6 +29,7 @@ enum Command {
     Rename(String, String),
     PauseAi(bool),
     EndCall,
+    Status(tokio::sync::oneshot::Sender<Status>),
 }
 
 fn now_ms() -> u64 {
@@ -80,6 +81,13 @@ impl LinkHandle {
     pub fn end_call(&self) {
         let _ = self.commands.send(Command::EndCall);
     }
+
+    /// Where the link stands once every command sent before this one has been applied.
+    pub async fn status(&self) -> Status {
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        let _ = self.commands.send(Command::Status(reply));
+        answer.await.unwrap_or_default()
+    }
 }
 
 async fn run(mut link: Link, mut commands: mpsc::UnboundedReceiver<Command>, events: impl Fn(Event)) {
@@ -102,6 +110,7 @@ async fn run(mut link: Link, mut commands: mpsc::UnboundedReceiver<Command>, eve
                     Command::Rename(from, to) => link.rename(&from, &to),
                     Command::PauseAi(on) => { link.pause_ai(on); }
                     Command::EndCall => link.end_call(now),
+                    Command::Status(reply) => { let _ = reply.send(link.status()); }
                 }
             }
             result = async { (&mut opening.as_mut().unwrap().1).await }, if opening.is_some() => {

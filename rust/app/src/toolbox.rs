@@ -1,0 +1,253 @@
+//! The app's state and the settings logic from main.cjs (start, state, update).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use helpdesk_link::{LinkHandle, Status};
+use serde_json::{Map, Value, json};
+
+use crate::secrets::Secrets;
+use crate::snippets::{self, Folder};
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const MODELS: &[(&str, u64)] = &[
+    ("large-v3-q5_0", 1_081_140_203),
+    ("tiny", 77_691_713),
+    ("base", 147_951_465),
+    ("small", 487_601_967),
+    ("large-v3-turbo-q5_0", 574_041_195),
+];
+pub const LANGUAGES: &[&str] = &["auto", "en", "no", "sv", "da", "de", "fr", "es"];
+
+pub struct Paths {
+    /// settings.json in Electron's userData folder, so settings and snippets carry over.
+    pub config: PathBuf,
+    pub snippets: PathBuf,
+    pub models: PathBuf,
+    pub root: PathBuf,
+    /// desktop/app, for the practice calls and the demo.
+    pub screens: PathBuf,
+}
+
+pub struct Toolbox {
+    pub paths: Paths,
+    pub mac: bool,
+    pub wayland: bool,
+    pub settings: Mutex<Map<String, Value>>,
+    pub tree: Mutex<Folder>,
+    pub secrets: Secrets,
+    pub link: LinkHandle,
+    pub link_status: Mutex<Status>,
+    pub glossary: Mutex<Vec<String>>,
+    pub inventory: Mutex<Option<crate::compute::Inventory>>,
+    pub active: Mutex<String>,
+}
+
+pub fn read_json(file: &Path) -> Option<Value> {
+    serde_json::from_slice(&fs::read(file).ok()?).ok()
+}
+
+/// Writes through a temporary file, readable only by the user, as writeJson in core.cjs does.
+pub fn write_json(file: &Path, value: &impl serde::Serialize) -> Result<(), String> {
+    let error = |e: std::io::Error| format!("Could not save {}: {e}", file.display());
+    if let Some(parent) = file.parent() {
+        fs::create_dir_all(parent).map_err(error)?;
+    }
+    let temporary = file.with_extension("json.tmp");
+    let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
+    {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut handle = options.open(&temporary).map_err(error)?;
+        std::io::Write::write_all(&mut handle, text.as_bytes()).map_err(error)?;
+    }
+    fs::rename(&temporary, file).map_err(error)
+}
+
+pub fn keys(wayland: bool) -> Map<String, Value> {
+    let mut keys = Map::new();
+    for (name, key) in [
+        ("clipboard", "CommandOrControl+Alt+V"),
+        ("screenshot", "CommandOrControl+Alt+S"),
+        ("record", "CommandOrControl+Alt+R"),
+        ("transcribe", "CommandOrControl+Alt+T"),
+    ] {
+        keys.insert(name.into(), json!(key));
+    }
+    if !wayland {
+        keys.insert("nextWindow".into(), json!("Alt+F6"));
+        keys.insert("previousWindow".into(), json!("Alt+Shift+F6"));
+    }
+    keys
+}
+
+/// Settings as `start()` reads them: defaults, then only the keys a current profile uses.
+pub fn load_settings(saved: &Value, wayland: bool, max_threads: usize) -> Map<String, Value> {
+    let defaults = keys(wayland);
+    let mut settings = json!({
+        "paths": {}, "cursor": true, "center": false, "minimized": true, "history": false, "keepImages": true,
+        "keepFiles": true, "keys": defaults, "fps": 30, "login": false, "paste": false, "computeDevice": "auto",
+        "cpuThreads": 0, "drafts": true, "speakers": false, "accuracy": false, "saveSound": false, "autoSave": false,
+        "autoMp4": false, "saveLive": false, "microphone": "", "output": "", "capacity": 10, "background": false,
+        "shortcuts": false, "language": "auto", "model": "", "folder": "", "splitAfter": 60, "phone": null,
+        "helpdesk": { "enabled": false, "url": "", "agent": "", "name": "" }
+    });
+    let settings = settings.as_object_mut().expect("object");
+    if let Value::Object(saved) = saved {
+        for (key, value) in settings.iter_mut() {
+            if let Some(found) = saved.get(key) {
+                *value = found.clone();
+            }
+        }
+    }
+    let (device, threads) = crate::compute::preferences(settings, max_threads);
+    settings.insert("computeDevice".into(), json!(device));
+    settings.insert("cpuThreads".into(), json!(threads));
+    let saved_keys = settings.get("keys").cloned().unwrap_or_default();
+    let mut bindings = Map::new();
+    let mut enabled = Map::new();
+    for (name, default) in &defaults {
+        let chosen = saved_keys.get(name).and_then(Value::as_str).filter(|s| !s.is_empty());
+        bindings.insert(name.clone(), chosen.map_or(default.clone(), |s| json!(s)));
+        let on = saved.get("enabled").and_then(|e| e.get(name)).and_then(Value::as_bool);
+        enabled.insert(name.clone(), json!(on.unwrap_or(!name.ends_with("Window"))));
+    }
+    settings.insert("keys".into(), Value::Object(bindings));
+    settings.insert("enabled".into(), Value::Object(enabled));
+    let capacity = settings.get("capacity").and_then(Value::as_f64).unwrap_or(10.0);
+    settings.insert("capacity".into(), json!(capacity.clamp(5.0, 30.0) as u64));
+    if wayland {
+        settings.insert("paste".into(), json!(false));
+    }
+    settings.clone()
+}
+
+pub fn status_json(status: &Status) -> Value {
+    json!({
+        "state": status.state.as_str(), "agent": status.agent, "call": status.call, "screen": status.screen,
+        "paused": status.paused, "error": status.error, "warning": status.warning, "pending": status.pending
+    })
+}
+
+/// The base a saved link address belongs to, for showing in the field (baseOf in helpdesk-pair.cjs).
+pub fn base_of(url: &str) -> String {
+    let Ok(parsed) = url::Url::parse(url) else { return String::new() };
+    let Some(host) = parsed.host_str() else { return String::new() };
+    let host = match parsed.port() {
+        Some(port) => format!("{host}:{port}"),
+        None if host.contains(':') => format!("[{host}]"),
+        None => host.to_string(),
+    };
+    format!("{}://{host}", if parsed.scheme() == "wss" { "https" } else { "http" })
+}
+
+impl Toolbox {
+    pub fn settings(&self) -> Map<String, Value> {
+        self.settings.lock().unwrap().clone()
+    }
+
+    pub fn setting(&self, key: &str) -> Value {
+        self.settings.lock().unwrap().get(key).cloned().unwrap_or(Value::Null)
+    }
+
+    pub fn helpdesk(&self) -> Map<String, Value> {
+        self.setting("helpdesk").as_object().cloned().unwrap_or_default()
+    }
+
+    pub fn state(&self) -> Value {
+        let settings = self.settings();
+        let tree = self.tree.lock().unwrap();
+        let helpdesk = self.helpdesk();
+        let url = helpdesk.get("url").and_then(Value::as_str).unwrap_or_default().to_string();
+        let mut hd = helpdesk.clone();
+        hd.insert("token".into(), json!(!self.secrets.get("helpdesk").is_empty()));
+        hd.insert("tokenMode".into(), json!(self.secrets.mode()));
+        hd.insert("status".into(), status_json(&self.link_status.lock().unwrap()));
+        hd.insert("base".into(), json!(base_of(&url)));
+        let warning = if url.is_empty() {
+            String::new()
+        } else {
+            helpdesk_link::check_url(&url).map(|c| c.warning).unwrap_or_default()
+        };
+        hd.insert("warning".into(), json!(warning));
+        let model = settings.get("model").and_then(Value::as_str).unwrap_or_default();
+        let large = self.paths.models.join("ggml-large-v3-q5_0.bin");
+        let accurate = settings.get("accuracy").and_then(Value::as_bool).unwrap_or(false)
+            && Path::new(model) != large
+            && large.exists();
+        let compute = self.inventory.lock().unwrap().as_ref().map(|inventory| crate::compute::describe(&settings, inventory));
+        json!({
+            "mac": self.mac,
+            "wayland": self.wayland,
+            "accurate": accurate,
+            "compute": compute,
+            "portal": null,
+            "speakerReady": self.paths.models.join("campplus.onnx").exists(),
+            "settings": settings,
+            // Global shortcuts come with the shortcuts port; none are registered yet.
+            "shortcuts": [],
+            "folders": snippets::list_folders(&tree),
+            "snippets": snippets::list_snippets(&tree),
+            "root": self.paths.root.display().to_string(),
+            "packaged": false,
+            "helpdesk": hd,
+            "defaults": keys(self.wayland),
+            "version": VERSION,
+            "models": MODELS.iter().map(|(id, size)| json!({
+                "id": id, "size": size, "cached": self.paths.models.join(format!("ggml-{id}.bin")).exists()
+            })).collect::<Vec<_>>(),
+        })
+    }
+
+    /// Saves changes and returns the new state, as `update()` does.
+    pub fn update(&self, changes: Map<String, Value>) -> Result<Value, String> {
+        {
+            let mut settings = self.settings.lock().unwrap();
+            for (key, value) in changes {
+                settings.insert(key, value);
+            }
+            if self.wayland {
+                settings.insert("paste".into(), json!(false));
+            }
+            write_json(&self.paths.config, &*settings)?;
+        }
+        Ok(self.state())
+    }
+
+    pub fn save_tree(&self, tree: Folder) -> Result<Value, String> {
+        write_json(&self.paths.snippets, &tree)?;
+        *self.tree.lock().unwrap() = tree;
+        Ok(self.state())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retired_settings_are_dropped_and_defaults_filled() {
+        let saved = json!({ "language": "no", "retired": true, "keys": { "clipboard": "Alt+F1" }, "enabled": { "record": false }, "capacity": 99 });
+        let settings = load_settings(&saved, false, 8);
+        assert_eq!(settings["language"], "no");
+        assert!(!settings.contains_key("retired"));
+        assert_eq!(settings["keys"]["clipboard"], "Alt+F1");
+        assert_eq!(settings["keys"]["record"], "CommandOrControl+Alt+R");
+        assert_eq!(settings["enabled"]["record"], false);
+        assert_eq!(settings["enabled"]["nextWindow"], false);
+        assert_eq!(settings["capacity"], 30);
+        let wayland = load_settings(&json!({ "paste": true }), true, 8);
+        assert!(!wayland["keys"].as_object().unwrap().contains_key("nextWindow"));
+        assert_eq!(wayland["paste"], false);
+    }
+
+    #[test]
+    fn base_of_matches_helpdesk_pair() {
+        assert_eq!(base_of("wss://helpdesk.example.no/ws/toolbox"), "https://helpdesk.example.no");
+        assert_eq!(base_of("ws://192.168.1.235:8080/ws/toolbox"), "http://192.168.1.235:8080");
+        assert_eq!(base_of("nonsense"), "");
+    }
+}

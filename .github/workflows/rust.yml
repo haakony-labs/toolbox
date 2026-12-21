@@ -1,0 +1,110 @@
+name: Rust port
+
+on:
+  push:
+    paths: ["rust/**", "desktop/app/**", ".github/workflows/rust.yml"]
+  pull_request:
+    paths: ["rust/**", "desktop/app/**", ".github/workflows/rust.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Same revision and hash as desktop/app/models.cjs.
+  WHISPER_TINY_URL: https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.bin
+  WHISPER_TINY_SHA256: be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-24.04, worker: whisper }
+          - { name: Windows, os: windows-2025, worker: whisper }
+          - { name: macOS, os: macos-15, worker: metal }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libclang-dev libxdo-dev libssl-dev xvfb
+      - name: Generate the app icon
+        working-directory: desktop
+        run: node prepare.mjs
+      - name: Test
+        run: cargo test --workspace
+      - name: Build the Whisper worker
+        run: cargo build --release -p toolbox-speech --features ${{ matrix.worker }} --bin toolbox-whisper --example transcribe
+      - name: Whisper tiny model
+        uses: actions/cache@v4
+        with:
+          path: ~/whisper-models
+          key: whisper-tiny-${{ env.WHISPER_TINY_SHA256 }}
+      - name: Transcribe a practice call
+        run: |
+          mkdir -p ~/whisper-models
+          model=~/whisper-models/ggml-tiny.bin
+          [ -f "$model" ] || curl -fsSL -o "$model" "$WHISPER_TINY_URL"
+          if command -v sha256sum >/dev/null; then sum=$(sha256sum "$model"); else sum=$(shasum -a 256 "$model"); fi
+          [ "${sum%% *}" = "$WHISPER_TINY_SHA256" ] || { echo "model hash mismatch"; exit 1; }
+          ./target/release/examples/transcribe ./target/release/toolbox-whisper "$model" \
+            ../desktop/app/samples/wattn/audio/01-regning.wav no cpu | tee transcript.txt
+          grep -qi "velkommen" transcript.txt
+      - name: Build the app
+        run: cargo build -p haakony-toolbox
+      - name: Smoke test (Linux)
+        if: runner.os == 'Linux'
+        run: timeout 180 xvfb-run -a dbus-run-session -- ./target/debug/haakony-toolbox --smoke-test
+      - name: Smoke test
+        if: runner.os != 'Linux'
+        run: perl -e 'alarm 180; exec @ARGV' ./target/debug/haakony-toolbox --smoke-test
+
+  speaker-model:
+    name: Speaker model matches the JS
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Install onnxruntime-node
+        working-directory: desktop
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+        run: npm ci
+      - name: Speaker model
+        uses: actions/cache@v4
+        with:
+          path: ~/speaker-model
+          key: campplus-1068e4ac3a76bb9c
+      - name: Compare with onnxruntime-node
+        run: |
+          mkdir -p ~/speaker-model
+          model=~/speaker-model/campplus.onnx
+          [ -f "$model" ] || curl -fsSL -o "$model" \
+            "https://huggingface.co/Wespeaker/wespeaker-voxceleb-campplus-LM/resolve/c5e01c6fcffcce160861e7e79782828320192b5c/voxceleb_CAM%2B%2B_LM.onnx"
+          node rust/tools/speaker-golden.cjs "$model" /tmp/speaker-golden.json
+          library=$(find desktop/node_modules/onnxruntime-node/bin -name 'libonnxruntime.so*' -path '*linux/x64*' | sort | tail -1)
+          echo "ONNX Runtime: $library"
+          cd rust
+          TOOLBOX_ORT_LIB="$PWD/../$library" TOOLBOX_SPEAKER_MODEL="$model" TOOLBOX_SPEAKER_GOLDEN=/tmp/speaker-golden.json \
+            cargo test -p toolbox-speakers --features onnx --test model -- --nocapture
