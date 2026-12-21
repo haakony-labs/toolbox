@@ -74,6 +74,9 @@ jobs:
         if: runner.os == 'Windows'
         uses: jakoch/install-vulkan-sdk-action@v1
         with:
+          # Pinned: newer glslc (1.4.370) rejects whisper.cpp 1.8.3's RTE shader variants
+          # ("RoundingModeRTE execution mode must not be specified multiple times").
+          vulkan_version: 1.4.313.0
           install_runtime: false
           cache: true
       - name: Generate the app icon
@@ -100,9 +103,7 @@ jobs:
           grep -qi "velkommen" transcript.txt
       - name: Build the GPU worker (${{ matrix.gpu }})
         # A short folder on Windows: the Vulkan shader tool's build paths pass 260 characters.
-        # Built with MSVC's own compiler there: with clang-cl and Ninja some generated shaders
-        # don't get linked (the GPU does the work, so cl's slower CPU code matters less).
-        run: ${{ runner.os == 'Windows' && 'env -u CMAKE_GENERATOR -u CMAKE_C_COMPILER -u CMAKE_CXX_COMPILER -u CXXFLAGS_x86_64_pc_windows_msvc' || '' }} cargo build --release -p toolbox-speech --features ${{ matrix.gpu }} --bin toolbox-whisper --target-dir ${{ runner.os == 'Windows' && 'C:/g' || 'target/gpu' }}
+        run: cargo build --release -p toolbox-speech --features ${{ matrix.gpu }} --bin toolbox-whisper --target-dir ${{ runner.os == 'Windows' && 'C:/g' || 'target/gpu' }}
       - name: Build the app
         run: cargo build -p haakony-toolbox && cargo build -p toolbox-speech --features ${{ matrix.worker }} --bin toolbox-whisper
       - name: Smoke test (Linux)

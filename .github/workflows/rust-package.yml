@@ -63,6 +63,9 @@ jobs:
         if: runner.os == 'Windows'
         uses: jakoch/install-vulkan-sdk-action@v1
         with:
+          # Pinned: newer glslc (1.4.370) rejects whisper.cpp 1.8.3's RTE shader variants
+          # ("RoundingModeRTE execution mode must not be specified multiple times").
+          vulkan_version: 1.4.313.0
           install_runtime: false
           cache: true
       - name: Build the installers
