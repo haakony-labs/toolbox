@@ -206,8 +206,10 @@ pub fn list_devices(program: &std::path::Path) -> Result<Vec<crate::Device>, Err
             Ok(crate::parse_devices(&text))
         }
         Err(_) => {
+            // A worker stuck in a GPU driver may not die at once: reap it on its own thread so
+            // the app does not wait for it.
             let _ = child.kill();
-            let _ = child.wait();
+            thread::spawn(move || child.wait());
             Err(Error("Listing devices timed out. Check the driver and try again.".into()))
         }
     }
