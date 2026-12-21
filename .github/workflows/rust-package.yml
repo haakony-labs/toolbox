@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
   push:
     tags: ["rust-v*"]
+    branches: ["**"]
     paths: ["rust/tools/package.sh", "rust/tools/check-package.sh", "rust/app/package.*.json", "rust/app/macos/**",
       "rust/app/linux/**", ".github/workflows/rust-package.yml"]
 
