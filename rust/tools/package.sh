@@ -91,5 +91,11 @@ case "$triple" in
   *windows*) os=windows ;;
   *) os=linux ;;
 esac
+# With the update signing key (TAURI_SIGNING_PRIVATE_KEY, a CI secret), the bundles get the
+# signed update files the app's updater installs.
+updater=()
+if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+  updater=(--config '{"bundle":{"createUpdaterArtifacts":true}}')
+fi
 cd app
-npx --yes @tauri-apps/cli@2.11.5 build --config "package.$os.json" "$@"
+npx --yes @tauri-apps/cli@2.11.5 build --config "package.$os.json" ${updater[@]+"${updater[@]}"} "$@"

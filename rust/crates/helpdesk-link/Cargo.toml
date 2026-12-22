@@ -8,7 +8,7 @@ publish.workspace = true
 [dependencies]
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 getrandom = "0.4.4"
-helpdesk-protocol = { version = "0.15.0", path = "../helpdesk-protocol" }
+helpdesk-protocol = { version = "0.16.0", path = "../helpdesk-protocol" }
 humantime = "2.4.0"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "http2"] }
 rustls = { version = "0.23.49", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
