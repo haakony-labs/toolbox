@@ -1,5 +1,5 @@
 'use strict'
-const fields = ['cursor','center','minimized','history', 'capacity', 'background', 'shortcuts', 'language', 'drafts', 'speakers', 'accuracy', 'saveSound',
+const fields = ['cursor','center','minimized','history', 'capacity', 'background', 'shortcuts', 'language', 'drafts', 'speakers', 'saveSound',
   'login','keepImages','keepFiles','paste','fps','microphone','output','autoSave','autoMp4','saveLive','splitAfter','speechEngine']
 const keyNames = { nextWindow: 'Next window of this app', previousWindow: 'Previous window of this app', clipboard: 'Quick picker', screenshot: 'Take screenshot', record: 'Record screen', transcribe: 'Transcribe' }
 let tools = {}, binding, lastSound
@@ -39,10 +39,14 @@ async function applyState(promise) {
   } finally { renderSettings() }
   await refreshHistory()
 }
-async function saveSettings(keys = data.settings.keys) {
+// `choice` has what changed among the speech models; the rest is sent as it is.
+async function saveSettings(keys = data.settings.keys, choice = {}) {
+  const { liveAuto, finalAuto, model } = data.settings
   const update = { keys, enabled: data.settings.enabled,
     computeDevice: $('computeDevice').value || data.settings.computeDevice,
-    cpuThreads: $('cpuThreads').value || data.settings.cpuThreads }
+    finalDevice: $('finalDevice').value || data.settings.finalDevice,
+    cpuThreads: $('cpuThreads').value || data.settings.cpuThreads,
+    liveAuto, finalAuto, model, finalModel: data.settings.finalModel || data.final.model, ...choice }
   for (const id of fields) update[id] = $(id).type === 'checkbox' ? $(id).checked : $(id).value
   await applyState(api.settings(update))
 }
@@ -108,83 +112,47 @@ async function windowKeys(change) {
       windowKeys(!result.enabled)
   }
 }
-let detecting = false, testing = false, cancellingTest = false, usingCPU = false, lastBenchmark
+let detecting = false, testing = false, cancellingTest = false, usingCPU = false
 
 function lockHardware() {
   const locked = !!activity || detecting || testing || !$('downloadRow').hidden
   $('scanDevices').disabled = locked
-  $('computeDevice').disabled = $('cpuThreads').disabled = locked || !data.compute
-  for (const id of ['model','models','download','forget','clearSpeech','largeModel','speakerModel','forgetSpeaker'])
+  $('cpuThreads').disabled = locked || !data.compute
+  for (const id of ['model','models','download','forget','clearSpeech','speakerModel','forgetSpeaker','npuFiles','usePicks'])
     $(id).disabled = !!activity || testing || !$('downloadRow').hidden
-  $('testDevice').disabled = testing ? cancellingTest : locked || !data.settings.model || !data.compute || data.compute.fallback
+  $('testDevice').disabled = testing ? cancellingTest : locked || !data.compute || !data.settings.model && !data.models.some(m => m.cached)
+  lockChoices(locked)
 }
 
 function renderHardware() {
   const info = data.compute
+  renderChoices()
+  renderTestStatus()
+  renderTest()
   lockHardware()
-  const prefs = data.settings
-  const benchmark = [prefs.model, prefs.computeDevice, prefs.cpuThreads].join('|')
-  if (benchmark !== lastBenchmark && !testing) {
-    lastBenchmark = benchmark
-    $('testResult').replaceChildren(prefs.model ? 'Test with 8 seconds of sample audio' : 'Choose a model below to run a test.',
-      element('small', 'Runs locally without your microphone.'))
-  }
-  if (!info) {
-    $('deviceDetail').textContent = 'Looking for devices…'
-    return
-  }
-  const { devices, current, automatic, fallback, maxThreads, defaultThreads } = info
-  const select = $('computeDevice')
-  const label = d => d.key === 'coreml' ? 'Core ML · Neural Engine eligible' : d.kind === 'cpu' ? 'CPU only' :
-    (d.kind === 'npu' ? 'NPU' : d.kind === 'integrated' ? 'Integrated GPU' : 'GPU') + ' · ' + d.name
-  select.replaceChildren(new Option('Automatic · ' + automatic.name, 'auto'))
-  for (const device of devices) {
-    const duplicate = devices.some(other => other !== device && device.name === other.name)
-    const option = new Option(label(device) + (duplicate ? ' · ' + device.key : ''), device.id)
-    option.disabled = !!device.issue
-    option.title = device.issue || [device.backend, device.key].filter(Boolean).join(' · ')
-    select.add(option)
-  }
-  const neural = devices.filter(d => d.kind === 'npu')
-  if (!neural.length) {
-    const missing = new Option('NPU · Unavailable', '')
-    missing.disabled = true
-    select.add(missing)
-  }
-  if (!devices.some(d => d.id === prefs.computeDevice) && prefs.computeDevice !== 'auto') {
-    const missing = new Option('Unavailable · ' + prefs.computeDevice, prefs.computeDevice)
-    missing.disabled = true
-    select.add(missing)
-  }
-  select.value = prefs.computeDevice
-  select.title = select.selectedOptions[0]?.text || ''
-  const memory = current.bytes ? ' · ' + (current.bytes / 2 ** 30).toFixed(1) + ' GiB' : ''
-  $('deviceDetail').textContent = fallback || usingCPU ? 'Using CPU because the selected device is unavailable.' :
-    current.kind === 'cpu' ? (info.gpuIssue || current.description) :
-    current.key === 'coreml' ? info.npuInfo : current.name + ' · ' + current.backend + memory + (current.kind === 'integrated' && memory ? ' shared' : '')
+  if (!info) return
+  const { devices, current, maxThreads, defaultThreads } = info
   $('cpuThreads').replaceChildren(new Option('Automatic · ' + defaultThreads + ' threads', '0'),
     ...Array.from({ length: maxThreads }, (_, i) => new Option((i + 1) + (i ? ' threads' : ' thread'), String(i + 1))))
-  $('cpuThreads').value = String(prefs.cpuThreads)
+  $('cpuThreads').value = String(data.settings.cpuThreads)
   $('threadDetail').textContent = maxThreads + ' available. Lower this to leave more CPU time for other apps.'
+  const neural = devices.filter(d => d.kind === 'npu')
   $('npuStatus').textContent = !neural.length ? 'NPU unavailable' : neural.every(d => d.issue) ? 'NPU setup' : 'NPU ready'
   $('npuStatus').classList.toggle('unavailable', !neural.length)
-  $('npuDetail').textContent = current.key === 'coreml' ? 'The compiled encoder is installed for this model.' : info.npuInfo
-  const selected = devices.find(d => d.id === prefs.computeDevice)
-  if (selected?.issue) $('npuDetail').textContent = selected.issue
-  // The Rust app can fetch the NPU encoder for the chosen model.
+  const selected = devices.find(d => d.id === data.settings.computeDevice)
+  $('npuDetail').textContent = current.key === 'coreml' ? 'The compiled encoder is installed for this model.' : selected?.issue || info.npuInfo
+  // The Rust app can fetch the NPU encoder for the live model.
   $('npuFiles').hidden = !info.npuDownload
   $('npuFiles').textContent = 'Download NPU files (' + (info.npuDownload / 1e9).toFixed(1) + ' GB)'
 }
-$('computeDevice').onchange = $('cpuThreads').onchange = () => saveSettings()
 async function refreshDevices() {
   if (detecting || activity || testing) return
   detecting = true
-  lastBenchmark = null
   $('scanDevices').textContent = 'Checking…'
   lockHardware()
   try {
-    const info = await api.devices()
-    data.compute = info
+    await api.devices()
+    data = await api.state()
   } finally {
     detecting = false
     $('scanDevices').textContent = 'Refresh devices'
@@ -192,38 +160,6 @@ async function refreshDevices() {
   }
 }
 $('scanDevices').onclick = refreshDevices
-$('testDevice').onclick = async () => {
-  if ($('testDevice').disabled) return
-  if (testing) {
-    cancellingTest = true
-    lockHardware()
-    return api.cancelDeviceTest()
-  }
-  testing = true
-  $('testDevice').textContent = 'Cancel test'
-  lockHardware()
-  const result = $('testResult')
-  const npu = data.compute?.current?.kind === 'npu'
-  result.replaceChildren(npu ? 'Preparing the NPU…' : 'Transcribing sample…', element('small', npu
-    ? 'The first test on the NPU compiles the model for it, which can take a few minutes. Cancel test stops it.'
-    : 'The first run can take longer while the model loads.'))
-  try {
-    const { device, seconds, text, cancelled } = await api.testDevice()
-    if (cancelled || cancellingTest) {
-      result.textContent = 'Test cancelled.'
-      return
-    }
-    result.replaceChildren('8 s of audio in ' + seconds.toFixed(2) + ' s · ' + device,
-      element('small', text))
-  } catch (error) {
-    if (cancellingTest) result.textContent = 'Test cancelled.'
-    else result.replaceChildren('Device test failed', element('small', error.message.replace(/^Error invoking remote method '[^']+': Error: /, '')))
-  } finally {
-    testing = cancellingTest = false
-    $('testDevice').textContent = 'Test device'
-    renderHardware()
-  }
-}
 api.cpuFallbackEvent(() => { usingCPU = true; renderTools() })
 function renderTools() {
   renderHardware()
@@ -302,27 +238,22 @@ function renderSettings() {
   const size = data.models.reduce((bytes,m) => bytes + (m.cached ? m.size : 0), data.speakerReady ? 29292449 : 0)
   $('spaceUsed').textContent = 'Downloaded speech models · ' + fileSize(size)
   $('clearSpeech').hidden = size === 0
-  $('modelPath').textContent = settings.model || 'No model selected'
+  const own = settings.model && !data.models.some(m => m.path === settings.model)
+  $('modelPath').textContent = own ? settings.model : 'A Whisper .bin file from somewhere else, used for the live text.'
   const previous = $('models').value || data.models.find(m => settings.model.endsWith('ggml-' + m.id + '.bin'))?.id || 'base'
   $('models').replaceChildren(...data.models.map(m => new Option(
     m.id + ' · ' + Math.round(m.size / 1e6) + ' MB' + (m.cached ? ' · downloaded' : ''), m.id)))
   $('models').value = previous
-  const large = data.models.some(m => m.id === 'large-v3-q5_0' && m.cached)
-  $('largeModel').hidden = large
   $('speakerModel').hidden = data.speakerReady
   $('forgetSpeaker').hidden = !data.speakerReady
   $('speakers').disabled = !!activity || !data.speakerReady
-  $('accuracy').disabled = !!activity || !large
-  // Which device does the finished lines (Large skips the NPU), so live and final are both visible.
-  $('accuracyInfo').textContent = 'Use slower Large v3 for finished lines' +
-    (data.compute?.finalDevice ? ', on ' + data.compute.finalDevice : '') + '. Stopping may take longer.'
   $('models').onchange()
   renderTools()
   renderHelpdeskSettings()
 }
 $('models').onchange = () => {
   const cached = data.models.find(m => m.id === $('models').value)?.cached
-  $('download').textContent = cached ? 'Use model' : 'Download'
+  $('download').hidden = !!cached
   $('forget').hidden = !cached
 }
 $('forget').onclick = () => {
@@ -340,20 +271,16 @@ $('forgetSpeaker').onclick = () => {
 }
 $('download').onclick = () => downloadModel($('models').value)
 $('speakerModel').onclick = () => downloadModel('speaker')
-$('largeModel').onclick = () => downloadModel('large-v3-q5_0', true)
-$('npuFiles').onclick = async () => {
-  await downloadModel('npu')
-  refreshDevices()
-}
-async function downloadModel(id, accuracy = false) {
+$('npuFiles').onclick = () => getNpuFiles()
+async function downloadModel(id, forModel) {
   $('progress').value = 0
   $('downloadRow').hidden = false
   lockHardware()
-  const controls = ['clearSpeech','download','models','speakerModel','largeModel','listen','forget','forgetSpeaker','npuFiles']
+  const controls = ['clearSpeech','download','models','speakerModel','listen','forget','forgetSpeaker','npuFiles']
   for (const key of controls) $(key).disabled = true
   try {
-    await applyState(api.download(id, accuracy))
-    notify('Model verified and enabled')
+    await applyState(api.download(id, forModel))
+    notify(id === 'speaker' ? 'Model verified and enabled' : 'Download verified')
   } finally {
     $('downloadRow').hidden = true
     lockHardware()

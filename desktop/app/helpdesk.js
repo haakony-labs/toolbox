@@ -128,8 +128,14 @@ function renderPrivacy() {
   $('introPrivacy').textContent = callMode === 'meeting' || !data.helpdesk?.enabled ? 'Audio and text stay on this device.'
     : wantsRoute() ? 'In a phone call, audio goes to ' + chosen + ' and text to HelpDesk.' : 'Audio stays on this device and text goes to HelpDesk.'
 }
+// After an admin changes what HelpDesk allows: connect again and read its answer.
+$('engineRefresh').onclick = async () => {
+  $('engineRefresh').disabled = true
+  try { renderLink(await api.helpdeskRefresh()) } catch (error) { failure(error) } finally { $('engineRefresh').disabled = false }
+}
 function renderEngines() {
   $('engineHead').hidden = $('engineRow').hidden = !api.native
+  $('engineRefresh').hidden = !data.helpdesk?.enabled
   const chosen = engineOf(), offered = linkStatus.engines || [], refused = linkStatus.audioRefused
   for (const option of $('speechEngine').options) {
     const name = engineNames[option.value]

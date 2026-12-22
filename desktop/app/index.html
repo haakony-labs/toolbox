@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="workspace.css">
   <script src="ui.js" defer></script>
   <script src="settings.js" defer></script>
+  <script src="models.js" defer></script>
   <script src="helpdesk.js" defer></script>
   <script src="library.js" defer></script>
   <script src="inputs.js" defer></script>
@@ -226,17 +227,22 @@
       <h2 id="engineHead" hidden>Phone calls</h2>
       <div class="list" id="engineRow" hidden>
         <label class="row"><span>Transcribe phone calls on<small id="engineHelp"></small></span>
-          <select id="speechEngine" aria-label="Transcribe phone calls on"><option value="local">This PC</option><option value="server">HelpDesk server</option><option value="elevenlabs">ElevenLabs</option></select></label>
+          <select id="speechEngine" aria-label="Transcribe phone calls on"><option value="local">This PC</option><option value="server">HelpDesk server</option><option value="elevenlabs">ElevenLabs</option></select>
+          <button type="button" id="engineRefresh" title="Ask HelpDesk again what it allows">Check again</button></label>
         <p id="engineProblem" class="warning" hidden></p>
       </div>
-      <div class="line"><h2>Transcription hardware</h2><button id="scanDevices">Refresh devices</button></div>
+      <div class="line"><h2>Models and devices</h2><button id="scanDevices">Refresh devices</button></div>
       <div class="list" id="hardware">
-        <label class="row"><span>Processing device<small id="deviceDetail"></small></span>
-          <select id="computeDevice" aria-label="Processing device" disabled></select></label>
+        <div class="row choice"><span>Live transcription<small id="liveDetail"></small></span>
+          <select id="liveModel" aria-label="Live transcription model"></select><select id="computeDevice" aria-label="Live transcription device" disabled></select></div>
+        <div class="row choice"><span>Finished sentences<small id="finalDetail"></small></span>
+          <select id="finalModel" aria-label="Finished sentences model"></select><select id="finalDevice" aria-label="Finished lines device" disabled></select></div>
+        <div class="row"><span id="testResult" role="status"></span><button id="usePicks" hidden>Use the best</button><button id="testDevice" disabled>Test models</button></div>
+        <table id="testTable" hidden></table>
+        <p id="testInfo" hidden></p>
         <label class="row"><span>CPU threads<small id="threadDetail"></small></span>
           <select id="cpuThreads" aria-label="CPU threads" disabled></select></label>
         <div class="row"><span id="npuStatus" class="badge">NPU</span><small id="npuDetail"></small><button id="npuFiles" hidden>Download NPU files</button></div>
-        <div class="row"><span id="testResult" role="status"></span><button id="testDevice" disabled>Test device</button></div>
       </div>
       <div class="line"><h2>Speech recognition</h2><span class="badge" id="speechReady"></span></div>
       <div class="list">
@@ -246,19 +252,17 @@
         <option value="en">English</option><option value="sv">Swedish</option><option value="da">Danish</option>
         <option value="de">German</option><option value="fr">French</option><option value="es">Spanish</option>
       </select></label>
-        <div class="row"><span>Active model<small id="modelPath"></small></span><button id="model">Choose .bin file</button></div>
+        <div class="row"><span>Your own model<small id="modelPath"></small></span><button id="model">Choose .bin file</button></div>
         <div class="row"><select id="models" aria-label="Whisper model"></select><button id="forget" hidden>Remove</button><button class="primary" id="download">Download</button></div>
         <div class="row" id="downloadRow" hidden><progress id="progress" max="100"></progress><button id="cancelDownload">Cancel</button></div>
       </div>
       <div class="line"><small id="spaceUsed"></small><button id="clearSpeech">Remove speech downloads</button></div>
-      <p>Downloads are verified locally. Choose a smaller model for speed or Turbo for Norwegian.</p>
+      <p>Downloads are verified locally. Download the models you want to compare, then run the test above.</p>
       <h2>During transcription</h2>
       <div class="list">
         <label class="row"><span>Live drafts<small>Show temporary words every two seconds. Only finished lines are saved.</small></span><input type="checkbox" id="drafts"></label>
         <div class="row"><span>Tell speakers apart<small>WeSpeaker · 29 MB. Voice profiles stay in memory for this session.</small></span>
           <button id="speakerModel">Download</button><button id="forgetSpeaker" hidden>Remove</button><input type="checkbox" id="speakers" aria-label="Tell speakers apart"></div>
-        <div class="row"><span>Best accuracy<small id="accuracyInfo">Use slower Large v3 for finished lines. Stopping may take longer.</small></span>
-          <button id="largeModel">Download 1.08 GB</button><input type="checkbox" id="accuracy" aria-label="Best accuracy"></div>
         <label class="row"><span>New conversation after a pause<small>Starts the next conversation, and the next HelpDesk call, when nobody has spoken for this long.</small></span>
           <select id="splitAfter"><option value="0">Off</option><option value="30">30 seconds</option><option value="60">1 minute</option><option value="120">2 minutes</option><option value="300">5 minutes</option></select></label>
         <label class="row"><span>Save audio by default<small>Starts each new session with text and audio saving selected.</small></span><input type="checkbox" id="saveSound"></label>

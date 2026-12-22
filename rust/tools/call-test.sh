@@ -44,6 +44,13 @@ mkdir -p "$work/models" && ln -s "$(realpath "$model")" "$work/models/ggml-tiny.
 export TOOLBOX_MODEL_BASE=http://127.0.0.1:8798/ TOOLBOX_TEST_SECONDS=$seconds TOOLBOX_TEST_PAIR=127.0.0.1:8799
 xvfb-run -a dbus-run-session -- ./target/debug/haakony-toolbox --call-test > "$work/app.log" 2>&1 &
 app=$!
+# A second model file for the finished sentences: the same weights under another name.
+profile=
+for _ in $(seq 1 240); do
+  profile=$(ls -d /tmp/toolbox-test-*/speech/ggml-tiny.bin 2>/dev/null | head -1) && [ -n "$profile" ] && break
+  sleep 0.1
+done
+[ -z "$profile" ] || cp "$profile" "$(dirname "$profile")/ggml-base.bin"
 for _ in $(seq 1 240); do grep -q "LISTENING\|FAILED" "$work/app.log" && break; sleep 0.5; done
 grep -q LISTENING "$work/app.log" || { tail -30 "$work/app.log"; exit 1; }
 paplay --device=micsink "$work/agent.wav" &
@@ -54,7 +61,7 @@ if [ -n "$external" ]; then
 fi
 wait $app
 [ -z "$external" ] || { echo SPEECH; cat "$work/speech.log"; }
-sed -n '/^PAIRED/p;/^ENGINE/p;/^ROUTE/p;/^DOWNLOADED/p;/^DEVICE TEST/p;/^MEETING/p;/^HELPDESK/,$p' "$work/app.log"
+sed -n '/^PAIRED/p;/^ENGINE/p;/^ROUTE/p;/^DOWNLOADED/p;/^DEVICE TEST/p;/^MODEL TEST/p;/^MODELS/p;/^REFRESHED/p;/^MEETING/p;/^HELPDESK/,$p' "$work/app.log"
 
 python3 - "$work/app.log" "$work/helpdesk.log" ${external:+"$work/speech.log"} <<'PY'
 import json, re, sys
@@ -67,6 +74,9 @@ assert 'velkommen' in lines[0][1].lower() and lines[0][0] == 'Me', 'the agent gr
 assert 'FILES txt,wav' in app, 'transcript and call audio should be saved'
 assert re.search(r'^DOWNLOADED ggml-tiny\.bin 101 steps$', app, re.M), 'model download failed'
 assert re.search(r'^DEVICE TEST CPU \d+\.\d s$', app, re.M), 'device test failed'
+assert re.search(r'^MODEL TEST \d+ timed, live Automatic · (Tiny|Base) \| ', app, re.M), 'the model test should pick the model'
+assert re.search(r'^MODELS live Tiny, finished Base$', app, re.M), 'live and finished sentences should have their own model'
+assert re.search(r'^REFRESHED connected$', app, re.M), 'HelpDesk should be connected after Check again'
 assert re.search(r'^PAIRED TEST-0001 jonas Jonas Test ws://127\.0\.0\.1:8799/ws/toolbox$', app, re.M), 'pairing failed'
 paths = [m['path'] for m in helpdesk if m['type'] == 'http']
 audio = paths.count('/ws/speech')

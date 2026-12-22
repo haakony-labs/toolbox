@@ -77,7 +77,7 @@ pub fn default_threads() -> usize {
     12.min(max_threads().div_ceil(2))
 }
 
-fn valid_device(value: &str) -> bool {
+pub fn valid_device(value: &str) -> bool {
     if value == "auto" || value == "cpu" {
         return true;
     }

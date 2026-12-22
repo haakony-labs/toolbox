@@ -25,6 +25,14 @@ struct Choice {
     threads: usize,
 }
 
+/// Settings as the finished-lines model sees them: its own device and model.
+pub fn final_settings(settings: &Map<String, Value>, model: &Path) -> Map<String, Value> {
+    let mut changed = settings.clone();
+    changed.insert("computeDevice".into(), settings.get("finalDevice").cloned().unwrap_or(Value::String("auto".into())));
+    changed.insert("model".into(), Value::String(model.display().to_string()));
+    changed
+}
+
 /// The chosen device, and for the NPU the GPU to fall back to before the CPU.
 fn choose(settings: &Map<String, Value>, inventory: &Inventory) -> (Choice, Option<Choice>) {
     let described = compute::describe(settings, inventory);
@@ -59,6 +67,10 @@ pub struct Processor {
     choice: Choice,
     /// For the NPU: the GPU a failed model moves to, before the CPU.
     fallback: Option<Choice>,
+    /// The model for finished lines, with its own device (Speech settings, Finished lines).
+    final_model: Option<PathBuf>,
+    final_choice: Choice,
+    final_fallback: Option<Choice>,
     workers: HashMap<PathBuf, Arc<Mutex<Worker>>>,
     /// Models whose accelerated worker failed; they run on the CPU from then on.
     failed: HashSet<PathBuf>,
@@ -69,8 +81,13 @@ pub struct Processor {
 pub type Warn = Box<dyn Fn(String, &Path) + Send + Sync>;
 
 impl Processor {
-    pub fn new(settings: &Map<String, Value>, inventory: &Inventory, language: &str, encoder_cache: &Path) -> Self {
+    /// `final_model` runs on `finalDevice`; every other model on `computeDevice`.
+    pub fn new(settings: &Map<String, Value>, inventory: &Inventory, language: &str, encoder_cache: &Path, final_model: Option<PathBuf>) -> Self {
         let (choice, fallback) = choose(settings, inventory);
+        let (final_choice, final_fallback) = match &final_model {
+            Some(model) => choose(&final_settings(settings, model), inventory),
+            None => (choice.clone(), fallback.clone()),
+        };
         Self {
             program: compute::worker_path(),
             accelerated: compute::gpu_worker_path(),
@@ -79,6 +96,9 @@ impl Processor {
             language: language.into(),
             choice,
             fallback,
+            final_model,
+            final_choice,
+            final_fallback,
             workers: HashMap::new(),
             failed: HashSet::new(),
             prompt: String::new(),
@@ -89,12 +109,14 @@ impl Processor {
         Choice { device: "cpu".into(), label: "CPU".into(), gpu: false, npu: false, threads: self.choice.threads }
     }
 
+    /// The device for a model and, for the NPU, the GPU it falls back to.
+    fn route(&self, model: &Path) -> (&Choice, &Option<Choice>) {
+        if self.final_model.as_deref() == Some(model) { (&self.final_choice, &self.final_fallback) } else { (&self.choice, &self.fallback) }
+    }
+
     fn options(&self, model: &Path, cpu: bool, testing: bool) -> Result<WorkerOptions, String> {
-        let choice = if cpu || !self.choice.gpu {
-            self.cpu()
-        } else {
-            self.choice.clone()
-        };
+        let chosen = self.route(model).0;
+        let choice = if cpu || !chosen.gpu { self.cpu() } else { chosen.clone() };
         self.options_on(model, choice, testing)
     }
 
@@ -128,11 +150,13 @@ impl Processor {
         {
             return Ok(worker.clone());
         }
-        let accelerated = self.choice.gpu && !self.failed.contains(model);
+        let (chosen, fallback) = self.route(model);
+        let (chosen, fallback) = (chosen.clone(), fallback.clone());
+        let accelerated = chosen.gpu && !self.failed.contains(model);
         // Large models never go to the NPU: with the NPU chosen they run on the graphics (or the
         // CPU without one), as the Windows app did for "Best accuracy".
-        let started = if self.choice.npu && compute::is_large(model) {
-            let choice = self.fallback.clone().unwrap_or_else(|| self.cpu());
+        let started = if chosen.npu && compute::is_large(model) {
+            let choice = fallback.clone().unwrap_or_else(|| self.cpu());
             self.options_on(model, choice, false).and_then(|options| Worker::start(&options).map_err(|e| e.0))
         } else {
             self.options(model, !accelerated, false).and_then(|options| Worker::start(&options).map_err(|e| e.0))
@@ -142,7 +166,7 @@ impl Processor {
             Err(error) if accelerated => {
                 self.failed.insert(model.into());
                 // An NPU that can't take the model moves it to the GPU when there is one.
-                let graphics = self.fallback.clone().and_then(|gpu| {
+                let graphics = fallback.clone().and_then(|gpu| {
                     let label = gpu.label.clone();
                     let options = self.options_on(model, gpu, false).ok()?;
                     Worker::start(&options).ok().map(|worker| (worker, label))
@@ -182,12 +206,13 @@ impl Processor {
 
     /// Marks a model's accelerated worker as failed after it broke mid-session.
     fn broke(&mut self, model: &Path, warn: &Warn) -> bool {
-        if !self.choice.gpu || self.failed.contains(model) {
+        let chosen = self.route(model).0.clone();
+        if !chosen.gpu || self.failed.contains(model) {
             return false;
         }
         self.failed.insert(model.into());
         self.workers.remove(model);
-        warn(format!("{} could not process audio. Check the driver and model. Using CPU for this model.", self.choice.label), model);
+        warn(format!("{} could not process audio. Check the driver and model. Using CPU for this model.", chosen.label), model);
         true
     }
 }

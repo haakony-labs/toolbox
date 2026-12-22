@@ -30,6 +30,7 @@ enum Command {
     PauseAi(bool),
     EndCall,
     Status(tokio::sync::oneshot::Sender<Status>),
+    Reconnect(tokio::sync::oneshot::Sender<Status>),
 }
 
 fn now_ms() -> u64 {
@@ -82,6 +83,13 @@ impl LinkHandle {
         let _ = self.commands.send(Command::EndCall);
     }
 
+    /// Connects again to read HelpDesk's welcome afresh (see `Link::reconnect`).
+    pub async fn reconnect(&self) -> Status {
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        let _ = self.commands.send(Command::Reconnect(reply));
+        answer.await.unwrap_or_default()
+    }
+
     /// Where the link stands once every command sent before this one has been applied.
     pub async fn status(&self) -> Status {
         let (reply, answer) = tokio::sync::oneshot::channel();
@@ -111,6 +119,7 @@ async fn run(mut link: Link, mut commands: mpsc::UnboundedReceiver<Command>, eve
                     Command::PauseAi(on) => { link.pause_ai(on); }
                     Command::EndCall => link.end_call(now),
                     Command::Status(reply) => { let _ = reply.send(link.status()); }
+                    Command::Reconnect(reply) => { let _ = reply.send(link.reconnect()); }
                 }
             }
             result = async { (&mut opening.as_mut().unwrap().1).await }, if opening.is_some() => {

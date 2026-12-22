@@ -24,6 +24,7 @@ mod snippets;
 mod switching;
 mod speech;
 mod toolbox;
+mod tuning;
 mod update;
 
 use std::path::PathBuf;

@@ -79,7 +79,22 @@ fn settings_changes(toolbox: &Toolbox, s: &Value) -> Result<Map<String, Value>, 
     let busy = !toolbox.active.lock().unwrap().is_empty();
     let source = if busy { Value::Object(toolbox.settings()) } else { s.clone() };
     let (device, threads) = crate::compute::preferences(source.as_object().unwrap_or(&Map::new()), crate::compute::max_threads());
-    let large = toolbox.paths.models.join("ggml-large-v3-q5_0.bin");
+    let before = toolbox.settings();
+    let saved = |key: &str| before.get(key).cloned().unwrap_or(Value::Null);
+    let final_device = source["finalDevice"].as_str().filter(|d| crate::compute::valid_device(d)).unwrap_or("auto").to_string();
+    // Only a model Toolbox downloaded or one picked with the file dialog; anything else keeps what was saved.
+    let known = |value: &Value| {
+        value.as_str().filter(|p| !p.is_empty()).is_some_and(|p| {
+            let listed = crate::models::MODELS.iter().any(|(id, ..)| crate::models::model_file(&toolbox.paths.models, id) == Path::new(p));
+            (listed || saved("model") == p || saved("finalModel") == p) && Path::new(p).is_file()
+        })
+    };
+    let model = if known(&source["model"]) { source["model"].clone() } else { saved("model") };
+    // "" turns finished lines off. A form without the field leaves them, and "Best accuracy" from before 0.18, alone.
+    let (final_model, accuracy) = match source.get("finalModel") {
+        Some(chosen) if chosen == "" || known(chosen) => (chosen.clone(), json!(false)),
+        _ => (saved("finalModel"), saved("accuracy")),
+    };
     let speaker = toolbox.paths.models.join("campplus.onnx");
     let changes = json!({
         "keys": bindings, "enabled": enabled,
@@ -89,7 +104,9 @@ fn settings_changes(toolbox: &Toolbox, s: &Value) -> Result<Map<String, Value>, 
         "microphone": text(&s["microphone"], 512), "output": text(&s["output"], 512),
         "computeDevice": device, "cpuThreads": threads,
         "drafts": flag(&s["drafts"]), "speakers": flag(&s["speakers"]) && speaker.exists(),
-        "accuracy": flag(&s["accuracy"]) && large.exists(), "saveSound": flag(&s["saveSound"]),
+        "accuracy": accuracy, "saveSound": flag(&s["saveSound"]),
+        "model": model, "finalModel": final_model, "finalDevice": final_device,
+        "liveAuto": flag(&source["liveAuto"]), "finalAuto": flag(&source["finalAuto"]),
         "autoSave": flag(&s["autoSave"]), "autoMp4": flag(&s["autoMp4"]), "saveLive": flag(&s["saveLive"]),
         "splitAfter": split, "history": flag(&s["history"]), "capacity": capacity,
         "shortcuts": flag(&s["shortcuts"]), "background": flag(&s["background"]), "language": language, "speechEngine": engine
@@ -149,14 +166,9 @@ fn warner(app: &AppHandle, model: &Path) -> crate::speech::Warn {
     })
 }
 
-fn large_model(toolbox: &Toolbox) -> PathBuf {
-    toolbox.paths.models.join("ggml-large-v3-q5_0.bin")
-}
-
-/// Best accuracy: finished lines go through Large v3 while the live model keeps drafting.
+/// Finished lines go through their own model (often Large v3) while the live model keeps drafting.
 fn accurate(toolbox: &Toolbox) -> bool {
-    let large = large_model(toolbox);
-    toolbox.setting("accuracy").as_bool().unwrap_or(false) && Path::new(toolbox.setting("model").as_str().unwrap_or_default()) != large && large.exists()
+    toolbox.final_model().is_some()
 }
 
 enum Pick {
@@ -245,7 +257,7 @@ async fn device_test(app: &AppHandle, toolbox: &Arc<Toolbox>) -> Result<Value, S
     let (options, device) = {
         let inventory = toolbox.inventory.lock().unwrap();
         let inventory = inventory.as_ref().expect("checked above");
-        let processor = crate::speech::Processor::new(&settings, inventory, "no", &toolbox.paths.encoder_cache);
+        let processor = crate::speech::Processor::new(&settings, inventory, "no", &toolbox.paths.encoder_cache, None);
         let model = PathBuf::from(settings.get("model").and_then(Value::as_str).unwrap_or_default());
         let device = crate::compute::describe(&settings, inventory)["current"]["name"].clone();
         (processor.test_options(&model), device)
@@ -314,7 +326,7 @@ async fn speech(app: &AppHandle, toolbox: Arc<Toolbox>, args: &[Value]) -> Resul
         let language = if practice { "no".to_string() } else { settings.get("language").and_then(Value::as_str).unwrap_or("auto").to_string() };
         let mut processor = {
             let inventory = toolbox.inventory.lock().unwrap();
-            crate::speech::Processor::new(&settings, inventory.as_ref().expect("discovered"), &language, &toolbox.paths.encoder_cache)
+            crate::speech::Processor::new(&settings, inventory.as_ref().expect("discovered"), &language, &toolbox.paths.encoder_cache, toolbox.final_model())
         };
         processor.set_prompt(&toolbox.prompt_text());
         // A call transcribed outside needs no model here; one that is here starts if it has to.
@@ -376,11 +388,11 @@ async fn speech(app: &AppHandle, toolbox: Arc<Toolbox>, args: &[Value]) -> Resul
         let text = result.ok().and_then(Result::ok).unwrap_or_default();
         return Ok(json!(if speech.cancel_draft.load(Ordering::SeqCst) { String::new() } else { text }));
     }
-    if accurate(&toolbox) {
-        match run(large_model(&toolbox), warner(app, &model)).await? {
+    if let Some(finished) = toolbox.final_model() {
+        match run(finished, warner(app, &model)).await? {
             Ok(text) => return Ok(json!(text)),
             Err(_) => {
-                crate::applog::notify(app, "speechWarning", "Large v3 failed. Using the live model for this phrase.");
+                crate::applog::notify(app, "speechWarning", "The finished-lines model failed. Using the live model for this phrase.");
             }
         }
     }
@@ -482,7 +494,7 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
         "state" => Ok(toolbox.state()),
         "settings" => {
             let changes = settings_changes(&toolbox, &arg(&args, 0))?;
-            let updated = toolbox.update(changes);
+            let updated = toolbox.update(crate::tuning::with_automatic(&toolbox, changes));
             crate::sync_login_item(&app);
             updated?;
             crate::quick::register(&app, &toolbox);
@@ -673,6 +685,12 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
             configure_link(&toolbox).await;
             Ok(toolbox.state())
         }
+        // Connects again so HelpDesk says afresh what it allows (Speech settings, Check again).
+        "helpdeskRefresh" => {
+            let status = toolbox.link.reconnect().await;
+            *toolbox.link_status.lock().unwrap() = status;
+            Ok(toolbox.link_json())
+        }
         "helpdeskTest" => {
             let helpdesk = toolbox.helpdesk();
             let get = |key: &str| helpdesk.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
@@ -790,14 +808,13 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
         }
         "model" => {
             let Some(file) = pick(&app, Pick::Model).await else { return Ok(toolbox.state()) };
-            toolbox.update(Map::from_iter([("model".to_string(), json!(file.display().to_string()))]))
+            toolbox.update(Map::from_iter([("model".to_string(), json!(file.display().to_string())), ("liveAuto".to_string(), json!(false))]))
         }
         "download" => {
             if !toolbox.active.lock().unwrap().is_empty() {
                 return Err("Finish the current session first.".into());
             }
             let id = text(&arg(&args, 0), 40);
-            let accuracy = flag(&arg(&args, 1));
             let cancel = Arc::new(AtomicBool::new(false));
             {
                 let mut downloading = toolbox.downloading.lock().unwrap();
@@ -811,8 +828,13 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
                 let _ = shown.emit("progress", percent);
             };
             if id == "npu" {
-                // The NPU encoder for the chosen model, beside it.
-                let model = PathBuf::from(toolbox.setting("model").as_str().unwrap_or_default());
+                // The NPU encoder for a downloaded model, by id, or for the live model, beside it.
+                let wanted = text(&arg(&args, 1), 40);
+                let model = if crate::models::MODELS.iter().any(|(m, ..)| *m == wanted) {
+                    crate::models::model_file(&toolbox.paths.models, &wanted)
+                } else {
+                    PathBuf::from(toolbox.setting("model").as_str().unwrap_or_default())
+                };
                 let base = std::env::var("TOOLBOX_ENCODER_BASE").unwrap_or_else(|_| crate::models::ENCODER_BASE.to_string());
                 let result = crate::models::download_encoder(&model, &base, &progress, cancel).await;
                 toolbox.downloading.lock().unwrap().take();
@@ -823,15 +845,15 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
             let result = crate::models::download(&toolbox.paths.models, &id, &base, &progress, cancel).await;
             toolbox.downloading.lock().unwrap().take();
             let model = result?;
-            let large = crate::models::model_file(&toolbox.paths.models, crate::models::LARGE);
-            let change = if id == "speaker" {
-                ("speakers", json!(true))
-            } else if accuracy && model == large {
-                ("accuracy", json!(true))
-            } else {
-                ("model", json!(model.display().to_string()))
-            };
-            toolbox.update(Map::from_iter([(change.0.to_string(), change.1)]))
+            // The first model becomes the live one; later ones wait to be chosen or tested.
+            let first = toolbox.setting("model").as_str().is_none_or(|m| !Path::new(m).is_file());
+            let mut changes = Map::new();
+            if id == "speaker" {
+                changes.insert("speakers".into(), json!(true));
+            } else if first {
+                changes.insert("model".into(), json!(model.display().to_string()));
+            }
+            toolbox.update(changes)
         }
         "cancelDownload" => {
             if let Some(cancel) = toolbox.downloading.lock().unwrap().as_ref() {
@@ -855,7 +877,10 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
             if files.contains(&current) {
                 changes.insert("model".into(), json!(""));
             }
-            toolbox.update(changes)
+            if toolbox.setting("finalModel").as_str().is_some_and(|m| files.contains(&PathBuf::from(m))) {
+                changes.insert("finalModel".into(), json!(""));
+            }
+            toolbox.update(crate::tuning::with_automatic(&toolbox, changes))
         }
         "forgetModel" => {
             let id = text(&arg(&args, 0), 40);
@@ -879,12 +904,17 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
             if toolbox.setting("model").as_str() == Some(&*file.display().to_string()) {
                 changes.insert("model".into(), json!(""));
             }
+            if toolbox.setting("finalModel").as_str() == Some(&*file.display().to_string()) {
+                changes.insert("finalModel".into(), json!(""));
+            }
             if id == crate::models::LARGE {
                 changes.insert("accuracy".into(), json!(false));
             }
-            toolbox.update(changes)
+            toolbox.update(crate::tuning::with_automatic(&toolbox, changes))
         }
         "testDevice" => device_test(&app, &toolbox).await,
+        // Every downloaded model on every device, timed; Automatic uses the picks.
+        "benchmark" => crate::tuning::run(&app, &toolbox, sample(&app, "audio/01-regning.wav")?).await,
         "cancelDeviceTest" => {
             if let Some(cancel) = toolbox.tester.lock().unwrap().as_ref() {
                 cancel.store(true, Ordering::SeqCst);

@@ -23,8 +23,35 @@ window.addEventListener('DOMContentLoaded', () => (async () => {
   const test = await api.testDevice()
   if (!(test.seconds > 0) || !test.text.trim()) throw Error('Device test failed')
   await report('DEVICE TEST ' + test.device + ' ' + test.seconds.toFixed(1) + ' s', false)
+  // The settings test, from its button: every model on every device, then the automatic picks.
+  await refreshDevices()
+  let running = 0
+  api.benchmarkProgressEvent(() => running++)
+  await $('testDevice').onclick()
+  const timed = data.settings.benchmarks?.results || []
+  const cells = $('testTable').querySelectorAll('td').length
+  if (!running || !timed.some(r => r.speed > 0) || cells !== timed.length) throw Error('Model test failed: ' + JSON.stringify(timed))
+  if (!data.settings.liveAuto || $('liveModel').value !== 'auto' || !data.settings.model) throw Error('The model is not chosen automatically')
+  await report('MODEL TEST ' + timed.length + ' timed, live ' + $('liveModel').selectedOptions[0].text + ' | ' + $('computeDevice').selectedOptions[0].text +
+    ' | finished ' + $('finalModel').selectedOptions[0].text, false)
+  const second = data.models.find(m => m.id === 'base' && m.cached)
+  if (second) {
+    // Chosen by hand: one model for the live text, another for the finished sentences.
+    $('liveModel').value = data.models.find(m => m.id === 'tiny').path
+    await $('liveModel').onchange()
+    $('finalModel').value = second.path
+    await $('finalModel').onchange()
+    if (data.settings.liveAuto || data.settings.finalAuto || data.final.model !== second.path || !data.accurate) throw Error('The models were not saved')
+    await report('MODELS live ' + modelName(data.settings.model) + ', finished ' + modelName(data.final.model), false)
+  }
   for (let i = 0; data.helpdesk?.enabled && linkStatus.state !== 'connected' && i < 100; i++)
     await new Promise(resolve => setTimeout(resolve, 100))
+  if (data.helpdesk?.enabled) {
+    // Check again: a new connection reads what HelpDesk allows afresh.
+    await $('engineRefresh').onclick()
+    for (let i = 0; linkStatus.state !== 'connected' && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 100))
+    await report('REFRESHED ' + linkStatus.state, false)
+  }
   $('speechMic').checked = true
   $('speechComputer').checked = true
   if (window.__callTestEngine) {

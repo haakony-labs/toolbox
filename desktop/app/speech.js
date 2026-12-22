@@ -234,7 +234,7 @@ async function listen() {
         for (const { side, line } of liveText) helpdeskDraft(side, line, n)
       } finally { drafting = false }
     }
-    // With Best accuracy the live model gives the whole sentence at once while Large v3 corrects it.
+    // With a model for finished lines, the live model gives the whole sentence at once while that one corrects it.
     async function quick(samples, n) {
       const lines = rows(await recognize(samples, 'quick'))
       if (n <= finalized || !lines.length) return

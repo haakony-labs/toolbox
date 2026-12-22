@@ -107,6 +107,7 @@ pub fn load_settings(saved: &Value, wayland: bool, max_threads: usize) -> Map<St
         "paths": {}, "cursor": true, "center": false, "minimized": true, "history": false, "keepImages": true,
         "keepFiles": true, "keys": defaults, "fps": 30, "login": false, "paste": false, "computeDevice": "auto",
         "cpuThreads": 0, "drafts": true, "speakers": false, "accuracy": false, "saveSound": false, "autoSave": false,
+        "finalModel": "", "finalDevice": "auto", "liveAuto": false, "finalAuto": false, "benchmarks": null,
         "autoMp4": false, "saveLive": false, "microphone": "", "output": "", "capacity": 10, "background": false,
         "shortcuts": false, "language": "auto", "model": "", "folder": "", "splitAfter": 60, "phone": null,
         "speechEngine": "local", "helpdesk": { "enabled": false, "url": "", "agent": "", "name": "" }
@@ -118,6 +119,12 @@ pub fn load_settings(saved: &Value, wayland: bool, max_threads: usize) -> Map<St
                 *value = found.clone();
             }
         }
+    }
+    // A new profile starts on Automatic; one with a chosen model keeps it until told otherwise.
+    if saved.get("liveAuto").is_none() {
+        let fresh = settings["model"] == "";
+        settings.insert("liveAuto".into(), json!(fresh));
+        settings.insert("finalAuto".into(), json!(fresh));
     }
     let (device, threads) = crate::compute::preferences(settings, max_threads);
     settings.insert("computeDevice".into(), json!(device));
@@ -198,6 +205,22 @@ impl Toolbox {
         status
     }
 
+    /// The model for finished lines, when it is on, exists and differs from the live model.
+    /// Profiles from before 0.18 kept this as "Best accuracy" (Large v3).
+    pub fn final_model(&self) -> Option<PathBuf> {
+        let settings = self.settings();
+        let text = |key: &str| settings.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+        let chosen = text("finalModel");
+        let model = if !chosen.is_empty() {
+            PathBuf::from(chosen)
+        } else if settings.get("accuracy").and_then(Value::as_bool).unwrap_or(false) {
+            crate::models::model_file(&self.paths.models, crate::models::LARGE)
+        } else {
+            return None;
+        };
+        (model.is_file() && model != Path::new(&text("model"))).then_some(model)
+    }
+
     pub fn state(&self) -> Value {
         let settings = self.settings();
         let tree = self.tree.lock().unwrap();
@@ -214,17 +237,24 @@ impl Toolbox {
             helpdesk_link::check_url(&url).map(|c| c.warning).unwrap_or_default()
         };
         hd.insert("warning".into(), json!(warning));
-        let model = settings.get("model").and_then(Value::as_str).unwrap_or_default();
-        let large = self.paths.models.join("ggml-large-v3-q5_0.bin");
-        let accurate = settings.get("accuracy").and_then(Value::as_bool).unwrap_or(false)
-            && Path::new(model) != large
-            && large.exists();
-        let compute = self.inventory.lock().unwrap().as_ref().map(|inventory| crate::compute::describe(&settings, inventory));
+        let final_model = self.final_model();
+        let accurate = final_model.is_some();
+        let (compute, compute_final, recommended) = {
+            let inventory = self.inventory.lock().unwrap();
+            let describe = |s: &Map<String, Value>| inventory.as_ref().map(|inventory| crate::compute::describe(s, inventory));
+            let final_settings = crate::speech::final_settings(&settings, final_model.as_deref().unwrap_or(Path::new("")));
+            (describe(&settings), describe(&final_settings), crate::tuning::picks(&settings, inventory.as_ref()))
+        };
         json!({
             "mac": self.mac,
             "wayland": self.wayland,
             "accurate": accurate,
             "compute": compute,
+            // What the last test suggests, and the speeds it asks for.
+            "recommended": recommended,
+            "speeds": { "live": crate::tuning::LIVE_SPEED, "final": crate::tuning::FINAL_SPEED },
+            // The finished-lines model and where it runs (Speech settings, Finished lines).
+            "final": { "model": final_model.map(|m| m.display().to_string()).unwrap_or_default(), "compute": compute_final },
             "portal": if self.wayland { self.portal.status() } else { Value::Null },
             "speakerReady": self.paths.models.join("campplus.onnx").exists(),
             "settings": settings,
@@ -237,9 +267,12 @@ impl Toolbox {
             "helpdesk": hd,
             "defaults": keys(self.wayland),
             "version": VERSION,
-            "models": crate::models::MODELS.iter().map(|(id, size, _)| json!({
-                "id": id, "size": size, "cached": self.paths.models.join(format!("ggml-{id}.bin")).exists()
-            })).collect::<Vec<_>>(),
+            "models": crate::models::MODELS.iter().map(|(id, size, _)| {
+                let file = self.paths.models.join(format!("ggml-{id}.bin"));
+                // Bytes of NPU files this model still needs, 0 when it has them or none exist.
+                let npu = crate::models::encoder_source(&file).filter(|_| crate::compute::encoder_for(&file).is_err()).map_or(0, |e| e.bytes());
+                json!({ "id": id, "size": size, "cached": file.exists(), "path": file.display().to_string(), "npuBytes": npu })
+            }).collect::<Vec<_>>(),
         })
     }
 

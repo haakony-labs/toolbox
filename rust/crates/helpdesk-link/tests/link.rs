@@ -460,3 +460,17 @@ fn welcome_says_where_audio_may_be_transcribed() {
     assert_eq!(sim.link.status().state, State::Connected, "a broken offer never breaks the link");
     assert_eq!(sim.link.status().speech, None);
 }
+
+#[test]
+fn reconnect_reads_the_welcome_again_and_resumes_the_call() {
+    let mut sim = Sim::connected();
+    let call = sim.start();
+    sim.line("u1", "caller", "Person 1", 0.0, 1.0, "En");
+    sim.link.reconnect();
+    sim.pump();
+    assert_eq!(sim.link.status().state, State::Connected);
+    assert_eq!(sim.of("hello").len(), 2);
+    assert_eq!(sim.of("hello")[1]["resume"]["call"], json!(call));
+    sim.line("u2", "agent", "Me", 1.0, 2.0, "To");
+    assert_eq!(sim.link.status().pending, 0);
+}

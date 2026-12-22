@@ -332,6 +332,20 @@ impl Link {
         Ok(self.status())
     }
 
+    /// Connects again now, so HelpDesk's welcome (and what it allows, such as transcription) is
+    /// read afresh. Calls resume on the new connection as after any dropped one.
+    pub fn reconnect(&mut self) -> Status {
+        if self.config.enabled && !self.config.url.is_empty() && !self.config.token.is_empty() {
+            self.speech = None;
+            self.disconnect();
+            self.auth_failed = false;
+            self.attempt = 0;
+            self.connect();
+            self.changed();
+        }
+        self.status()
+    }
+
     /// The socket for `conn` is open: say hello, resuming after the last ack.
     pub fn opened(&mut self, conn: u64) {
         if self.socket != Some(Socket::Opening(conn)) {

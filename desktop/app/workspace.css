@@ -202,7 +202,19 @@ main:has(#transcripts:not([hidden])) { padding:24px clamp(18px,2.4vw,40px) }
 }
 
 #hardware .row > span:not(.badge) { min-width:0; flex:1; overflow-wrap:anywhere }
-#hardware #computeDevice { width:48%; max-width:48%; text-overflow:ellipsis }
+#hardware .choice > select[id] { flex:none; width:200px; max-width:none; text-overflow:ellipsis }
+#testTable { width:100%; border-collapse:collapse; font-size:13px }
+#testTable :is(th,td) { padding:9px 18px; text-align:left; vertical-align:top; font-weight:500; overflow-wrap:break-word }
+#testTable tr { border-top:1px solid var(--line) }
+#testTable tr:first-child th { color:var(--muted); font-size:12.5px }
+#testTable small { display:block; max-width:26ch; font-weight:450; color:var(--muted) }
+#testTable b { display:block; width:fit-content; white-space:nowrap; margin-top:5px; padding:2px 8px; border-radius:20px; font-size:11.5px; font-weight:550; color:var(--accent); background:var(--hover) }
+#testTable td.live { color:var(--accent) }
+#testTable td:is(.slow,.none) { color:var(--muted) }
+#testTable button { padding:5px 10px; font-size:12px; color:var(--accent) }
+#hardware #testInfo { margin:0; padding:10px 18px; max-width:none; border-top:1px solid var(--line) }
+#hardware #testInfo + .row { border-top:1px solid var(--line) }
+#hardware #usePicks { flex-shrink:0 }
 #hardware #cpuThreads { width:200px }
 #hardware #npuDetail { flex:1; max-width:none; overflow-wrap:anywhere }
 #hardware #npuStatus { flex:none; white-space:nowrap }
@@ -210,8 +222,11 @@ main:has(#transcripts:not([hidden])) { padding:24px clamp(18px,2.4vw,40px) }
 #hardware #testResult small { max-width:none }
 #speechPage #scanDevices { padding:5px 10px; font-size:12px; color:var(--accent) }
 @media (max-width:900px) {
-  #hardware #computeDevice { width:100%; max-width:none }
-  #hardware label:first-child span { flex-basis:100% }
+  #hardware .choice { flex-wrap:wrap }
+  #hardware .choice > select[id] { flex:1 }
+  #hardware .choice > span:not(.badge) { flex-basis:100% }
+  #testTable :is(th,td) { padding:9px 8px }
+  #testTable :is(th,td):first-child { padding-left:18px }
 }
 #hardware #npuStatus.unavailable { background:var(--subtle); color:var(--muted) }
 .linkChip { flex:none; font-size:12px; font-weight:550; padding:4px 10px; border-radius:20px; background:var(--subtle); color:var(--muted); border:1px solid var(--line); white-space:nowrap }
