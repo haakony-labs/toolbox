@@ -41,7 +41,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDIyNjZCQzU0RTBBNTYwQUQKUldTdFlLWGdWTHhtSW9CYk1MaGRUemVsNU5pYkt6SWY3N1dTV3FENTJmbWdPeTEvV2tsdHYvRS8K",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEEzQjUyNzMxQTEzRUE1RDUKUldUVnBUNmhNU2Uxb3drYTg5b3hrczEyaG1RT0QxRER6TmVWQU90UjRLM3RFNTBnN3Q5bkl6aUEK",
       "endpoints": [
         "https://github.com/haakony-labs/toolbox/releases/download/rust-updates/latest.json"
       ],

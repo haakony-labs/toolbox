@@ -255,6 +255,8 @@ pub fn register(app: &AppHandle, toolbox: &Toolbox) -> Vec<String> {
     let _ = shortcuts.unregister_all();
     let mut bound = toolbox.bound.lock().unwrap();
     bound.clear();
+    let mut unavailable = toolbox.unavailable.lock().unwrap();
+    unavailable.clear();
     let settings = toolbox.settings();
     if !settings.get("shortcuts").and_then(Value::as_bool).unwrap_or(false) || toolbox.testing {
         return Vec::new();
@@ -268,7 +270,8 @@ pub fn register(app: &AppHandle, toolbox: &Toolbox) -> Vec<String> {
             continue;
         }
         let Ok(shortcut) = key.parse::<Shortcut>() else {
-            eprintln!("Shortcut {key} for {action} is not supported here.");
+            crate::applog::write(&format!("Shortcut {key} for {action} is not supported here."));
+            unavailable.insert(action, json!("Not supported here"));
             continue;
         };
         match shortcuts.register(shortcut) {
@@ -276,7 +279,11 @@ pub fn register(app: &AppHandle, toolbox: &Toolbox) -> Vec<String> {
                 bound.insert(shortcut.id(), action.clone());
                 actions.push(action);
             }
-            Err(error) => eprintln!("Shortcut {key} for {action} could not be registered: {error}"),
+            Err(error) => {
+                // Usually another app (or another copy of Toolbox) holds the same keys.
+                crate::applog::write(&format!("Shortcut {key} for {action} could not be registered: {error}"));
+                unavailable.insert(action, json!("In use by another app"));
+            }
         }
     }
     actions

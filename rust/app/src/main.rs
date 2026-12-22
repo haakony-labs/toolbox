@@ -292,6 +292,7 @@ fn main() {
                 clips: Default::default(),
                 quick: Default::default(),
                 bound: Default::default(),
+                unavailable: Default::default(),
                 testing: smoke || call_test,
                 downloading: Mutex::new(None),
                 tester: Mutex::new(None),

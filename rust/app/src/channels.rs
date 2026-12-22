@@ -14,7 +14,7 @@ pub const CALLS: &[&str] = &[
 
 /// Calls only the Tauri build has: sound is captured in Rust instead of the web view.
 pub const NATIVE_CALLS: &[&str] = &[
-    "audioDevices", "listenStart", "listenFlush", "listenRecord", "screenSources", "snip",
+    "audioDevices", "listenStart", "listenFlush", "listenRecord", "screenSources", "snip", "pauseShortcuts",
     "startRecording", "pauseRecording", "stopRecording",
 ];
 

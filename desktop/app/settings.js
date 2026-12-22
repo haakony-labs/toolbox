@@ -56,8 +56,15 @@ function renderKeys() {
     const control = button(display, () => {
       binding = name
       control.textContent = 'Press shortcut…'
+      control.focus()  // WebKit doesn't focus a clicked button, so its keys would go elsewhere.
+      // The current shortcuts would otherwise swallow their own keys before this sees them.
+      api.pauseShortcuts?.(true)
     })
-    control.onblur = () => { binding = null; control.textContent = display }
+    control.onblur = () => {
+      if (binding) api.pauseShortcuts?.(false)
+      binding = null
+      control.textContent = display
+    }
     control.onkeydown = event => {
       if (!binding || event.key === 'Tab') return
       event.preventDefault()
@@ -78,7 +85,8 @@ function renderKeys() {
       data.settings.enabled[name] = toggle.checked
       saveSettings()
     }
-    row.append(toggle, description(keyNames[name], toggle.checked && data.settings.shortcuts && !data.shortcuts.includes(name) ? 'Unavailable' : ''), control)
+    row.append(toggle, description(keyNames[name], toggle.checked && data.settings.shortcuts && !data.shortcuts.includes(name) ?
+      (data.unavailable?.[name] ? 'Unavailable: ' + data.unavailable[name].toLowerCase() : 'Unavailable') : ''), control)
     $('keys').append(row)
   }
 }

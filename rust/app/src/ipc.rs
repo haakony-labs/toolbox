@@ -945,6 +945,16 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
         }
         "audioDevices" => blocking(crate::call::devices).await?,
         "screenSources" => blocking(crate::capture::sources).await?,
+        // While the settings page records a new shortcut, so the current ones reach it as keys.
+        "pauseShortcuts" => {
+            if flag(&arg(&args, 0)) {
+                use tauri_plugin_global_shortcut::GlobalShortcutExt;
+                let _ = app.global_shortcut().unregister_all();
+            } else {
+                crate::quick::register(&app, &toolbox);
+            }
+            Ok(Value::Null)
+        }
         "snip" => crate::snip::choose(&app, &text(&arg(&args, 0), 20)).await,
         "startRecording" => {
             if toolbox.recording.lock().unwrap().is_some() {

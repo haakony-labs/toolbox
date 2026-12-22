@@ -43,6 +43,8 @@ pub struct Toolbox {
     pub quick: crate::quick::Quick,
     /// Registered global shortcuts: shortcut id to action.
     pub bound: Mutex<std::collections::HashMap<u32, String>>,
+    /// Why an enabled shortcut could not be registered, by action (for the settings page).
+    pub unavailable: Mutex<Map<String, Value>>,
     /// Smoke and call tests: no global shortcuts.
     pub testing: bool,
     /// Set while a model downloads; storing true cancels it.
@@ -216,8 +218,8 @@ impl Toolbox {
             "portal": if self.wayland { self.portal.status() } else { Value::Null },
             "speakerReady": self.paths.models.join("campplus.onnx").exists(),
             "settings": settings,
-            // Global shortcuts come with the shortcuts port; none are registered yet.
             "shortcuts": self.bound.lock().unwrap().values().cloned().collect::<Vec<_>>(),
+            "unavailable": self.unavailable.lock().unwrap().clone(),
             "folders": snippets::list_folders(&tree),
             "snippets": snippets::list_snippets(&tree),
             "root": self.library().root().display().to_string(),

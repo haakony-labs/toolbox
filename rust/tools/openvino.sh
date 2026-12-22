@@ -14,7 +14,8 @@ case "$(rustc -vV | sed -n 's/^host: //p')" in
 esac
 dir=$PWD/target/openvino-$openvino
 command -v cygpath >/dev/null && dir=$(cygpath -m "$dir")  # native paths for CMake and rustc
-if [ ! -d "$dir/openvino/libs" ]; then
+# Checks for a runtime library, not just the folder: the CI cache can leave target/ pruned.
+if ! compgen -G "$dir/openvino/libs/*openvino_c*" >/dev/null; then
   py=$(command -v python3 || command -v python)
   rm -rf "$dir" && mkdir -p "$dir"
   "$py" -m pip download --quiet --dest "$dir" --no-deps --only-binary=:all: --platform "$platform" \

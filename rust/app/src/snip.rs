@@ -141,13 +141,16 @@ pub async fn choose(app: &AppHandle, purpose: &str) -> Result<Value, String> {
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
     let screens = tauri::async_runtime::spawn_blocking(freeze).await.map_err(|e| e.to_string())??;
-    let monitors = xcap::Monitor::all().map_err(|e| e.to_string())?;
     let (sender, receiver) = oneshot::channel();
     *snip.0.lock().unwrap() = Session { purpose: purpose.into(), screens, done: Some(sender), chosen: None };
-    for (index, screen) in snip.0.lock().unwrap().screens.iter().enumerate() {
-        let id = screen.source.trim_start_matches("screen:").parse::<u32>().ok();
-        if let Some(monitor) = monitors.iter().find(|m| m.id().ok() == id) {
-            overlay(app, index, monitor)?;
+    {
+        // Monitors hold OS handles that can't cross the await below (not Send on Windows).
+        let monitors = xcap::Monitor::all().map_err(|e| e.to_string())?;
+        for (index, screen) in snip.0.lock().unwrap().screens.iter().enumerate() {
+            let id = screen.source.trim_start_matches("screen:").parse::<u32>().ok();
+            if let Some(monitor) = monitors.iter().find(|m| m.id().ok() == id) {
+                overlay(app, index, monitor)?;
+            }
         }
     }
     let chosen = receiver.await.unwrap_or(None);

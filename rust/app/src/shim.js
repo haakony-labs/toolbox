@@ -21,7 +21,7 @@
     'portalNotice', 'preferences', 'helpdesk', 'helpdeskPairing'
   ]
   // Only in this build: sound is captured in Rust and phrases arrive by reference.
-  const native = ['audioDevices', 'listenStart', 'listenFlush', 'listenRecord', 'screenSources', 'grabScreen', 'snip', 'snipImage',
+  const native = ['audioDevices', 'listenStart', 'listenFlush', 'listenRecord', 'screenSources', 'grabScreen', 'snip', 'snipImage', 'pauseShortcuts',
     'startRecording', 'pauseRecording', 'stopRecording']
   // These answer with bytes; readImage gives a Uint8Array as Electron's Buffer did.
   const bytes = { practiceAudio: buffer => buffer, sampleAudio: buffer => buffer, readImage: buffer => new Uint8Array(buffer), grabScreen: buffer => new Uint8Array(buffer), snipImage: buffer => new Uint8Array(buffer) }
