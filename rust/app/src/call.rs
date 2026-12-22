@@ -17,8 +17,11 @@ use toolbox_audio::{Aligner, Phrase, PhraseChunker, QUANTUM};
 
 use crate::library::Library;
 
-/// Phrases kept for `speech` and `identify` to look up. The screens stop at 12 waiting phrases.
-const KEEP: usize = 48;
+/// Finished phrases, and as many drafts, kept for `speech` and `identify` to look up. The screens
+/// stop at 12 waiting phrases.
+const KEEP: usize = 24;
+/// How often the phrase so far goes to the live text.
+const DRAFT_EVERY: usize = RATE as usize / 2;
 /// Sound can wait this long on its way here (see Aligner), so what is held back reaches past it.
 const DELAY: u64 = RATE as u64 / 2;
 
@@ -26,6 +29,7 @@ struct Kept {
     id: u64,
     /// The phrase's first sample, the same for its drafts and its end.
     start: u64,
+    draft: bool,
     samples: Vec<Vec<f32>>,
 }
 
@@ -59,12 +63,15 @@ impl Phrases {
         self.held = if self.heard == 0 { 0 } else { self.heard + DELAY };
     }
 
-    fn add(&mut self, start: u64, samples: Vec<Vec<f32>>) -> u64 {
+    fn add(&mut self, start: u64, draft: bool, samples: Vec<Vec<f32>>) -> u64 {
         let id = self.next;
         self.next += 1;
-        self.kept.push_back(Kept { id, start, samples });
-        while self.kept.len() > KEEP {
-            self.kept.pop_front();
+        self.kept.push_back(Kept { id, start, draft, samples });
+        // Counted apart: drafts are many, and must not push out a phrase that waits for its turn.
+        if self.kept.iter().filter(|k| k.draft == draft).count() > KEEP
+            && let Some(oldest) = self.kept.iter().position(|k| k.draft == draft)
+        {
+            self.kept.remove(oldest);
         }
         id
     }
@@ -153,10 +160,10 @@ fn run(
 ) {
     // A device that stalls for half a second counts as missing until it catches up.
     let mut aligner = Aligner::new(count, RATE as usize / 2);
-    let mut chunker = PhraseChunker::new(count, RATE as usize, drafts);
+    let mut chunker = PhraseChunker::new(count, RATE as usize, drafts).drafts_every(DRAFT_EVERY);
     let silence = [0f32; QUANTUM];
     let emit = |phrase: Phrase| {
-        let id = phrases.lock().unwrap().add(phrase.start, phrase.samples.clone());
+        let id = phrases.lock().unwrap().add(phrase.start, phrase.draft, phrase.samples.clone());
         let _ = app.emit("phrase", describe(&phrase, id));
     };
     // Call audio is written while the library has a recording open (Save audio is on).
@@ -335,19 +342,19 @@ mod tests {
         phrases.hold_back();
         let two = || vec![vec![0.0; 4], vec![0.0; 4], vec![0.0; 4]];
         // Opened before the first sound: everything goes.
-        let first = phrases.add(0, two());
+        let first = phrases.add(0, false, two());
         assert_eq!(phrases.place(first, 0), Some((Side::Agent, 0)));
         assert_eq!(phrases.place(first, 2), None, "an unknown input stays here");
         // A meeting became a phone call four seconds in: the phrase under way stays here.
         phrases.heard = 64_000;
         phrases.hold_back();
-        let (under_way, queued, next) = (phrases.add(51_200, two()), phrases.add(70_400, two()), phrases.add(72_064, two()));
+        let (under_way, queued, next) = (phrases.add(51_200, false, two()), phrases.add(70_400, false, two()), phrases.add(72_064, false, two()));
         assert_eq!(phrases.place(under_way, 1), None);
         assert_eq!(phrases.place(queued, 1), None);
         assert_eq!(phrases.place(next, 1), Some((Side::Caller, 563)));
         // The next session counts from zero.
         phrases.begin(&["Them".into()]);
-        let id = phrases.add(1280, vec![vec![0.0; 4]]);
+        let id = phrases.add(1280, false, vec![vec![0.0; 4]]);
         assert_eq!(phrases.place(id, 0), Some((Side::Caller, 10)));
         assert_eq!(phrases.place(next, 0), None);
     }

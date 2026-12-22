@@ -118,7 +118,7 @@ callAudio.onseeked = () => {
   else followPlayback(true, true)
 }
 function atEnd(node) { return node.scrollTop + node.clientHeight >= node.scrollHeight - 24 }
-timeline.onscroll = () => { if (!timeline.hidden) $('latest').hidden = !atEnd(timeline) }
+timeline.onscroll = () => { if (!timeline.hidden) $('latest').hidden = atEnd(timeline) }
 
 function speakerLine(line, colors) {
   const { name, text, time, seconds } = turn(line)
@@ -156,6 +156,27 @@ function speakerLine(line, colors) {
   row.append(avatar, body)
   return row
 }
+// Live text: the sentences not finished yet, as turns after the finished ones. While the
+// transcript is open for editing they are in the line below it instead.
+const liveTurns = element('div', '', 'liveTurns')
+liveTurns.setAttribute('aria-live', 'off')
+function showLive(rows) {
+  $('draft').textContent = rows.map(({ name, line }) => name + ' · ' + line).join('\n')
+  const follow = atEnd(timeline)
+  const names = [...new Set(Array.from(timeline.querySelectorAll('.speakerName'), node => node.dataset.name))]
+  liveTurns.replaceChildren(...rows.map(({ name, line }) => {
+    if (!names.includes(name)) names.push(name)
+    const row = element('div', '', 'turn live tint' + (names.indexOf(name) % 4))
+    const head = element('div', '', 'turnHead')
+    head.append(element('span', name, 'liveName'), element('span', 'Live', 'stamp'))
+    const body = element('div', '', 'utterance')
+    body.append(head, element('div', line))
+    row.append(element('span', name.charAt(0).toLocaleUpperCase(), 'avatar'), body)
+    return row
+  }))
+  if (follow) timeline.scrollTop = timeline.scrollHeight
+  if (!timeline.hidden) $('latest').hidden = atEnd(timeline)
+}
 function renderConversation() {
   const value = displayedText()
   const editing = !$('text').hidden
@@ -175,7 +196,7 @@ function renderConversation() {
       if (!colors.has(speaker.dataset.name)) colors.set(speaker.dataset.name,colors.size)
     }
     const lines = (append ? value.slice(renderedText.length) : value).split('\n').filter(Boolean)
-    timeline.append(...lines.map(line => speakerLine(line, colors)))
+    timeline.append(...lines.map(line => speakerLine(line, colors)), liveTurns)
     renderedText = value
     if (follow && (liveSession || importing || (bundledTranscript && followDemo)))
       timeline.scrollTop = timeline.scrollHeight

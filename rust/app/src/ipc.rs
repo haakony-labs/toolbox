@@ -308,6 +308,10 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
 
 fn end_processor(toolbox: &Toolbox) {
     toolbox.speech.cancel_draft.store(true, Ordering::SeqCst);
+    let model = PathBuf::from(toolbox.setting("model").as_str().unwrap_or_default());
+    if let Some(summary) = crate::speech::session_summary(&toolbox.speech, &model) {
+        crate::applog::write(&summary);
+    }
     toolbox.speech.processor.lock().unwrap().take();
 }
 
@@ -352,17 +356,22 @@ async fn speech(app: &AppHandle, toolbox: Arc<Toolbox>, args: &[Value]) -> Resul
     if toolbox.speech.processor.lock().unwrap().is_none() {
         return Err("Start transcription first.".into());
     }
-    let samples = samples_of(&toolbox, &input)?;
     let preview = arg(args, 1);
+    let quick = preview.as_str() == Some("quick");
+    let live = flag(&preview) && !quick;
+    let samples = match samples_of(&toolbox, &input) {
+        // A slow pass outlived the audio kept for it; a newer one follows.
+        Err(_) if live => return Ok(json!("")),
+        samples => samples?,
+    };
     let run = |model: PathBuf, warn: crate::speech::Warn| {
         let toolbox = toolbox.clone();
         let samples = samples.clone();
-        blocking(move || crate::speech::run(&toolbox.speech, &model, &samples, &warn))
+        blocking(move || crate::speech::run(&toolbox.speech, &model, &samples, live, &warn))
     };
     if practice {
         return run(model, warn).await?.map(Value::String);
     }
-    let quick = preview.as_str() == Some("quick");
     if quick && crate::external::is_open(&toolbox) {
         return Ok(json!(""));
     }
@@ -950,6 +959,8 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
             let which = text(&arg(&args, 0), 40);
             let dir = if which == "config" {
                 toolbox.paths.config.parent().map(Path::to_path_buf).unwrap_or_default()
+            } else if which == "log" {
+                crate::applog::path().and_then(|f| f.parent().map(Path::to_path_buf)).ok_or("There is no log in this build.")?
             } else {
                 toolbox.library().directory(&which)
             };

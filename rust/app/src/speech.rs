@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 use toolbox_speakers::model::Recognizer;
@@ -225,19 +225,67 @@ pub struct Speech {
     /// Set by cancelDraft: the draft running now returns nothing.
     pub cancel_draft: AtomicBool,
     pub drafting: AtomicBool,
+    /// How long the session's live passes and its whole phrases took, for the log.
+    pub passes: Mutex<[Passes; 2]>,
+}
+
+#[derive(Default)]
+pub struct Passes {
+    count: u32,
+    total: Duration,
+    slowest: Duration,
+}
+
+impl Passes {
+    fn add(&mut self, took: Duration) {
+        self.count += 1;
+        self.total += took;
+        self.slowest = self.slowest.max(took);
+    }
+
+    fn summary(&self) -> String {
+        if self.count == 0 {
+            return "none".into();
+        }
+        let average = self.total.as_secs_f64() / f64::from(self.count);
+        format!("{} at {average:.2} s, slowest {:.2} s", self.count, self.slowest.as_secs_f64())
+    }
+}
+
+/// One line for the log when a session ends: models, devices and speeds, never any text.
+pub fn session_summary(speech: &Speech, model: &Path) -> Option<String> {
+    let [live, whole] = std::mem::take(&mut *speech.passes.lock().unwrap());
+    if live.count + whole.count == 0 {
+        return None;
+    }
+    let processor = speech.processor.lock().unwrap();
+    let processor = processor.as_ref()?;
+    let place = |model: &Path| {
+        let device = if processor.failed.contains(model) { "a fallback device" } else { &processor.route(model).0.label };
+        format!("{} on {device}", crate::tuning::model_name(model))
+    };
+    let finished = processor.final_model.as_deref().map(|m| format!(", finished sentences {}", place(m))).unwrap_or_default();
+    Some(format!("transcribed with {}{finished}, language {}; live passes: {}; whole phrases: {}", place(model), processor.language, live.summary(), whole.summary()))
 }
 
 /// Runs one phrase, retrying once on the CPU if an accelerated worker breaks.
-pub fn run(speech: &Speech, model: &Path, samples: &[f32], warn: &Warn) -> Result<String, String> {
+/// `live` is a quick pass over a phrase that is still being spoken.
+pub fn run(speech: &Speech, model: &Path, samples: &[f32], live: bool, warn: &Warn) -> Result<String, String> {
     for _ in 0..2 {
         let worker = {
             let mut processor = speech.processor.lock().unwrap();
             let processor = processor.as_mut().ok_or("Start transcription first.")?;
             processor.worker(model, warn)?
         };
-        let result = worker.lock().unwrap().transcribe(samples);
+        let mut worker = worker.lock().unwrap();
+        let started = Instant::now();
+        let result = if live { worker.transcribe_live(samples) } else { worker.transcribe(samples) };
+        drop(worker);
         match result {
-            Ok(text) => return Ok(text),
+            Ok(text) => {
+                speech.passes.lock().unwrap()[usize::from(!live)].add(started.elapsed());
+                return Ok(text);
+            }
             Err(error) => {
                 let mut processor = speech.processor.lock().unwrap();
                 let Some(processor) = processor.as_mut() else { return Err(error.0) };

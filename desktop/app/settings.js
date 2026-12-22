@@ -97,6 +97,7 @@ function renderKeys() {
 $('resetKeys').onclick = () => saveSettings(data.defaults)
 $('model').onclick = () => applyState(api.model())
 $('config').onclick = () => api.folder('config')
+$('openLog').onclick = () => api.folder('log')
 $('changeFolder').onclick = () => applyState(api.chooseFolder('library'))
 api.preferencesEvent(state => applyState(state))
 

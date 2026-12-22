@@ -180,10 +180,19 @@ impl Worker {
 
     /// Transcribes one phrase of 16 kHz mono samples.
     pub fn transcribe(&mut self, samples: &[f32]) -> Result<String, Error> {
+        self.phrase(samples, false)
+    }
+
+    /// A quick pass over a phrase that is still being spoken, for text that is replaced soon.
+    pub fn transcribe_live(&mut self, samples: &[f32]) -> Result<String, Error> {
+        self.phrase(samples, true)
+    }
+
+    fn phrase(&mut self, samples: &[f32], live: bool) -> Result<String, Error> {
         if samples.is_empty() || samples.len() > crate::MAX_SAMPLES {
             return Err(Error("Invalid audio chunk.".into()));
         }
-        self.write(|stdin| write_phrase(stdin, samples))?;
+        self.write(|stdin| write_phrase(stdin, samples, live))?;
         self.receive("TEXT\t", PHRASE_TIMEOUT)
     }
 

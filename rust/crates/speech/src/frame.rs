@@ -3,15 +3,21 @@
 use std::io::{self, Read, Write};
 
 pub const PROMPT_MARKER: u32 = 0xFFFF_FFFF;
+/// Comes before a phrase that is still being spoken.
+pub const LIVE_MARKER: u32 = 0xFFFF_FFFE;
 /// 30 seconds at 16 kHz, Whisper's window.
 pub const MAX_SAMPLES: usize = 30 * 16_000;
 pub const MAX_PROMPT_BYTES: usize = 4096;
 
-pub fn write_phrase(out: &mut impl Write, samples: &[f32]) -> io::Result<()> {
+/// `live` asks for a quick pass over a phrase that is still being spoken.
+pub fn write_phrase(out: &mut impl Write, samples: &[f32], live: bool) -> io::Result<()> {
     if samples.is_empty() || samples.len() > MAX_SAMPLES {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "phrase must hold 1 to 480000 samples"));
     }
-    let mut buffer = Vec::with_capacity(4 + samples.len() * 4);
+    let mut buffer = Vec::with_capacity(8 + samples.len() * 4);
+    if live {
+        buffer.extend_from_slice(&LIVE_MARKER.to_le_bytes());
+    }
     buffer.extend_from_slice(&(samples.len() as u32).to_le_bytes());
     for sample in samples {
         buffer.extend_from_slice(&sample.to_le_bytes());
@@ -36,6 +42,8 @@ pub fn write_prompt(out: &mut impl Write, text: &str) -> io::Result<()> {
 #[derive(Debug, PartialEq)]
 pub enum Frame {
     Phrase(Vec<f32>),
+    /// A phrase that is still being spoken.
+    Live(Vec<f32>),
     Prompt(String),
 }
 
@@ -74,13 +82,15 @@ pub fn read_frame(input: &mut impl Read) -> Result<Frame, FrameError> {
         // speech.cpp passes the bytes through; keep any invalid UTF-8 readable rather than fail.
         return Ok(Frame::Prompt(String::from_utf8_lossy(&text).into_owned()));
     }
-    let count = count as usize;
+    let live = count == LIVE_MARKER;
+    let count = if live { read_u32(input)?.ok_or(FrameError::Invalid)? } else { count } as usize;
     if count == 0 || count > MAX_SAMPLES {
         return Err(FrameError::Invalid);
     }
     let mut bytes = vec![0u8; count * 4];
     input.read_exact(&mut bytes).map_err(|_| FrameError::Invalid)?;
-    Ok(Frame::Phrase(bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect()))
+    let samples = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+    Ok(if live { Frame::Live(samples) } else { Frame::Phrase(samples) })
 }
 
 /// Tabs and line breaks would break the line protocol.
@@ -141,11 +151,13 @@ mod tests {
     fn frames_round_trip() {
         let mut wire = Vec::new();
         write_prompt(&mut wire, "Norgespris, Elhub").unwrap();
-        write_phrase(&mut wire, &[0.25, -0.5, 1.0]).unwrap();
+        write_phrase(&mut wire, &[0.25, -0.5, 1.0], false).unwrap();
+        write_phrase(&mut wire, &[0.75], true).unwrap();
         write_prompt(&mut wire, "").unwrap();
         let mut input = &wire[..];
         assert_eq!(read_frame(&mut input), Ok(Frame::Prompt("Norgespris, Elhub".into())));
         assert_eq!(read_frame(&mut input), Ok(Frame::Phrase(vec![0.25, -0.5, 1.0])));
+        assert_eq!(read_frame(&mut input), Ok(Frame::Live(vec![0.75])));
         assert_eq!(read_frame(&mut input), Ok(Frame::Prompt(String::new())));
         assert_eq!(read_frame(&mut input), Err(FrameError::End));
     }
@@ -157,7 +169,7 @@ mod tests {
         write_prompt(&mut wire, "æ").unwrap();
         assert_eq!(wire, [0xFF, 0xFF, 0xFF, 0xFF, 2, 0, 0, 0, 0xC3, 0xA6]);
         let mut wire = Vec::new();
-        write_phrase(&mut wire, &[1.0]).unwrap();
+        write_phrase(&mut wire, &[1.0], false).unwrap();
         assert_eq!(wire, [1, 0, 0, 0, 0, 0, 0x80, 0x3F]);
     }
 
@@ -171,7 +183,7 @@ mod tests {
         let mut too_many = Vec::new();
         too_many.extend_from_slice(&(MAX_SAMPLES as u32 + 1).to_le_bytes());
         assert_eq!(read_frame(&mut &too_many[..]), Err(FrameError::Invalid));
-        assert!(write_phrase(&mut Vec::new(), &[]).is_err());
+        assert!(write_phrase(&mut Vec::new(), &[], false).is_err());
     }
 
     #[test]

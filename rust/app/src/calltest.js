@@ -79,12 +79,17 @@ window.addEventListener('DOMContentLoaded', () => (async () => {
   await listen()
   if (activity !== 'transcribe') throw Error('Transcription did not start')
   if (window.__callTestEngine) await report('ROUTE ' + $('speechInfo').textContent, false)
+  // Live text has to show while a phrase is spoken: counted here, checked in call-test.sh.
+  let liveTexts = 0
+  new MutationObserver(() => { if (/[a-zæøå]{2}/i.test(liveTurns.querySelector('.utterance > div:last-child')?.textContent || '')) liveTexts++ })
+    .observe(liveTurns, { childList: true })
   await report('LISTENING', false)
   const seconds = Number(new URLSearchParams(location.search).get('seconds')) || window.__callTestSeconds || 75
   await new Promise(resolve => setTimeout(resolve, seconds * 1000))
   if (window.__callTestEngine) await report('ROUTE ' + $('speechInfo').textContent, false)
   await stopSpeech()
   while (activity) await new Promise(resolve => setTimeout(resolve, 200))
+  await report('LIVE TEXT ' + liveTexts + ' updates', false)
   const items = await api.list()
   await report('HELPDESK ' + linkStatus.state + ' ' + (linkStatus.agent || ''), false)
   await report('TRANSCRIPT\n' + $('text').value + '\nFILES ' + items.map(i => i.name.split('.').pop()).sort().join(','), true)

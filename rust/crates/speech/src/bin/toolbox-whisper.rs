@@ -16,6 +16,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use toolbox_speech::frame::{Frame, FrameError, clean, read_frame};
 use whisper_rs_sys as sys;
 
+/// Three seconds: enough speech to trust the language Whisper hears.
+const LANGUAGE_SAMPLES: usize = 3 * 16_000;
+
 static EXPECTED: Mutex<String> = Mutex::new(String::new());
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
 static FAILED: AtomicBool = AtomicBool::new(false);
@@ -262,6 +265,24 @@ fn run() -> u8 {
     options.print_progress = false;
     options.print_timestamps = false;
     options.print_special = false;
+    // Live text is replaced within a second: one greedy pass, without the retries and the beam
+    // search that make a finished phrase better and an unfinished one several times slower.
+    let mut quick = unsafe { sys::whisper_full_default_params(sys::whisper_sampling_strategy_WHISPER_SAMPLING_GREEDY) };
+    quick.n_threads = options.n_threads;
+    quick.language = options.language;
+    quick.no_context = true;
+    quick.no_timestamps = true;
+    quick.single_segment = true;
+    quick.print_realtime = false;
+    quick.print_progress = false;
+    quick.print_timestamps = false;
+    quick.print_special = false;
+    quick.greedy.best_of = 1;
+    quick.temperature_inc = 0.0;
+    quick.suppress_nst = true;
+    // Finding the language costs as much as the transcription, and the first second of a phrase
+    // is too little to tell it from. With "auto", live text uses the one last heard.
+    let automatic = language.as_bytes() == b"auto";
 
     let stdout = io::stdout();
     if writeln!(stdout.lock(), "READY").and_then(|_| stdout.lock().flush()).is_err() {
@@ -279,11 +300,33 @@ fn run() -> u8 {
                 let next = (!text.is_empty()).then(|| CString::new(text.replace('\0', " ")).unwrap_or_default());
                 drop(std::mem::replace(&mut prompt, next));
                 options.initial_prompt = prompt.as_ref().map_or(std::ptr::null(), |p| p.as_ptr());
+                quick.initial_prompt = options.initial_prompt;
             }
-            Ok(Frame::Phrase(samples)) => {
-                let status = unsafe { sys::whisper_full(context.0, options, samples.as_ptr(), samples.len() as i32) };
+            Ok(frame @ (Frame::Phrase(_) | Frame::Live(_))) => {
+                let (samples, params) = match frame {
+                    Frame::Live(samples) => {
+                        // Stops a loop on half a word: speech has fewer than ten tokens a second.
+                        quick.max_tokens = 16 + (samples.len() / 1_600) as i32;
+                        // On the CPU the encoder takes nearly all the time, always for 30 seconds of
+                        // sound. It hears only the phrase (50 steps a second) and a margin here;
+                        // with less than half the window it starts to repeat itself.
+                        if device == "cpu" {
+                            quick.audio_ctx = (samples.len() / 320 + 368).clamp(768, 1500) as i32;
+                        }
+                        (samples, quick)
+                    }
+                    Frame::Phrase(samples) => (samples, options),
+                    Frame::Prompt(_) => unreachable!("matched above"),
+                };
+                let status = unsafe { sys::whisper_full(context.0, params, samples.as_ptr(), samples.len() as i32) };
                 if status != 0 {
                     return 7;
+                }
+                if automatic && samples.len() >= LANGUAGE_SAMPLES {
+                    let heard = unsafe { sys::whisper_lang_str(sys::whisper_full_lang_id(context.0)) };
+                    if !heard.is_null() {
+                        quick.language = heard;
+                    }
                 }
                 let mut line = String::new();
                 for segment in 0..unsafe { sys::whisper_full_n_segments(context.0) } {

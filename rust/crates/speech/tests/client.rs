@@ -34,7 +34,11 @@ fn fake_worker() {
                 writeln!(out, "TEXT\t{prompt}|{} ", samples.len()).unwrap();
                 out.flush().unwrap();
             }
-            Frame::Phrase(_) => {}
+            Frame::Live(samples) if device != "hang" => {
+                writeln!(out, "TEXT\tlive|{}", samples.len()).unwrap();
+                out.flush().unwrap();
+            }
+            Frame::Phrase(_) | Frame::Live(_) => {}
         }
     }
     std::process::exit(0);
@@ -63,6 +67,7 @@ fn start(device: &str) -> Result<Worker, toolbox_speech::Error> {
 fn phrases_and_prompts_go_through_in_order() {
     let mut worker = start("cpu").unwrap();
     assert_eq!(worker.transcribe(&[0.0; 160]).unwrap(), "|160");
+    assert_eq!(worker.transcribe_live(&[0.0; 80]).unwrap(), "live|80");
     worker.prompt("Norgespris").unwrap();
     assert_eq!(worker.transcribe(&[0.0; 16]).unwrap(), "Norgespris|16");
     let long: String = "ø".repeat(1500);

@@ -79,3 +79,13 @@ fn two_inputs_with_drafts_and_a_missing_input_split_like_the_worklet() {
 fn silence_alone_makes_no_phrase() {
     assert!(phrases(&vec![0.0; 48000], 16000).is_empty());
 }
+
+#[test]
+fn drafts_come_as_often_as_asked() {
+    let tone: Vec<f32> = (0..32_000).map(|i| (i as f32 * 0.1).sin() * 0.3).collect();
+    let mut chunker = PhraseChunker::new(1, 16_000, true).drafts_every(8_000);
+    let found: Vec<_> = tone.chunks_exact(QUANTUM).filter_map(|block| chunker.process(&[Some(block)], QUANTUM)).collect();
+    assert!(found.iter().all(|p| p.draft && p.start == 0));
+    assert!(found.iter().zip(1..).all(|(p, n)| (n * 8_000..n * 8_000 + QUANTUM).contains(&p.samples[0].len())));
+    assert_eq!(found.len(), 4);
+}

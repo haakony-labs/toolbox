@@ -2,7 +2,7 @@
 //!
 //! Audio arrives in quanta of [`QUANTUM`] samples per input, all inputs on one clock. A phrase ends
 //! at a pause of 0.55 seconds or after 8 seconds of speech; with drafts on, the phrase so far is
-//! also sent every second. A quiet or missing input must not stall the others.
+//! also sent every second, or as `drafts_every` says. A quiet or missing input must not stall the others.
 
 /// Samples per input in one step, as in a Web Audio render quantum.
 pub const QUANTUM: usize = 128;
@@ -29,6 +29,7 @@ pub struct PhraseChunker {
     silence: usize,
     elapsed: u64,
     next_draft: usize,
+    draft_every: usize,
 }
 
 impl PhraseChunker {
@@ -41,7 +42,15 @@ impl PhraseChunker {
             silence: 0,
             elapsed: 0,
             next_draft: rate,
+            draft_every: rate,
         }
+    }
+
+    /// Sends the phrase so far every `samples` instead of every second.
+    pub fn drafts_every(mut self, samples: usize) -> Self {
+        self.draft_every = samples.max(QUANTUM);
+        self.next_draft = self.draft_every;
+        self
     }
 
     pub fn inputs(&self) -> usize {
@@ -60,11 +69,11 @@ impl PhraseChunker {
             start: self.elapsed - self.used as u64,
         });
         if draft {
-            self.next_draft += self.rate;
+            self.next_draft += self.draft_every;
         } else {
             self.used = 0;
             self.silence = 0;
-            self.next_draft = self.rate;
+            self.next_draft = self.draft_every;
             self.buffers.iter_mut().for_each(Vec::clear);
         }
         phrase

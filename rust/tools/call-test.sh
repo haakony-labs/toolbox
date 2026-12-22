@@ -61,7 +61,7 @@ if [ -n "$external" ]; then
 fi
 wait $app
 [ -z "$external" ] || { echo SPEECH; cat "$work/speech.log"; }
-sed -n '/^PAIRED/p;/^ENGINE/p;/^ROUTE/p;/^DOWNLOADED/p;/^DEVICE TEST/p;/^MODEL TEST/p;/^MODELS/p;/^REFRESHED/p;/^MEETING/p;/^HELPDESK/,$p' "$work/app.log"
+sed -n '/^PAIRED/p;/^ENGINE/p;/^ROUTE/p;/^DOWNLOADED/p;/^DEVICE TEST/p;/^MODEL TEST/p;/^MODELS/p;/^REFRESHED/p;/^LIVE TEXT/p;/^MEETING/p;/^HELPDESK/,$p' "$work/app.log"
 
 python3 - "$work/app.log" "$work/helpdesk.log" ${external:+"$work/speech.log"} <<'PY'
 import json, re, sys
@@ -77,6 +77,8 @@ assert re.search(r'^DEVICE TEST CPU \d+\.\d s$', app, re.M), 'device test failed
 assert re.search(r'^MODEL TEST \d+ timed, live Automatic · (Tiny|Base) \| ', app, re.M), 'the model test should pick the model'
 assert re.search(r'^MODELS live Tiny, finished Base$', app, re.M), 'live and finished sentences should have their own model'
 assert re.search(r'^REFRESHED connected$', app, re.M), 'HelpDesk should be connected after Check again'
+live = int(re.search(r'^LIVE TEXT (\d+) updates$', app, re.M).group(1))
+assert live >= 2 * len(lines), f'live text changed only {live} times'
 assert re.search(r'^PAIRED TEST-0001 jonas Jonas Test ws://127\.0\.0\.1:8799/ws/toolbox$', app, re.M), 'pairing failed'
 paths = [m['path'] for m in helpdesk if m['type'] == 'http']
 audio = paths.count('/ws/speech')

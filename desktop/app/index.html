@@ -198,6 +198,7 @@
         <div id="folderPaths"></div>
         <div class="row"><span>Existing files stay where they are.</span><button id="resetPaths">Use default for all</button></div>
         <div class="row">Preferences and snippets<button id="config">Open folder ↗</button></div>
+        <div class="row"><span>Error log<small>Errors, updates and transcription speed. Never what was said or copied.</small></span><button id="openLog">Open folder ↗</button></div>
       </div>
     </div>
     <div id="clipPage" hidden>
@@ -260,7 +261,7 @@
       <p>Downloads are verified locally. Download the models you want to compare, then run the test above.</p>
       <h2>During transcription</h2>
       <div class="list">
-        <label class="row"><span>Live drafts<small>Show temporary words every two seconds. Only finished lines are saved.</small></span><input type="checkbox" id="drafts"></label>
+        <label class="row"><span>Live drafts<small>Show the words while someone speaks. Only finished sentences are saved.</small></span><input type="checkbox" id="drafts"></label>
         <div class="row"><span>Tell speakers apart<small>WeSpeaker · 29 MB. Voice profiles stay in memory for this session.</small></span>
           <button id="speakerModel">Download</button><button id="forgetSpeaker" hidden>Remove</button><input type="checkbox" id="speakers" aria-label="Tell speakers apart"></div>
         <label class="row"><span>New conversation after a pause<small>Starts the next conversation, and the next HelpDesk call, when nobody has spoken for this long.</small></span>

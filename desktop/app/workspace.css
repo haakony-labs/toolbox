@@ -73,7 +73,7 @@ main:has(#transcripts:not([hidden])) { padding:24px clamp(18px,2.4vw,40px) }
 .utterance > div:last-child { max-width:86ch }
 .sheetFoot #wordCount { margin-right:auto }
 #draft:not(:empty) { background:var(--subtle); padding:10px 18px; font-size:13px }
-#draft:empty { display:none }
+#draft:empty, #conversation:not([hidden]) ~ #draft { display:none }
 .intro { flex:1; padding:18px; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; overflow:auto }
 .intro h2 { margin:0; font-size:17px }
 .intro p { max-width:370px; margin:8px auto 17px; line-height:1.6 }
@@ -87,6 +87,8 @@ main:has(#transcripts:not([hidden])) { padding:24px clamp(18px,2.4vw,40px) }
 .tint2 { --tint:light-dark(#8246aa,#dfa6ff); --fill:light-dark(#f5e7ff,#412853) }
 .tint3 { --tint:light-dark(#915100,#ffca83); --fill:light-dark(#fff1d8,#493419) }
 .turn:hover { background:var(--subtle) }
+.turn.live { background:color-mix(in srgb,var(--fill) 45%,transparent); box-shadow:inset 3px 0 var(--tint) }
+.liveName { font-size:13px; font-weight:650; color:var(--tint) }
 .turn.speaking { background:color-mix(in srgb,var(--fill) 58%,transparent); box-shadow:inset 3px 0 var(--tint) }
 .avatar { display:grid; place-items:center; border-radius:50%; width:34px; height:34px; flex:none; background:var(--fill); font-size:12px; font-weight:650; color:var(--tint); margin-top:2px }
 .utterance { min-width:0; flex:1; line-height:1.55; overflow-wrap:anywhere }

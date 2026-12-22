@@ -168,7 +168,8 @@ async function listen() {
     if (!route && wantsRoute()) openRoute().catch(failure)  // Switched to Phone call while starting.
     let queue = Promise.resolve(), stopping = false, pending = 0, drafting = false, revision = 0
     // Sentence numbers tie live text to its final line. Finished sentences stay shown until their line lands.
-    let phrase = 0, finalized = -1, liveText = []
+    // newest is the latest audio of the phrase under way, waiting for the live model to be free.
+    let phrase = 0, finalized = -1, liveText = [], newest = null
     const correcting = new Map()
     // Times are counted from the start of the current conversation; a new call restarts them.
     let callStart = 0, heard = 0, lastLineEnd = null
@@ -200,12 +201,20 @@ async function listen() {
       processorOptions: { drafts: data.settings.drafts }
     })
     function showDraft() {
-      $('draft').textContent = [...correcting.values()].flat().concat(liveText)
-        .map(({ side, line }) => (aliases.get(side) || side) + ' · ' + line).join('\n')
+      showLive([...correcting.values()].flat().concat(liveText).map(({ side, line }) => ({ name: aliases.get(side) || side, line })))
+    }
+    // Shows who is talking before there are words, and keeps the words there are.
+    function hearing(samples) {
+      const heard = samples.map(({ peak }, i) => peak > 0.01 && sources[i].label).filter(Boolean)
+      const silent = heard.filter(side => !liveText.some(row => row.side === side))
+      if (!silent.length) return
+      liveText = liveText.concat(silent.map(side => ({ side, line: '…' })))
+      showDraft()
     }
     function clearDraft() {
       revision++
       liveText = []
+      newest = null
       showDraft()
       if (drafting) api.cancelDraft()
     }
@@ -228,11 +237,19 @@ async function listen() {
       drafting = true
       try {
         const lines = await recognize(samples, 'draft', version)
-        if (revision !== version || stopping) return
+        if (revision !== version || stopping || !Object.keys(lines).length) return
         liveText = rows(lines)
         showDraft()
         for (const { side, line } of liveText) helpdeskDraft(side, line, n)
       } finally { drafting = false }
+    }
+    // One live pass at a time, always on the newest audio: a slow one is followed at once by the
+    // words spoken meanwhile. With one model for both, finished sentences go first.
+    function livePass() {
+      if (!newest || stopping || drafting || (pending && !data.accurate)) return
+      const samples = newest
+      newest = null
+      preview(samples, revision, phrase).catch(failure).finally(livePass)
     }
     // With a model for finished lines, the live model gives the whole sentence at once while that one corrects it.
     async function quick(samples, n) {
@@ -276,16 +293,22 @@ async function listen() {
       if (!packet) return done()
       const { samples, start, draft } = packet
       heard = Math.max(heard, start + samples[0].length)
-      // Large v3 runs in its own worker, so drafts carry on while it corrects earlier sentences.
       if (draft) {
-        if (!stopping && !drafting && (!pending || data.accurate)) preview(samples, revision, phrase).catch(failure)
+        if (stopping) return
+        if (sound.native) hearing(samples)
+        // The first second is too little for words. Audio that leaves the PC goes once a second.
+        const seconds = samples[0].length / 16000
+        if (seconds < 1 || (route && !route.error && seconds % 1 > 0.25)) return
+        newest = samples
+        livePass()
         return
       }
       const n = phrase++
-      if (liveText.length) correcting.set(n, liveText)
+      const words = liveText.filter(({ line }) => line !== '…')
+      if (words.length) correcting.set(n, words)
       clearDraft()
       if (data.accurate) quick(samples, n).catch(() => {})
-      queue = queue.then(() => processPair(start, samples, n)).catch(fail).finally(() => { pending--; showQueue() })
+      queue = queue.then(() => processPair(start, samples, n)).catch(fail).finally(() => { pending--; showQueue(); livePass() })
       pending++
       showQueue()
       if (pending > 12) fail(Error('Whisper fell behind. Finishing with the audio collected so far.'))
