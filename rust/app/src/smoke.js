@@ -19,6 +19,11 @@ window.addEventListener('DOMContentLoaded', () => (async () => {
   await step('settings pages')
   await api.tools()
   await step('tools')
+  // The practice calls come from inside the app, not from the source tree.
+  if (!(await api.sampleCall()).includes('\n')) throw Error('Practice transcript missing')
+  const practice = await api.practiceAudio('01-regning')
+  if (!(practice.byteLength > 100000)) throw Error('Practice audio missing')
+  await step('practice call files')
   await api.devices()
   await step('compute devices')
   await applyState(api.state())

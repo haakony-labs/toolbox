@@ -141,7 +141,7 @@ fn warner(app: &AppHandle, model: &Path) -> crate::speech::Warn {
     let app = app.clone();
     let model = model.to_path_buf();
     Box::new(move |message, file| {
-        let _ = app.emit("speechWarning", message);
+        crate::applog::notify(&app, "speechWarning", message);
         if file == model {
             let _ = app.emit("cpuFallback", ());
         }
@@ -218,9 +218,17 @@ async fn scan_devices(toolbox: &Arc<Toolbox>) -> Result<(), String> {
     Ok(())
 }
 
+/// A practice-call file from the screens built into the app (samples/wattn/...).
+fn sample(app: &AppHandle, name: &str) -> Result<Vec<u8>, String> {
+    app.asset_resolver()
+        .get(format!("samples/wattn/{name}"))
+        .map(|asset| asset.bytes)
+        .ok_or_else(|| "The practice recordings are missing from this build.".to_string())
+}
+
 /// Runs 8 seconds of the practice call on the chosen device, with no CPU fallback, as
 /// testDevice in main.cjs does.
-async fn device_test(toolbox: &Arc<Toolbox>) -> Result<Value, String> {
+async fn device_test(app: &AppHandle, toolbox: &Arc<Toolbox>) -> Result<Value, String> {
     let cancel = Arc::new(AtomicBool::new(false));
     {
         let busy = !toolbox.active.lock().unwrap().is_empty() || toolbox.downloading.lock().unwrap().is_some();
@@ -241,14 +249,14 @@ async fn device_test(toolbox: &Arc<Toolbox>) -> Result<Value, String> {
         let device = crate::compute::describe(&settings, inventory)["current"]["name"].clone();
         (processor.test_options(&model), device)
     };
-    let wav = toolbox.paths.screens.join("samples/wattn/audio/01-regning.wav");
+    let wav = sample(app, "audio/01-regning.wav");
     let stop = cancel.clone();
     let result = blocking(move || -> Result<Value, String> {
         let options = options?;
         if !options.model.is_file() {
             return Err("Download or choose a Whisper model in Settings first.".into());
         }
-        let samples = crate::models::test_sample(&std::fs::read(&wav).map_err(|_| "The test sample is missing.")?)?;
+        let samples = crate::models::test_sample(&wav?)?;
         let start = std::time::Instant::now();
         let mut worker = toolbox_speech::Worker::start(&options).map_err(|e| e.0)?;
         if stop.load(Ordering::SeqCst) {
@@ -312,7 +320,7 @@ async fn speech(app: &AppHandle, toolbox: Arc<Toolbox>, args: &[Value]) -> Resul
             match opened {
                 Ok(voices) => *toolbox.speech.voices.lock().unwrap() = Some(voices),
                 Err(error) => {
-                    let _ = app.emit("speechWarning", format!("Speaker labels are off: {error}"));
+                    crate::applog::notify(app, "speechWarning", format!("Speaker labels are off: {error}"));
                 }
             }
         }
@@ -351,7 +359,7 @@ async fn speech(app: &AppHandle, toolbox: Arc<Toolbox>, args: &[Value]) -> Resul
         match run(large_model(&toolbox), warner(app, &model)).await? {
             Ok(text) => return Ok(json!(text)),
             Err(_) => {
-                let _ = app.emit("speechWarning", "Large v3 failed. Using the live model for this phrase.");
+                crate::applog::notify(app, "speechWarning", "Large v3 failed. Using the live model for this phrase.");
             }
         }
     }
@@ -424,13 +432,18 @@ pub async fn ipc(
 ) -> Result<Value, String> {
     let toolbox = toolbox.inner().clone();
     // TOOLBOX_TRACE=1 logs each call and its end, to find one that never answers.
-    if std::env::var_os("TOOLBOX_TRACE").is_none() {
-        return dispatch(app, webview, toolbox, channel, args).await;
+    let trace = std::env::var_os("TOOLBOX_TRACE").is_some();
+    if trace {
+        eprintln!("ipc {channel} from {}", webview.label());
     }
-    eprintln!("ipc {channel} from {}", webview.label());
     let name = channel.clone();
     let result = dispatch(app, webview, toolbox, channel, args).await;
-    eprintln!("ipc {name} done ({})", if result.is_ok() { "ok" } else { "error" });
+    if trace {
+        eprintln!("ipc {name} done ({})", if result.is_ok() { "ok" } else { "error" });
+    }
+    if let Err(error) = &result {
+        crate::applog::write(&format!("{name} failed: {error}"));
+    }
     result
 }
 
@@ -571,9 +584,9 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
             Ok(crate::compute::describe(&settings, inventory.as_ref().expect("scanned")))
         }
         "phoneDevices" => Ok(json!(blocking(crate::call::phone_devices).await??)),
-        "sampleCall" => std::fs::read_to_string(toolbox.paths.screens.join("samples/wattn/transcript.txt"))
+        "sampleCall" => String::from_utf8(sample(&app, "transcript.txt")?)
             .map(Value::String)
-            .map_err(|_| "The practice transcript is missing.".to_string()),
+            .map_err(|_| "The practice transcript is damaged.".to_string()),
         "helpdeskConfig" => {
             let s = arg(&args, 0);
             let mut helpdesk = toolbox.helpdesk();
@@ -841,7 +854,7 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
             }
             toolbox.update(changes)
         }
-        "testDevice" => device_test(&toolbox).await,
+        "testDevice" => device_test(&app, &toolbox).await,
         "cancelDeviceTest" => {
             if let Some(cancel) = toolbox.tester.lock().unwrap().as_ref() {
                 cancel.store(true, Ordering::SeqCst);
@@ -1020,17 +1033,17 @@ pub async fn ipc_bytes(
     }
     let toolbox = toolbox.inner().clone();
     let read = |path: PathBuf| std::fs::read(path).map(tauri::ipc::Response::new).map_err(|e| e.to_string());
-    let samples = toolbox.paths.screens.join("samples/wattn");
-    match channel.as_str() {
+    let app = webview.app_handle();
+    let result = match channel.as_str() {
         "practiceAudio" => {
             let id = text(&arg(&args, 0), 40);
             let call = id.strip_suffix("-natural").unwrap_or(&id);
             if !["01-regning", "02-hytte", "03-faktura", "04-nyttaar"].contains(&call) {
                 return Err("Unknown recording.".into());
             }
-            read(samples.join("audio").join(format!("{id}.wav")))
+            sample(app, &format!("audio/{id}.wav")).map(tauri::ipc::Response::new)
         }
-        "sampleAudio" => read(samples.join("call.wav")),
+        "sampleAudio" => sample(app, "call.wav").map(tauri::ipc::Response::new),
         "grabScreen" => {
             let id = text(&arg(&args, 0), 100);
             blocking(move || crate::capture::grab(&id)).await?.map(tauri::ipc::Response::new)
@@ -1043,5 +1056,9 @@ pub async fn ipc_bytes(
             read(toolbox.library().resolve(&name)?)
         }
         _ => Err("Unknown call.".into()),
+    };
+    if let Err(error) = &result {
+        crate::applog::write(&format!("{channel} failed: {error}"));
     }
+    result
 }

@@ -2,6 +2,7 @@
 //! that Electron's main process did (settings, snippets, the HelpDesk link, speech) in Rust.
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
 
+mod applog;
 mod call;
 mod capture;
 mod channels;
@@ -134,6 +135,9 @@ fn main() {
         dir
     });
     let data = user_data(profile.as_ref());
+    if !smoke && !call_test {
+        applog::init(&data.join("logs"));
+    }
     let config = data.join("settings.json");
     let saved = read_json(&config).unwrap_or(json!({}));
     let mut settings = toolbox::load_settings(&saved, wayland, compute::max_threads());
@@ -159,7 +163,6 @@ fn main() {
         models: data.join("speech"),
         config,
         snippets: snippets_file,
-        screens: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../desktop/app"),
     };
     let secrets = if smoke || call_test { secrets::Secrets::memory() } else { secrets::Secrets::load(&["helpdesk"]) };
     #[cfg(windows)]
@@ -305,11 +308,12 @@ fn main() {
             }
             let open = MenuItem::with_id(app, "open", "Open Haakony Toolbox", true, None::<&str>)?;
             let settings_item = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
+            let log_item = MenuItem::with_id(app, "log", "Open error log", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Haakony Toolbox", true, None::<&str>)?;
             let login_on = toolbox.setting("login").as_bool().unwrap_or(false);
             let login_item = CheckMenuItem::with_id(app, "login", "Start at login", login::PACKAGED, login_on, None::<&str>)?;
             let separator = PredefinedMenuItem::separator(app)?;
-            let menu = Menu::with_items(app, &[&open, &settings_item, &separator, &login_item, &separator, &quit])?;
+            let menu = Menu::with_items(app, &[&open, &settings_item, &separator, &login_item, &log_item, &separator, &quit])?;
             app.manage(LoginItem(login_item));
             TrayIconBuilder::with_id("main")
                 .icon(app.default_window_icon().cloned().expect("app icon"))
@@ -336,6 +340,14 @@ fn main() {
                                 }
                             }
                             sync_login_item(app);
+                        }
+                        "log" => {
+                            if let Some(file) = applog::path() {
+                                if !file.exists() {
+                                    applog::write("log opened");
+                                }
+                                let _ = open::that_detached(&file);
+                            }
                         }
                         "quit" => app.exit(0),
                         _ => {}

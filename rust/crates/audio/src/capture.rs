@@ -49,6 +49,11 @@ pub enum Message {
 #[derive(Debug)]
 pub struct Error(pub String);
 
+/// Whether a stream error ends the stream. The others are reported while it keeps running.
+fn fatal(kind: cpal::ErrorKind) -> bool {
+    !matches!(kind, cpal::ErrorKind::Xrun | cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::RealtimeDenied)
+}
+
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
@@ -303,6 +308,11 @@ fn run(sources: Vec<Source>, target: u32, sink: Sender<Message>, ready: SyncSend
                 }
             };
             let on_error = move |e: cpal::Error| {
+                // A glitch (WASAPI marks the first buffer as a discontinuity), a followed
+                // default-device change or a refused realtime priority: the stream goes on.
+                if !fatal(e.kind()) {
+                    return;
+                }
                 let _ = error_sink.send(Message::Failed { input, error: e.to_string() });
             };
             let stream = build(&device, config, format, callback, on_error)

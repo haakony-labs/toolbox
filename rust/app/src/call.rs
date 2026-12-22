@@ -121,7 +121,7 @@ fn run(
     let mut step = |block: toolbox_audio::Block| {
         let side = |index: Option<usize>| index.and_then(|i| block[i].as_ref()).map_or(&silence[..], |q| &q[..]);
         if let Err(error) = library.append_wave(side(agent), side(caller)) {
-            let _ = app.emit("soundError", format!("Could not save the call audio: {error}"));
+            crate::applog::notify(&app, "soundError", format!("Could not save the call audio: {error}"));
         }
         let inputs: Vec<Option<&[f32]>> = block.iter().map(|b| b.as_ref().map(|q| &q[..])).collect();
         if let Some(phrase) = chunker.process(&inputs, QUANTUM) {
@@ -137,7 +137,7 @@ fn run(
             Ok(Message::Samples { input, samples }) => aligner.push(input, &samples),
             Ok(Message::Failed { input, error }) => {
                 aligner.close(input);
-                let _ = app.emit("soundError", format!("Sound input stopped: {error}"));
+                crate::applog::notify(&app, "soundError", format!("Sound input stopped: {error}"));
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
@@ -203,9 +203,42 @@ pub fn pair_devices(sinks: &Value, sources: &Value) -> Vec<Value> {
         .collect()
 }
 
+/// The physical device in a Windows endpoint name: "Jabra Evolve2 65" in "Headset Microphone
+/// (Jabra Evolve2 65)". macOS names a headset's input and output alike, so the whole name is used.
+fn card_of(name: &str) -> String {
+    let card = name.trim().strip_suffix(')').and_then(|rest| rest.rfind('(').map(|open| &rest[open + 1..])).unwrap_or(name);
+    card.trim().to_lowercase()
+}
+
+/// Pairs each output with a microphone on the same device (Windows and macOS), as pair_devices
+/// does with PulseAudio's card names.
+pub fn pair_by_name(found: &[capture::DeviceInfo]) -> Vec<Value> {
+    let mut pairs = Vec::new();
+    for output in found.iter().filter(|d| d.output) {
+        let card = card_of(&output.name);
+        let inputs: Vec<&capture::DeviceInfo> = found.iter().filter(|d| !d.output && card_of(&d.name) == card).collect();
+        let wanted = |d: &&&capture::DeviceInfo| {
+            let n = d.name.to_lowercase();
+            n.contains("mic") || n.contains("headset")
+        };
+        let Some(input) = inputs.iter().find(wanted).or(inputs.first()) else { continue };
+        // "Headphones (AirPods)" and "Headset (AirPods)" are both outputs: keep their kind apart.
+        let bracket = output.name.trim().strip_suffix(')').and_then(|rest| rest.rfind('(').map(|open| (rest[..open].trim(), rest[open + 1..].trim())));
+        let twins = found.iter().filter(|d| d.output && card_of(&d.name) == card).count();
+        let label = match bracket {
+            Some((kind, device)) if twins > 1 && !kind.is_empty() => format!("{device} · {kind}"),
+            Some((_, device)) => device.to_string(),
+            None => output.name.clone(),
+        };
+        pairs.push(json!({ "id": output.name, "label": label, "monitor": output.name, "input": input.name }));
+    }
+    pairs
+}
+
 pub fn phone_devices() -> Result<Vec<Value>, String> {
     if !cfg!(target_os = "linux") {
-        return Ok(Vec::new());
+        let found = capture::devices(&capture::host()).map_err(|e| e.0)?;
+        return Ok(pair_by_name(&found));
     }
     let list = |kind: &str| -> Result<Value, String> {
         let output = std::process::Command::new("pactl").args(["-f", "json", "list", kind]).output().map_err(|e| {
@@ -224,6 +257,32 @@ pub fn phone_devices() -> Result<Vec<Value>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_endpoints_pair_by_the_device_in_brackets() {
+        let device = |name: &str, output: bool| capture::DeviceInfo { name: name.into(), id: String::new(), output, default: false };
+        let found = [
+            device("Headset Microphone (Jabra Evolve2 65)", false),
+            device("Microphone Array (Intel® Smart Sound Technology for Digital Microphones)", false),
+            device("Headset Earphone (Jabra Evolve2 65)", true),
+            device("Speakers (Realtek(R) Audio)", true),
+            device("Headset (Håkon sine AirPods Pro - Find My)", false),
+            device("Headphones (Håkon sine AirPods Pro - Find My)", true),
+            device("Headset (Håkon sine AirPods Pro - Find My)", true),
+            device("MacBook Pro Microphone", false),
+            device("USB Headset", false),
+            device("USB Headset", true),
+        ];
+        let pairs = pair_by_name(&found);
+        assert_eq!(pairs.len(), 4);
+        assert_eq!(pairs[0]["id"], "Headset Earphone (Jabra Evolve2 65)");
+        assert_eq!(pairs[0]["input"], "Headset Microphone (Jabra Evolve2 65)");
+        assert_eq!(pairs[0]["label"], "Jabra Evolve2 65");
+        assert_eq!(pairs[1]["input"], "Headset (Håkon sine AirPods Pro - Find My)");
+        assert_eq!(pairs[1]["label"], "Håkon sine AirPods Pro - Find My · Headphones");
+        assert_eq!(pairs[2]["label"], "Håkon sine AirPods Pro - Find My · Headset");
+        assert_eq!(pairs[3]["input"], "USB Headset");
+    }
 
     #[test]
     fn a_headset_pairs_with_its_microphone() {

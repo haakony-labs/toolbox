@@ -18,8 +18,6 @@ pub struct Paths {
     pub config: PathBuf,
     pub snippets: PathBuf,
     pub models: PathBuf,
-    /// desktop/app, for the practice calls and the demo.
-    pub screens: PathBuf,
 }
 
 pub struct Toolbox {

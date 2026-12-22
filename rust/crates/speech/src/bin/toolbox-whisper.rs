@@ -77,10 +77,67 @@ fn gpu_device(selected: Option<&str>) -> Option<i32> {
 }
 
 #[cfg(feature = "openvino")]
+mod openvino {
+    //! The NPUs OpenVINO can see, through its C API, as speech.cpp listed them with ov::Core.
+    use std::ffi::{CStr, c_char, c_void};
+
+    #[repr(C)]
+    struct AvailableDevices {
+        devices: *mut *mut c_char,
+        size: usize,
+    }
+
+    unsafe extern "C" {
+        fn ov_core_create(core: *mut *mut c_void) -> i32;
+        fn ov_core_free(core: *mut c_void);
+        fn ov_core_get_available_devices(core: *const c_void, devices: *mut AvailableDevices) -> i32;
+        fn ov_available_devices_free(devices: *mut AvailableDevices);
+        fn ov_core_get_property(core: *const c_void, device: *const c_char, key: *const c_char, value: *mut *mut c_char) -> i32;
+        fn ov_free(content: *const c_char);
+    }
+
+    /// (device name, full name) for each NPU, such as ("NPU", "Intel(R) AI Boost").
+    pub fn npus() -> Vec<(String, String)> {
+        let mut found = Vec::new();
+        let mut core = std::ptr::null_mut();
+        if unsafe { ov_core_create(&mut core) } != 0 || core.is_null() {
+            return found;
+        }
+        let mut list = AvailableDevices { devices: std::ptr::null_mut(), size: 0 };
+        if unsafe { ov_core_get_available_devices(core, &mut list) } == 0 && !list.devices.is_null() {
+            for index in 0..list.size {
+                let name = unsafe { *list.devices.add(index) };
+                if name.is_null() {
+                    continue;
+                }
+                let name_text = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
+                if name_text != "NPU" && !name_text.starts_with("NPU.") {
+                    continue;
+                }
+                let mut full = std::ptr::null_mut();
+                let label = if unsafe { ov_core_get_property(core, name, c"FULL_DEVICE_NAME".as_ptr(), &mut full) } == 0 && !full.is_null() {
+                    let text = unsafe { CStr::from_ptr(full) }.to_string_lossy().into_owned();
+                    unsafe { ov_free(full) };
+                    text
+                } else {
+                    "Intel NPU".to_string()
+                };
+                found.push((name_text, label));
+            }
+            unsafe { ov_available_devices_free(&mut list) };
+        }
+        unsafe { ov_core_free(core) };
+        found
+    }
+}
+
+#[cfg(feature = "openvino")]
 fn list_npus() {
-    // OpenVINO's device list is not in whisper.cpp's C API; the encoder init below finds the NPU
-    // by name. A build with OpenVINO lists the NPU that the runtime names "NPU".
-    println!("npu\tNPU\tIntel NPU\t0");
+    let stdout = io::stdout();
+    let mut out = stdout.lock();
+    for (name, label) in openvino::npus() {
+        let _ = writeln!(out, "npu\t{name}\t{}\t0", clean(&label));
+    }
 }
 
 #[cfg(feature = "metal")]
