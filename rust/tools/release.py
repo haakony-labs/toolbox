@@ -69,8 +69,13 @@ def main(folder, tag, commit=None):
              "- macOS: the .dmg (unsigned: right-click the app and choose Open the first time).\n"
              "- Fedora: the .rpm; Debian and Ubuntu: the .deb; other Linux: the .AppImage.\n\n"
              "Installed copies update themselves from here.")
-    gh("release", "create", tag, "--repo", REPO, "--title", f"Haakony Toolbox {version}", "--notes", notes,
-       "--latest=false", *(["--target", commit] if commit else []), *[str(f) for f in files])
+    if gh("release", "view", tag, "--repo", REPO, check=False).returncode == 0:
+        # Made on GitHub's release page: add the files and the notes to it.
+        gh("release", "upload", tag, "--repo", REPO, "--clobber", *[str(f) for f in files])
+        gh("release", "edit", tag, "--repo", REPO, "--title", f"Haakony Toolbox {version}", "--notes", notes)
+    else:
+        gh("release", "create", tag, "--repo", REPO, "--title", f"Haakony Toolbox {version}", "--notes", notes,
+           "--latest=false", *(["--target", commit] if commit else []), *[str(f) for f in files])
     if gh("release", "view", UPDATES, "--repo", REPO, check=False).returncode != 0:
         gh("release", "create", UPDATES, "--repo", REPO, "--title", "Haakony Toolbox updates",
            "--notes", "The update manifest the Rust app reads. Download installers from the rust-v releases.",

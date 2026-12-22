@@ -1,9 +1,9 @@
 name: Rust port installers
 
-# Builds the installers with rust/tools/package.sh: on request, for version tags, and when the
-# packaging itself changes. A rust-v<version> tag, or a manual run with "publish" ticked, also
-# publishes them as a GitHub release, with the signed update files, and points the app's updater
-# at it (latest.json on the rust-updates release).
+# Builds the installers with rust/tools/package.sh: on request, for releases, and when the
+# packaging itself changes. A rust-v<version> release, or a manual run with "publish" ticked,
+# gets the installers and the signed update files, and the app's updater is pointed at it
+# (latest.json on the rust-updates release).
 on:
   workflow_dispatch:
     inputs:
@@ -11,8 +11,12 @@ on:
         description: Publish as a release (rust-v<version in rust/Cargo.toml>) for the app's updater
         type: boolean
         default: false
+  # Publishing a GitHub release tagged rust-v<version>, made from the branch to release, builds
+  # and attaches the installers. (A release made on GitHub also pushes its tag, so tag pushes
+  # don't trigger this as well.)
+  release:
+    types: [published]
   push:
-    tags: ["rust-v*"]
     branches: ["**"]
     paths: ["rust/tools/package.sh", "rust/tools/openvino.sh", "rust/tools/check-package.sh", "rust/app/package.*.json", "rust/app/macos/**",
       "rust/app/linux/**", ".github/workflows/rust-package.yml"]
@@ -98,7 +102,7 @@ jobs:
 
   release:
     name: Publish the release
-    if: startsWith(github.ref, 'refs/tags/rust-v') || inputs.publish
+    if: (github.event_name == 'release' && startsWith(github.ref, 'refs/tags/rust-v')) || inputs.publish
     needs: package
     runs-on: ubuntu-24.04
     permissions:
@@ -115,5 +119,9 @@ jobs:
           tag="$GITHUB_REF_NAME"
           if [ "$GITHUB_REF_TYPE" != tag ]; then
             tag="rust-v$(sed -n 's/^version = "\(.*\)"/\1/p' rust/Cargo.toml | head -1)"
+          fi
+          cargo_version="$(sed -n 's/^version = "\(.*\)"/\1/p' rust/Cargo.toml | head -1)"
+          if [ "$tag" != "rust-v$cargo_version" ]; then
+            echo "::error::The release $tag doesn't match the app version $cargo_version in rust/Cargo.toml"; exit 1
           fi
           python3 rust/tools/release.py artifacts "$tag" "$GITHUB_SHA"
