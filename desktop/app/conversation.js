@@ -164,9 +164,11 @@ function showLive(rows) {
   $('draft').textContent = rows.map(({ name, line }) => name + ' · ' + line).join('\n')
   const follow = atEnd(timeline)
   const names = [...new Set(Array.from(timeline.querySelectorAll('.speakerName'), node => node.dataset.name))]
-  liveTurns.replaceChildren(...rows.map(({ name, line }) => {
+  liveTurns.replaceChildren(...rows.map(({ name, line, spoken }) => {
     if (!names.includes(name)) names.push(name)
     const row = element('div', '', 'turn live tint' + (names.indexOf(name) % 4))
+    // The number of the sentence, while it is still being spoken.
+    if (spoken !== undefined) row.dataset.spoken = spoken
     const head = element('div', '', 'turnHead')
     head.append(element('span', name, 'liveName'), element('span', 'Live', 'stamp'))
     const body = element('div', '', 'utterance')

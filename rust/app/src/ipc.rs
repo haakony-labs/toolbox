@@ -359,6 +359,9 @@ async fn speech(app: &AppHandle, toolbox: Arc<Toolbox>, args: &[Value]) -> Resul
     let preview = arg(args, 1);
     let quick = preview.as_str() == Some("quick");
     let live = flag(&preview) && !quick;
+    // The live model's whole sentence is replaced soon too. With the language on automatic it takes
+    // the full pass, which hears the language for the live text that follows.
+    let light = live || (quick && toolbox.setting("language").as_str().is_some_and(|l| l != "auto"));
     let samples = match samples_of(&toolbox, &input) {
         // A slow pass outlived the audio kept for it; a newer one follows.
         Err(_) if live => return Ok(json!("")),
@@ -367,7 +370,7 @@ async fn speech(app: &AppHandle, toolbox: Arc<Toolbox>, args: &[Value]) -> Resul
     let run = |model: PathBuf, warn: crate::speech::Warn| {
         let toolbox = toolbox.clone();
         let samples = samples.clone();
-        blocking(move || crate::speech::run(&toolbox.speech, &model, &samples, live, &warn))
+        blocking(move || crate::speech::run(&toolbox.speech, &model, &samples, light, &warn))
     };
     if practice {
         return run(model, warn).await?.map(Value::String);

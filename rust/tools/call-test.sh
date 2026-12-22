@@ -77,8 +77,9 @@ assert re.search(r'^DEVICE TEST CPU \d+\.\d s$', app, re.M), 'device test failed
 assert re.search(r'^MODEL TEST \d+ timed, live Automatic · (Tiny|Base) \| ', app, re.M), 'the model test should pick the model'
 assert re.search(r'^MODELS live Tiny, finished Base$', app, re.M), 'live and finished sentences should have their own model'
 assert re.search(r'^REFRESHED connected$', app, re.M), 'HelpDesk should be connected after Check again'
-live = int(re.search(r'^LIVE TEXT (\d+) updates$', app, re.M).group(1))
-assert live >= 2 * len(lines), f'live text changed only {live} times'
+live = int(re.search(r'^LIVE TEXT in (\d+) sentences$', app, re.M).group(1))
+# The stand-in for HelpDesk is slow, and goes away in the middle: only some sentences get live text then.
+assert live >= (len(lines) / 2 if speech is None else 2), f'live text while speaking in only {live} of {len(lines)} sentences'
 assert re.search(r'^PAIRED TEST-0001 jonas Jonas Test ws://127\.0\.0\.1:8799/ws/toolbox$', app, re.M), 'pairing failed'
 paths = [m['path'] for m in helpdesk if m['type'] == 'http']
 audio = paths.count('/ws/speech')

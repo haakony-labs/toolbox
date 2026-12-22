@@ -201,7 +201,8 @@ async function listen() {
       processorOptions: { drafts: data.settings.drafts }
     })
     function showDraft() {
-      showLive([...correcting.values()].flat().concat(liveText).map(({ side, line }) => ({ name: aliases.get(side) || side, line })))
+      const row = ({ side, line }, spoken) => ({ name: aliases.get(side) || side, line, spoken })
+      showLive([...correcting.values()].flat().map(r => row(r)).concat(liveText.map(r => row(r, phrase))))
     }
     // Shows who is talking before there are words, and keeps the words there are.
     function hearing(samples) {
