@@ -141,7 +141,7 @@ pub fn load_settings(saved: &Value, wayland: bool, max_threads: usize) -> Map<St
     settings.clone()
 }
 
-pub fn status_json(status: &Status) -> Value {
+fn status_json(status: &Status) -> Value {
     json!({
         "state": status.state.as_str(), "agent": status.agent, "call": status.call, "screen": status.screen,
         "paused": status.paused, "error": status.error, "warning": status.warning, "pending": status.pending,
@@ -191,6 +191,13 @@ impl Toolbox {
         self.setting("helpdesk").as_object().cloned().unwrap_or_default()
     }
 
+    /// The link's status for the screens, with why audio can't go to this HelpDesk.
+    pub fn link_json(&self) -> Value {
+        let mut status = status_json(&self.link_status.lock().unwrap());
+        status["audioRefused"] = json!(crate::external::refused(self));
+        status
+    }
+
     pub fn state(&self) -> Value {
         let settings = self.settings();
         let tree = self.tree.lock().unwrap();
@@ -199,7 +206,7 @@ impl Toolbox {
         let mut hd = helpdesk.clone();
         hd.insert("token".into(), json!(!self.secrets.get("helpdesk").is_empty()));
         hd.insert("tokenMode".into(), json!(self.secrets.mode()));
-        hd.insert("status".into(), status_json(&self.link_status.lock().unwrap()));
+        hd.insert("status".into(), self.link_json());
         hd.insert("base".into(), json!(helpdesk_link::base_of(&url)));
         let warning = if url.is_empty() {
             String::new()
@@ -207,9 +214,6 @@ impl Toolbox {
             helpdesk_link::check_url(&url).map(|c| c.warning).unwrap_or_default()
         };
         hd.insert("warning".into(), json!(warning));
-        // Why audio can't go to HelpDesk at all, whatever its admin allows.
-        let refused = helpdesk_speech::speech_url(&url).err().or_else(|| crate::external::key(self).err());
-        hd.insert("audioRefused".into(), json!(refused));
         let model = settings.get("model").and_then(Value::as_str).unwrap_or_default();
         let large = self.paths.models.join("ggml-large-v3-q5_0.bin");
         let accurate = settings.get("accuracy").and_then(Value::as_bool).unwrap_or(false)

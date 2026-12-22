@@ -719,9 +719,8 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
                 _ => return Err("Unknown HelpDesk event.".into()),
             }
             let status = link.status().await;
-            let answer = crate::toolbox::status_json(&status);
             *toolbox.link_status.lock().unwrap() = status;
-            Ok(answer)
+            Ok(toolbox.link_json())
         }
         "list" => Ok(toolbox.library().list()),
         "readText" => toolbox.library().text(&text(&arg(&args, 0), 200)).map(Value::String),

@@ -92,7 +92,7 @@ function renderLink(status = linkStatus) {
     choice.setAttribute('aria-checked', String(choice.dataset.mode === callMode))
   $('helpdeskChip').title = status.error || (status.pending ? status.pending + ' messages waiting' : '')
   $('helpdeskPanel').hidden = !on
-  if (data) renderPrivacy()
+  if (data?.helpdesk) renderEngines()
   $('helpdeskState').textContent = linkWords[state] + (status.error ? ' · ' + status.error : '')
   $('helpdeskCall').textContent = status.call || (meeting ? 'Møte: ingenting sendes' : 'Ingen samtale')
   $('helpdeskOpen').disabled = !status.screen
@@ -130,7 +130,7 @@ function renderPrivacy() {
 }
 function renderEngines() {
   $('engineHead').hidden = $('engineRow').hidden = !api.native
-  const chosen = engineOf(), offered = linkStatus.engines || [], refused = data.helpdesk.audioRefused
+  const chosen = engineOf(), offered = linkStatus.engines || [], refused = linkStatus.audioRefused
   for (const option of $('speechEngine').options) {
     const name = engineNames[option.value]
     if (!name) continue

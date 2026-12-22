@@ -14,7 +14,7 @@ use crate::proto::{Audio, Engine, Frame, FromServer, MAX_PCM, Opening, Sealed, S
 
 const CONNECT: Duration = Duration::from_secs(8);
 /// HelpDesk answers a finished phrase within 15 seconds, with its text or with `failed`.
-const FINAL: Duration = Duration::from_secs(18);
+pub const ANSWER_WITHIN: Duration = Duration::from_secs(16);
 const DRAFT: Duration = Duration::from_secs(5);
 /// Proxies drop a WebSocket that is silent for longer (Cloudflare after 100 seconds).
 const PING: Duration = Duration::from_secs(25);
@@ -30,6 +30,8 @@ pub struct Config {
     pub client: String,
     pub engine: Engine,
     pub lang: String,
+    /// How long a finished phrase may take, normally [`ANSWER_WITHIN`].
+    pub answer_within: Duration,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +40,8 @@ pub enum Error {
     Closed(String),
     /// HelpDesk said no (the key, or the engine is switched off). Trying again won't help.
     Refused(String),
+    /// HelpDesk is there but doesn't keep up.
+    Slow,
     /// Only this phrase failed.
     Phrase(String),
 }
@@ -46,6 +50,7 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Closed(text) | Self::Refused(text) | Self::Phrase(text) => f.write_str(text),
+            Self::Slow => f.write_str("HelpDesk did not answer in time."),
         }
     }
 }
@@ -74,6 +79,7 @@ pub struct Ready {
 pub struct Client {
     requests: mpsc::UnboundedSender<Request>,
     pub ready: Ready,
+    answer_within: Duration,
 }
 
 fn closed(text: &str) -> Error {
@@ -131,7 +137,7 @@ impl Client {
         let (requests, receiver) = mpsc::unbounded_channel();
         let engine = config.engine;
         tokio::spawn(async move { Connection { socket, sealed, engine, sent: HashMap::new(), drafts: HashMap::new(), finals: HashMap::new() }.run(receiver).await });
-        Ok(Self { requests, ready })
+        Ok(Self { requests, ready, answer_within: config.answer_within })
     }
 
     /// The text of a phrase: with `end` its final text, otherwise a draft ("" when there is none
@@ -139,10 +145,10 @@ impl Client {
     pub async fn transcribe(&self, side: Side, phrase: u32, samples: Vec<f32>, end: bool) -> Result<String, Error> {
         let (reply, answer) = oneshot::channel();
         self.requests.send(Request { side, phrase, samples, end, reply }).map_err(|_| closed("The audio connection ended."))?;
-        match timeout(if end { FINAL } else { DRAFT }, answer).await {
+        match timeout(if end { self.answer_within } else { DRAFT }, answer).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err(closed("The audio connection ended.")),
-            Err(_) if end => Err(Error::Phrase("HelpDesk did not answer in time.".into())),
+            Err(_) if end => Err(Error::Slow),
             Err(_) => Ok(String::new()),
         }
     }

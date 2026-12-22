@@ -80,6 +80,7 @@ async fn helpdesk() -> (TcpListener, Vec<u8>, Config) {
         client: "toolbox/test".into(),
         engine: Engine::Server,
         lang: "no".into(),
+        answer_within: Duration::from_secs(10),
     };
     (listener, private, config)
 }
@@ -154,6 +155,24 @@ async fn refusals_and_failed_phrases_are_told_apart() {
     let client = Client::connect(&config).await.unwrap();
     assert_eq!(client.transcribe(Side::Agent, 1, vec![0.1; 10], true).await, Err(Error::Phrase("Too busy.".into())));
     assert_eq!(client.transcribe(Side::Agent, 2, vec![0.1; 10], true).await.unwrap(), "Hei");
+}
+
+#[tokio::test]
+async fn a_helpdesk_that_falls_behind_is_left_alone() {
+    let (listener, private, config) = helpdesk().await;
+    tokio::spawn(async move {
+        let mut peer = Peer::accept(&listener, &private).await.unwrap();
+        peer.hello().await;
+        peer.send(FromServer::Ready { engine: Engine::Server, model: String::new() }).await;
+        while peer.next().await.is_some() {}
+    });
+    let config = Config { answer_within: Duration::from_millis(200), ..config };
+    let remote = Remote::connect(config, Arc::new(|_| {})).await.unwrap();
+    let patience = Duration::from_secs(5);
+    assert_eq!(remote.transcribe(Side::Agent, 1, vec![0.1; 100], true, patience).await, Err(Error::Slow));
+    let next = std::time::Instant::now();
+    assert!(remote.transcribe(Side::Agent, 2, vec![0.1; 100], true, patience).await.is_err());
+    assert!(next.elapsed() < Duration::from_secs(1), "later phrases must not wait for it");
 }
 
 #[tokio::test]

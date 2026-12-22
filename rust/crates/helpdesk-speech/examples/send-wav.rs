@@ -55,6 +55,7 @@ async fn main() {
         client: "toolbox/send-wav".into(),
         engine: Engine::parse(engine).expect("server or elevenlabs"),
         lang: rest.first().cloned().unwrap_or_else(|| "no".into()),
+        answer_within: helpdesk_speech::ANSWER_WITHIN,
     };
     let sound = channels(file);
     let sides: &[Side] = if sound.len() > 1 { &[Side::Agent, Side::Caller] } else { &[Side::Caller] };

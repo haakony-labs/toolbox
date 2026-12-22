@@ -47,6 +47,13 @@ pub fn decode(key: &str) -> Option<[u8; 32]> {
     base64::engine::general_purpose::STANDARD.decode(key).ok()?.try_into().ok()
 }
 
+/// Why audio can't go to this HelpDesk whatever its admin allows, if so.
+pub fn refused(toolbox: &Toolbox) -> Option<String> {
+    let helpdesk = toolbox.helpdesk();
+    let url = helpdesk.get("url").and_then(Value::as_str).unwrap_or_default();
+    helpdesk_speech::speech_url(url).err().or_else(|| key(toolbox).err())
+}
+
 /// The chosen engine; None for this PC.
 fn chosen(toolbox: &Toolbox) -> Option<Engine> {
     toolbox.setting("speechEngine").as_str().and_then(Engine::parse)
@@ -66,6 +73,7 @@ fn config(toolbox: &Toolbox, engine: Engine) -> Result<Config, String> {
         client: format!("toolbox/{}", crate::toolbox::VERSION),
         engine,
         lang: language.as_str().unwrap_or("auto").into(),
+        answer_within: helpdesk_speech::ANSWER_WITHIN,
     })
 }
 

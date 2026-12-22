@@ -272,8 +272,8 @@ fn main() {
                             if next != current {
                                 let _ = toolbox.update(serde_json::Map::from_iter([("helpdesk".into(), Value::Object(next))]));
                             }
-                            let _ = handle.emit("helpdesk", toolbox::status_json(&status));
                             *toolbox.link_status.lock().unwrap() = status;
+                            let _ = handle.emit("helpdesk", toolbox.link_json());
                         }
                         Event::Glossary(terms) => {
                             *toolbox.glossary.lock().unwrap() = terms;

@@ -11,7 +11,7 @@ pub mod client;
 pub mod proto;
 pub mod remote;
 
-pub use client::{Client, Config, Error, Ready};
+pub use client::{ANSWER_WITHIN, Client, Config, Error, Ready};
 pub use proto::{Engine, Side};
 pub use remote::{Remote, State};
 

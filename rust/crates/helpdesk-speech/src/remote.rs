@@ -2,6 +2,7 @@
 //! caller is told, so the app can transcribe on this PC in the meantime.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use tokio::sync::watch;
@@ -11,6 +12,8 @@ use crate::client::{Client, Config, Error, Ready};
 use crate::proto::Side;
 
 const BACKOFF: [u64; 5] = [0, 2, 5, 10, 30];
+/// A HelpDesk that answers too late is left alone this long, so the call doesn't fall behind.
+const REST: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
 pub enum State {
@@ -29,13 +32,15 @@ pub struct Remote {
     state: Arc<watch::Sender<State>>,
     notice: Notice,
     reconnecting: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// No new connection is being tried yet, so there is nothing to wait for.
+    resting: Arc<AtomicBool>,
 }
 
 impl Remote {
     /// Opens the connection. A failure here is returned and nothing keeps running.
     pub async fn connect(config: Config, notice: Notice) -> Result<Self, Error> {
         let client = Client::connect(&config).await?;
-        Ok(Self { config: Arc::new(config), state: Arc::new(watch::channel(State::Connected(client)).0), notice, reconnecting: Default::default() })
+        Ok(Self { config: Arc::new(config), state: Arc::new(watch::channel(State::Connected(client)).0), notice, reconnecting: Default::default(), resting: Default::default() })
     }
 
     pub fn state(&self) -> State {
@@ -57,9 +62,9 @@ impl Remote {
                 State::Refused(reason) => return Err(Error::Refused(reason)),
             };
             match client.transcribe(side, phrase, samples.clone(), end).await {
-                Err(error @ (Error::Closed(_) | Error::Refused(_))) => {
+                Err(error @ (Error::Closed(_) | Error::Refused(_) | Error::Slow)) => {
                     self.lost(&client, &error);
-                    if !end || attempt == 1 || matches!(error, Error::Refused(_)) {
+                    if !end || attempt == 1 || !matches!(error, Error::Closed(_)) {
                         return Err(error);
                     }
                 }
@@ -71,6 +76,9 @@ impl Remote {
 
     /// The state once a reconnect under way has worked, or after `patience`.
     async fn settled(&self, patience: Duration) -> State {
+        if self.resting.load(Ordering::SeqCst) {
+            return self.state();
+        }
         let mut changes = self.state.subscribe();
         let _ = timeout(patience, changes.wait_for(|state| !matches!(state, State::Down(_)))).await;
         self.state()
@@ -98,7 +106,13 @@ impl Remote {
             return;
         }
         let (config, state, notice) = (self.config.clone(), self.state.clone(), self.notice.clone());
+        let resting = self.resting.clone();
+        resting.store(*error == Error::Slow, Ordering::SeqCst);
         let task = tokio::spawn(async move {
+            if resting.load(Ordering::SeqCst) {
+                sleep(REST).await;
+                resting.store(false, Ordering::SeqCst);
+            }
             for delay in BACKOFF.iter().chain(std::iter::repeat(&BACKOFF[BACKOFF.len() - 1])) {
                 sleep(Duration::from_secs(*delay)).await;
                 match Client::connect(&config).await {
