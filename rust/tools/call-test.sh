@@ -4,7 +4,7 @@
 # Run from rust/ after building the app and the Whisper worker (debug):
 #   tools/call-test.sh <ggml-tiny.bin> [seconds] [external]
 # With "external" the call goes to HelpDesk for transcription (the fake-speech example), which dies
-# 40 seconds in, so the rest must come from the model on this PC.
+# after four answers, so the rest must come from the model on this PC.
 # The app downloads the model from a local server and runs the device test before the call.
 # Needs pulseaudio, pactl/paplay, xvfb-run, dbus-run-session and python3 with websockets.
 set -euo pipefail
@@ -48,8 +48,12 @@ for _ in $(seq 1 240); do grep -q "LISTENING\|FAILED" "$work/app.log" && break; 
 grep -q LISTENING "$work/app.log" || { tail -30 "$work/app.log"; exit 1; }
 paplay --device=micsink "$work/agent.wav" &
 paplay --device=speakers "$work/caller.wav" &
-[ -z "$external" ] || { sleep 40; kill $speech; }
+if [ -n "$external" ]; then
+  for _ in $(seq 1 120); do [ "$(grep -c '"answered"' "$work/speech.log")" -ge 4 ] && break; sleep 0.5; done
+  kill $speech
+fi
 wait $app
+[ -z "$external" ] || { echo SPEECH; cat "$work/speech.log"; }
 sed -n '/^PAIRED/p;/^ENGINE/p;/^ROUTE/p;/^DOWNLOADED/p;/^DEVICE TEST/p;/^MEETING/p;/^HELPDESK/,$p' "$work/app.log"
 
 python3 - "$work/app.log" "$work/helpdesk.log" ${external:+"$work/speech.log"} <<'PY'
@@ -84,9 +88,9 @@ else:
     assert len(hellos) == 1, 'only the phone call opens the audio connection, not the meeting'
     assert hellos[0]['token'] == 'hd_' + 'test' * 8 and hellos[0]['engine'] == 'server', hellos[0]
     # The audio connection comes after the meeting's end: nothing of it is in the log before.
-    sent = [m for m in speech if m['type'] == 'phrase']
+    sent = [m for m in speech if m['type'] == 'answered']
     assert {m['side'] for m in sent} == {'agent', 'caller'}, 'both sides should be sent'
-    assert len(sent) >= 3 and len(lines) > len(sent), (len(sent), 'phrases outside', len(lines), 'lines')
+    assert len(sent) >= 4 and len(lines) > len(sent), (len(sent), 'phrases outside', len(lines), 'lines')
     routes = re.findall(r'^ROUTE (.+)$', app, re.M)
     assert routes == ['Audio goes to HelpDesk server · tiny', 'This PC for now · HelpDesk server is not answering'], routes
     print(len(sent), 'phrases transcribed by HelpDesk before it went away')

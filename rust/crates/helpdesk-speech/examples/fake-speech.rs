@@ -3,12 +3,13 @@
 //!
 //! cargo run -p helpdesk-speech --example fake-speech -- <port> <worker> <model> <log>
 //!
-//! Prints its public key (base64) first, then logs one JSON line per connection and phrase.
+//! Prints its public key (base64) first, then logs one JSON line per connection, phrase and
+//! answer.
 
 use std::collections::HashMap;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use futures_util::{SinkExt, StreamExt};
@@ -25,7 +26,9 @@ async fn main() {
         program: program.into(),
         model: model.into(),
         language: "no".into(),
-        threads: 4,
+        // Half the cores, like the app: with all of them it starves the app on a small machine, and
+        // both crawl.
+        threads: std::thread::available_parallelism().map_or(2, |n| n.get().div_ceil(2)),
         device: "cpu".into(),
         openvino: None,
         ready_timeout: Duration::from_secs(120),
@@ -66,8 +69,9 @@ async fn main() {
                         } else if audio.end {
                             let samples = std::mem::take(&mut buffer.1);
                             write(serde_json::json!({ "type": "phrase", "side": side, "phrase": phrase, "samples": samples.len() }));
-                            let worker = worker.clone();
+                            let (worker, started) = (worker.clone(), Instant::now());
                             let text = tokio::task::spawn_blocking(move || worker.lock().unwrap().transcribe(&samples)).await.expect("ran");
+                            write(serde_json::json!({ "type": "answered", "side": side, "phrase": phrase, "ms": started.elapsed().as_millis() as u64 }));
                             FromServer::Final { side, phrase, text: text.unwrap_or_default() }
                         } else {
                             continue;
