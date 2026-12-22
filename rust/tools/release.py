@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Publishes a rust-v<version> release from the installer artifacts, and the updater's manifest.
 
-    release.py <artifacts folder> <tag>
+    release.py <artifacts folder> <tag> [commit]
 
 The installers and their signed update files go on the release <tag>. latest.json, which the
 app's updater reads (tauri.conf.json > plugins > updater > endpoints), goes on the rolling
@@ -21,7 +21,7 @@ def gh(*args, check=True):
     return subprocess.run(["gh", *args], check=check, capture_output=True, text=True)
 
 
-def main(folder, tag):
+def main(folder, tag, commit=None):
     version = tag.removeprefix("rust-v")
     files = []
     for path in sorted(pathlib.Path(folder).rglob("*")):
@@ -70,7 +70,7 @@ def main(folder, tag):
              "- Fedora: the .rpm; Debian and Ubuntu: the .deb; other Linux: the .AppImage.\n\n"
              "Installed copies update themselves from here.")
     gh("release", "create", tag, "--repo", REPO, "--title", f"Haakony Toolbox {version}", "--notes", notes,
-       "--latest=false", *[str(f) for f in files])
+       "--latest=false", *(["--target", commit] if commit else []), *[str(f) for f in files])
     if gh("release", "view", UPDATES, "--repo", REPO, check=False).returncode != 0:
         gh("release", "create", UPDATES, "--repo", REPO, "--title", "Haakony Toolbox updates",
            "--notes", "The update manifest the Rust app reads. Download installers from the rust-v releases.",
@@ -80,4 +80,4 @@ def main(folder, tag):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2])
+    main(*sys.argv[1:4])

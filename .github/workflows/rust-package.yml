@@ -1,10 +1,16 @@
 name: Rust port installers
 
 # Builds the installers with rust/tools/package.sh: on request, for version tags, and when the
-# packaging itself changes. A rust-v<version> tag also publishes them as a GitHub release, with the
-# signed update files, and points the app's updater at it (latest.json on the rust-updates release).
+# packaging itself changes. A rust-v<version> tag, or a manual run with "publish" ticked, also
+# publishes them as a GitHub release, with the signed update files, and points the app's updater
+# at it (latest.json on the rust-updates release).
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish as a release (rust-v<version in rust/Cargo.toml>) for the app's updater
+        type: boolean
+        default: false
   push:
     tags: ["rust-v*"]
     branches: ["**"]
@@ -92,7 +98,7 @@ jobs:
 
   release:
     name: Publish the release
-    if: startsWith(github.ref, 'refs/tags/rust-v')
+    if: startsWith(github.ref, 'refs/tags/rust-v') || inputs.publish
     needs: package
     runs-on: ubuntu-24.04
     permissions:
@@ -105,4 +111,9 @@ jobs:
       - name: Release and update manifest
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 rust/tools/release.py artifacts "${GITHUB_REF_NAME}"
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            tag="rust-v$(sed -n 's/^version = "\(.*\)"/\1/p' rust/Cargo.toml | head -1)"
+          fi
+          python3 rust/tools/release.py artifacts "$tag" "$GITHUB_SHA"
