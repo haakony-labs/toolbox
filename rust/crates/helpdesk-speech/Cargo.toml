@@ -20,4 +20,5 @@ url = "2.5.9"
 [dev-dependencies]
 base64 = "0.22.1"
 tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros"] }
+toolbox-audio = { path = "../audio" }
 toolbox-speech = { path = "../speech" }
