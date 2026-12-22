@@ -307,6 +307,7 @@ fn main() {
                 phrases: Arc::new(Mutex::new(call::Phrases::default())),
                 session: Mutex::new(None),
                 pairing: Mutex::new(None),
+                pairing_page: Mutex::new(String::new()),
                 clips: Default::default(),
                 quick: Default::default(),
                 bound: Default::default(),

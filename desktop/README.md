@@ -186,25 +186,27 @@ a speaker to rename them or **Edit** to correct the text. Reopening paired live 
 Toolbox can stream calls to a separate HelpDesk server, which runs the assistant and shows the agent screen.
 Toolbox only captures and transcribes.
 
-1. In **Settings → HelpDesk**, enter the HelpDesk address (such as `helpdesk.example` or `192.168.1.10:8700`)
-   and press **Connect**. Toolbox shows a code and opens HelpDesk in the browser, where you sign in and approve
-   this PC. Toolbox then saves the key, learns your agent id and switches the link on. An admin can instead give
-   you a key line from HelpDesk settings (`https://…/pair#hd_…`): paste it into the same field and press
-   **Connect**. HTTPS is required except on this computer and private networks, which get a warning.
-2. Pairing sends this PC's host name and the Toolbox version to HelpDesk, which shows them while you approve and
-   names the key after the host. The key is encrypted with the OS keyring (Electron safeStorage) and never
-   written to the settings file. Without a keyring, as with the Linux `basic_text` backend, it is kept in memory
-   until you quit. When the key is revoked in HelpDesk the link stops and asks you to press **Connect** again.
-3. **Phone device** in **Settings → Speech** picks a headset or USB phone. Its input is the agent, and its
-   output is read through the PulseAudio/PipeWire monitor with parec as the caller. On macOS the microphone
-   is the agent and computer sound is the caller.
-4. While a call runs, the **HelpDesk** panel shows the link state, the call id, **Åpne i HelpDesk** to open the
-   call in the default browser, and **Pause AI**. The chip reads HelpDesk: tilkoblet, kobler til,
-   frakoblet or av. Transcription keeps working locally when the link is down.
+1. Turn on **Activate HelpDesk features** in **Settings → HelpDesk**. While it is off nothing is sent, and Toolbox
+   shows nothing about HelpDesk outside that page.
+2. Check the HelpDesk address (such as `helpdesk.example` or `192.168.1.10:8700`) and press **Connect**. Toolbox
+   shows a code and opens HelpDesk in the browser, where you sign in and approve this PC. Toolbox then saves the key
+   and learns your agent id. An admin can instead give you a key line from HelpDesk settings
+   (`https://…/pair#hd_…`): paste it into the same field. HTTPS is required except on this computer and private
+   networks, which get a warning.
+3. Pairing sends this PC's host name and the Toolbox version to HelpDesk, which shows them while you approve and
+   names the key after the host. The key is kept in the OS keyring and never written to the settings file. Without
+   a keyring it is kept in memory until you quit. **Sign out** forgets it.
+4. **Transcribe phone calls on**, on the same page, chooses this PC, the HelpDesk server or ElevenLabs.
+   **Phone device** in **Settings → Speech** picks a headset or USB phone: its input is the agent, its output the caller.
+5. The **HelpDesk** panel beside the transcript says where things stand: Connected, Connecting or Offline. Connected,
+   it opens HelpDesk or the call in the browser and has **Pause AI**. Offline, it says why and has the button that
+   helps: **Connect** when this PC isn't signed in (or HelpDesk revoked its key), **Try again now** when HelpDesk
+   doesn't answer. Transcription keeps working locally meanwhile.
 
 What is sent, only while the switch is on: call start and end with language, channels and device name;
 drafts (at most one a second per channel); final lines with speaker, times and text; speaker renames;
-and Pause AI. Never sent: audio, the caller's number, API keys, or files. Each message has a per-call
+and Pause AI. Audio is sent only for phone calls, and only when **Transcribe phone calls on** is not this PC. Never sent:
+meetings, the caller's number, API keys, or files. Each message has a per-call
 sequence number. Unacknowledged messages, up to 5000 per call, are held in memory and resent after a
 reconnect (1, 2, 5, 10, then every 30 seconds). An `auth` error stops reconnecting. The server may send
 glossary terms, which are added to Whisper's prompt for the rest of the session.

@@ -83,12 +83,13 @@ assert re.search(r'^PAIRED TEST-0001 jonas Jonas Test ws://127\.0\.0\.1:8799/ws/
 paths = [m['path'] for m in helpdesk if m['type'] == 'http']
 audio = paths.count('/ws/speech')
 paths = [p for p in paths if p != '/ws/speech']
-assert paths == ['/api/pair/start', '/api/pair/poll', '/api/pair/poll'], paths
+# Once from the settings page and, after signing out, once from the panel (approved on its first poll).
+assert paths == ['/api/pair/start', '/api/pair/poll', '/api/pair/poll', '/api/pair/start', '/api/pair/poll'], paths
 helpdesk = [m for m in helpdesk if m['type'] != 'http']
 assert helpdesk[0]['token'] == 'hd_' + 'test' * 8, 'the paired key should be used'
 types = [m['type'] for m in helpdesk]
 assert types[0] == 'hello' and 'call.start' in types and types[-1] == 'call.end', types
-assert re.search(r'^MEETING HelpDesk: sendes ikke$', app, re.M), 'the meeting should show it is not sent'
+assert re.search(r'^MEETING Meeting · Nothing is sent\.', app, re.M), 'the meeting should show it is not sent'
 assert types.count('call.start') == 1 and types.count('call.end') == 1, "the meeting must not reach HelpDesk"
 finals = [m for m in helpdesk if m['type'] == 'utterance.final']
 assert len(finals) == len(lines), (len(finals), len(lines))

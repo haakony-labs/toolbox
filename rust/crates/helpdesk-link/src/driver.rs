@@ -14,6 +14,9 @@ use crate::link::{CallStart, Config, Effect, FinalLine, Link, Status};
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
+/// A server that hasn't answered by now counts as gone; the system's own limit is minutes.
+const CONNECT_WITHIN: Duration = Duration::from_secs(10);
+
 /// What the link reports to the app.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
@@ -146,7 +149,11 @@ async fn run(mut link: Link, mut commands: mpsc::UnboundedReceiver<Command>, eve
                         task.abort();
                     }
                     opening = Some((conn, tokio::spawn(async move {
-                        { crate::tls(); connect_async(url.as_str()).await }.map(|(ws, _)| ws).map_err(|e| e.to_string())
+                        crate::tls();
+                        match tokio::time::timeout(CONNECT_WITHIN, connect_async(url.as_str())).await {
+                            Ok(answer) => answer.map(|(ws, _)| ws).map_err(|e| e.to_string()),
+                            Err(_) => Err("No answer from the server.".into()),
+                        }
                     })));
                 }
                 Effect::Send { conn, text } => {

@@ -4,11 +4,26 @@ window.addEventListener('DOMContentLoaded', () => (async () => {
   const report = (text, exit) => window.__TAURI_INTERNALS__.invoke('test_report', { text, exit })
   await window.ready
   if (window.__callTestPair) {
-    // Pair the way an agent does: the address in the HelpDesk page, then Connect.
+    // Pair the way an agent does: turn HelpDesk on, the address in its page, then Connect.
     let shown = ''
     api.helpdeskPairingEvent(code => { if (code) shown = code.code })
+    const settled = async stage => {
+      for (let i = 0; linkStage() !== stage && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 100))
+      if (linkStage() !== stage || $('helpdeskChip').textContent !== stageWords[stage])
+        throw Error('HelpDesk should be ' + stage + ', not ' + linkStage() + ' ' + linkProblem)
+    }
+    $('helpdeskEnabled').click()
+    await settled('new')
     $('helpdeskTarget').value = window.__callTestPair
     await helpdeskConnect()
+    await settled('connected')
+    // Signed out, the panel beside the transcript offers Connect, which signs in at the known address.
+    await $('helpdeskForget').onclick()
+    await settled('new')
+    tab('transcripts')
+    if (!$('panelConnect').checkVisibility() || $('helpdeskOpen').checkVisibility()) throw Error('The panel should offer Connect while signed out')
+    $('panelConnect').click()
+    await settled('connected')
     if (!data.helpdesk?.enabled || !data.helpdesk.token) throw Error('Pairing did not save a key')
     await report('PAIRED ' + shown + ' ' + data.helpdesk.agent + ' ' + data.helpdesk.name + ' ' + data.helpdesk.url, false)
   }
@@ -72,7 +87,7 @@ window.addEventListener('DOMContentLoaded', () => (async () => {
     if (route) throw Error('A meeting must not open the audio route')
     await stopSpeech()
     while (activity) await new Promise(resolve => setTimeout(resolve, 200))
-    await report('MEETING ' + $('helpdeskChip').textContent, false)
+    await report('MEETING ' + $('panelTitle').textContent + ' · ' + $('panelText').textContent, false)
     $('callMode').querySelector('[data-mode=call]').click()
   }
   $('saveAudio').checked = $('saveLive').checked = true

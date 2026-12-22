@@ -41,6 +41,8 @@ pub struct Toolbox {
     pub phrases: std::sync::Arc<Mutex<crate::call::Phrases>>,
     pub session: Mutex<Option<crate::call::Session>>,
     pub pairing: Mutex<Option<helpdesk_link::Pairing>>,
+    /// The browser page where the pairing under way is approved, to open it again.
+    pub pairing_page: Mutex<String>,
     pub clips: crate::clips::Clips,
     pub quick: crate::quick::Quick,
     /// Registered global shortcuts: shortcut id to action.
@@ -151,7 +153,7 @@ pub fn load_settings(saved: &Value, wayland: bool, max_threads: usize) -> Map<St
 fn status_json(status: &Status) -> Value {
     json!({
         "state": status.state.as_str(), "agent": status.agent, "call": status.call, "screen": status.screen,
-        "paused": status.paused, "error": status.error, "warning": status.warning, "pending": status.pending,
+        "paused": status.paused, "error": status.error, "refused": status.refused, "warning": status.warning, "pending": status.pending,
         "engines": status.speech.as_ref().map(|offer| offer.engines.clone())
     })
 }

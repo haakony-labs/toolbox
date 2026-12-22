@@ -1,5 +1,5 @@
 //! Transcribing phone calls outside this PC, on the HelpDesk server or by ElevenLabs behind it.
-//! Off unless the agent picks it in Speech settings, and only for a live phone call: the screens
+//! Off unless the agent picks it in HelpDesk settings, and only for a live phone call: the screens
 //! open the route when one starts and close it for a meeting. Practice calls, imported files and
 //! everything said before the route opened stay on the local model, which also takes over whenever
 //! HelpDesk doesn't answer.
@@ -62,7 +62,7 @@ fn chosen(toolbox: &Toolbox) -> Option<Engine> {
 fn config(toolbox: &Toolbox, engine: Engine) -> Result<Config, String> {
     let helpdesk = toolbox.helpdesk();
     if !helpdesk.get("enabled").and_then(Value::as_bool).unwrap_or(false) {
-        return Err("Send calls to HelpDesk is off.".into());
+        return Err("HelpDesk is turned off.".into());
     }
     let url = helpdesk_speech::speech_url(helpdesk.get("url").and_then(Value::as_str).unwrap_or_default())?;
     let language = toolbox.setting("language");

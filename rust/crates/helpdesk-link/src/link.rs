@@ -57,6 +57,8 @@ pub struct Status {
     pub screen: String,
     pub paused: bool,
     pub error: String,
+    /// HelpDesk no longer accepts the key: only signing in again helps, so the link stopped trying.
+    pub refused: bool,
     pub warning: String,
     pub pending: usize,
     /// Where HelpDesk lets audio be transcribed, from its latest welcome.
@@ -215,6 +217,7 @@ impl Link {
             screen: self.screen.clone(),
             paused: self.paused,
             error: self.error.clone(),
+            refused: self.auth_failed,
             warning: self.warning.clone(),
             pending: self.calls.iter().map(|(_, call)| call.unacked.len()).sum(),
             speech: self.speech.clone(),

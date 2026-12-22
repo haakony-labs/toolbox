@@ -21,7 +21,7 @@
   <script src="practice-stream.js" defer></script>
   <script src="practice.js" defer></script>
 </head>
-<body>
+<body class="helpdeskOff">
 <aside>
   <header><img src="generated/icon.png" alt=""><div>Haakony<br><strong>Toolbox</strong></div></header>
   <nav aria-label="Tools">
@@ -90,8 +90,7 @@
       </div>
       <div class="callTools">
         <div class="status"><strong id="sessionState">Ready</strong><small id="speechInfo"></small></div>
-        <span id="helpdeskChip" class="linkChip" data-state="off">HelpDesk: av</span>
-        <div id="callMode" class="modeSwitch" role="radiogroup" aria-label="What you are transcribing" hidden>
+        <div id="callMode" class="modeSwitch" role="radiogroup" aria-label="What you are transcribing" data-helpdesk>
           <button type="button" role="radio" data-mode="call" title="Phone call: the transcript goes to HelpDesk">Phone call</button>
           <button type="button" role="radio" data-mode="meeting" title="Meeting: nothing is sent to HelpDesk">Meeting</button>
         </div>
@@ -143,15 +142,21 @@
             <button class="quiet" id="rename" disabled>Rename speaker</button>
           </div>
         </div>
-        <div class="sheet" id="helpdeskPanel" hidden aria-label="HelpDesk">
-          <div class="sheetTitle"><h2 data-icon="headset">HelpDesk</h2></div>
+        <div class="sheet" id="helpdeskPanel" data-helpdesk aria-label="HelpDesk">
+          <div class="sheetTitle"><h2 data-icon="headset">HelpDesk</h2><span id="helpdeskChip" class="linkChip"></span></div>
           <div class="panelBody">
-            <div><small>Link</small><strong id="helpdeskState"></strong></div>
-            <div><small>Samtale</small><code id="helpdeskCall"></code></div>
-            <button id="helpdeskOpen" class="primary" disabled>Åpne i HelpDesk</button>
-            <label class="pauseRow"><input type="checkbox" id="pauseAI" disabled> Pause AI</label>
-            <p id="helpdeskPaused" class="paused" hidden>New lines are shown in HelpDesk but not sent to the model.</p>
-            <p>Answers, solutions and chat are in HelpDesk. <span id="panelPrivacy">Only text is sent, never audio.</span></p>
+            <div role="status"><strong id="panelTitle"></strong><p id="panelText"></p></div>
+            <output id="panelCode" class="pairCode" hidden></output>
+            <p id="panelProblem" class="problem" hidden></p>
+            <button id="panelConnect" class="primary" hidden>Connect</button>
+            <button id="panelRetry" class="primary" hidden>Try again now</button>
+            <button id="panelPage" class="primary" hidden>Open the page again</button>
+            <button id="panelCancel" hidden>Cancel</button>
+            <button id="helpdeskOpen" class="primary" hidden>Open HelpDesk</button>
+            <label class="pauseRow" id="pauseRow" hidden><input type="checkbox" id="pauseAI"> Pause AI</label>
+            <p id="helpdeskPaused" class="paused" hidden>HelpDesk still shows what is said, but the AI doesn’t answer.</p>
+            <p id="panelPrivacy"></p>
+            <button id="panelSettings" class="quiet">HelpDesk settings</button>
           </div>
         </div>
       </div>
@@ -225,13 +230,7 @@
       <p>Choose the frame rate, sound and capture area on the Captures page.</p>
     </div>
     <div id="speechPage" hidden>
-      <h2 id="engineHead" hidden>Phone calls</h2>
-      <div class="list" id="engineRow" hidden>
-        <label class="row"><span>Transcribe phone calls on<small id="engineHelp"></small></span>
-          <select id="speechEngine" aria-label="Transcribe phone calls on"><option value="local">This PC</option><option value="server">HelpDesk server</option><option value="elevenlabs">ElevenLabs</option></select>
-          <button type="button" id="engineRefresh" title="Ask HelpDesk again what it allows">Check again</button></label>
-        <p id="engineProblem" class="warning" hidden></p>
-      </div>
+      <p id="engineNote" data-helpdesk hidden></p>
       <div class="line"><h2>Models and devices</h2><button id="scanDevices">Refresh devices</button></div>
       <div class="list" id="hardware">
         <div class="row choice"><span>Live transcription<small id="liveDetail"></small></span>
@@ -264,7 +263,7 @@
         <label class="row"><span>Live drafts<small>Show the words while someone speaks. Only finished sentences are saved.</small></span><input type="checkbox" id="drafts"></label>
         <div class="row"><span>Tell speakers apart<small>WeSpeaker · 29 MB. Voice profiles stay in memory for this session.</small></span>
           <button id="speakerModel">Download</button><button id="forgetSpeaker" hidden>Remove</button><input type="checkbox" id="speakers" aria-label="Tell speakers apart"></div>
-        <label class="row"><span>New conversation after a pause<small>Starts the next conversation, and the next HelpDesk call, when nobody has spoken for this long.</small></span>
+        <label class="row"><span>New conversation after a pause<small>Starts the next conversation<span data-helpdesk>, and the next HelpDesk call,</span> when nobody has spoken for this long.</small></span>
           <select id="splitAfter"><option value="0">Off</option><option value="30">30 seconds</option><option value="60">1 minute</option><option value="120">2 minutes</option><option value="300">5 minutes</option></select></label>
         <label class="row"><span>Save audio by default<small>Starts each new session with text and audio saving selected.</small></span><input type="checkbox" id="saveSound"></label>
 
@@ -280,19 +279,39 @@
       <p>A phone device is the headset or USB phone the call plays through. Its input becomes the agent and its output the caller.</p>
     </div>
     <div id="helpdeskPage" hidden>
-      <h2>HelpDesk link</h2>
       <div class="list">
-        <label class="row"><span>Send calls to HelpDesk<small id="sendInfo"></small></span><input id="helpdeskEnabled" type="checkbox"></label>
-        <div class="row"><span>HelpDesk address or key<small id="helpdeskWho"></small></span>
-          <input id="helpdeskTarget" placeholder="helpdesk.example or 192.168.1.10:8700" spellcheck="false" autocomplete="off" aria-label="HelpDesk address or key"><button id="helpdeskConnect">Connect</button></div>
-        <div class="row" id="helpdeskPairRow" hidden><span>Code <strong id="helpdeskCode"></strong><small>Approve it in the browser window that opened. Sign in there first if HelpDesk asks.</small></span><button id="helpdeskCancel">Cancel</button></div>
-        <p id="helpdeskWarning" class="warning" hidden></p>
-        <div class="row"><span>Key<small id="helpdeskTokenState"></small></span><button id="helpdeskForget" hidden>Forget</button></div>
-        <div class="row"><span id="helpdeskTestResult" role="status">Test connects once with the saved address and key.</span><button id="helpdeskTest">Test connection</button></div>
-        <div class="row"><span>Status<small id="helpdeskStatus"></small></span></div>
+        <label class="row"><span>Activate HelpDesk features<small>HelpDesk follows your phone calls and suggests what to say. While this is off, nothing is sent and Toolbox hides everything about HelpDesk.</small></span><input id="helpdeskEnabled" type="checkbox"></label>
       </div>
-      <p>Enter the HelpDesk address and press Connect. HelpDesk opens in the browser, where you sign in and approve this PC. An admin can instead give you a key line from HelpDesk settings to paste here.</p>
-      <p id="sentInfo"></p>
+      <div id="helpdeskOptions" data-helpdesk>
+        <h2>Connection</h2>
+        <div class="list">
+          <div class="row"><span role="status"><b id="linkTitle"></b><small id="linkText"></small></span>
+            <span id="linkChip" class="linkChip"></span>
+            <button id="linkOpen" hidden>Open HelpDesk</button><button id="linkRetry" hidden>Try again now</button>
+            <button id="helpdeskForget" hidden>Sign out</button></div>
+          <div class="row" id="helpdeskPairRow" hidden><output id="helpdeskCode" class="pairCode"></output>
+            <button id="linkPage">Open the page again</button><button id="helpdeskCancel">Cancel</button></div>
+          <div class="row" id="addressRow"><span>HelpDesk address<small>Got a key line from an admin? Paste it here instead.</small></span>
+            <input id="helpdeskTarget" placeholder="helpdesk.example or 192.168.1.10:8700" spellcheck="false" autocomplete="off" aria-label="HelpDesk address or key line"><button id="helpdeskConnect" class="primary">Connect</button></div>
+          <p id="linkProblem" class="problem" role="alert" hidden></p>
+          <p id="helpdeskWarning" class="warning" hidden></p>
+          <p id="keyringWarning" class="warning" hidden>This PC has no keyring to keep the sign-in, so you connect again each time Toolbox starts.</p>
+        </div>
+        <div id="engineRow" hidden>
+          <h2>Phone calls</h2>
+          <div class="list">
+            <label class="row"><span>Transcribe phone calls on<small id="engineHelp"></small></span>
+              <select id="speechEngine" aria-label="Transcribe phone calls on"><option value="local">This PC</option><option value="server">HelpDesk server</option><option value="elevenlabs">ElevenLabs</option></select>
+              <button type="button" id="engineRefresh" title="Ask HelpDesk again what it allows">Check again</button></label>
+            <p id="engineProblem" class="warning" hidden></p>
+          </div>
+        </div>
+        <h2>What HelpDesk gets</h2>
+        <div class="list">
+          <div class="row"><span>Sent<small id="sentInfo"></small></span></div>
+          <div class="row"><span>Never sent<small id="keptInfo"></small></span></div>
+        </div>
+      </div>
     </div>
   </section>
 </main>

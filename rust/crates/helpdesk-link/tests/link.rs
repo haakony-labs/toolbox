@@ -306,7 +306,12 @@ fn an_auth_error_stops_reconnecting_and_shows_the_message() {
     let status = sim.link.status();
     assert_eq!(status.state, State::Disconnected);
     assert!(status.error.contains("disconnected in HelpDesk. Press Connect"), "{}", status.error);
+    assert!(status.refused, "the screens ask to sign in again");
     assert_eq!(sim.of("hello").len(), 1);
+    // Trying again clears it until HelpDesk answers.
+    sim.auth_error = false;
+    sim.link.reconnect();
+    assert!(!sim.link.status().refused);
 }
 
 #[test]

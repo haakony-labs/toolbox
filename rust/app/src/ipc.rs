@@ -629,11 +629,17 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
         "sampleCall" => String::from_utf8(sample(&app, "transcript.txt")?)
             .map(Value::String)
             .map_err(|_| "The practice transcript is damaged.".to_string()),
+        // "Activate HelpDesk features". It can be on before this PC is connected: the screens then
+        // ask to connect.
         "helpdeskConfig" => {
             let s = arg(&args, 0);
             let mut helpdesk = toolbox.helpdesk();
-            let has_url = helpdesk.get("url").and_then(Value::as_str).is_some_and(|u| !u.is_empty());
-            helpdesk.insert("enabled".into(), json!(flag(&s["enabled"]) && has_url));
+            helpdesk.insert("enabled".into(), json!(flag(&s["enabled"])));
+            if !flag(&s["enabled"])
+                && let Some(pairing) = toolbox.pairing.lock().unwrap().as_ref()
+            {
+                pairing.cancel();
+            }
             toolbox.update(Map::from_iter([("helpdesk".to_string(), Value::Object(helpdesk))]))?;
             configure_link(&toolbox).await;
             Ok(toolbox.state())
@@ -649,9 +655,10 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
                 let pairing = helpdesk_link::Pairing::default();
                 *toolbox.pairing.lock().unwrap() = Some(pairing.clone());
                 let device = gethostname::gethostname().to_string_lossy().into_owned();
-                let shown = app.clone();
+                let (shown, page) = (app.clone(), toolbox.clone());
                 let result = pairing
                     .run(&target.base, &device, crate::toolbox::VERSION, move |code| {
+                        *page.pairing_page.lock().unwrap() = code.url.clone();
                         let _ = shown.emit("helpdeskPairing", json!({ "code": code.code, "url": code.url }));
                         if std::env::var_os("TOOLBOX_TEST_PAIR").is_none() {
                             let _ = open::that_detached(&code.url);
@@ -679,6 +686,15 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
             configure_link(&toolbox).await;
             Ok(toolbox.state())
         }
+        // Opens the approval page again, for a browser tab that was closed or never seen.
+        "helpdeskPairPage" => {
+            let page = toolbox.pairing_page.lock().unwrap().clone();
+            if toolbox.pairing.lock().unwrap().is_none() || page.is_empty() {
+                return Err("The code is no longer waiting. Press Connect to get a new one.".into());
+            }
+            open::that_detached(&page).map_err(|e| format!("Could not open the browser: {e}"))?;
+            Ok(Value::Null)
+        }
         "helpdeskCancel" => {
             if let Some(pairing) = toolbox.pairing.lock().unwrap().as_ref() {
                 pairing.cancel();
@@ -694,7 +710,7 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
             configure_link(&toolbox).await;
             Ok(toolbox.state())
         }
-        // Connects again so HelpDesk says afresh what it allows (Speech settings, Check again).
+        // Connects again now: Try again while offline, and Check again for what HelpDesk allows.
         "helpdeskRefresh" => {
             let status = toolbox.link.reconnect().await;
             *toolbox.link_status.lock().unwrap() = status;
@@ -708,12 +724,15 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
                 .map(|agent| json!({ "agent": agent }))
         }
         "helpdeskOpen" => {
+            // The call's own screen while HelpDesk has one, else HelpDesk's front page.
             let screen = toolbox.link_status.lock().unwrap().screen.clone();
-            let lower = screen.to_ascii_lowercase();
+            let home = toolbox.helpdesk().get("url").and_then(Value::as_str).map(helpdesk_link::base_of).unwrap_or_default();
+            let page = if screen.is_empty() { home } else { screen };
+            let lower = page.to_ascii_lowercase();
             if !(lower.starts_with("http://") || lower.starts_with("https://")) {
-                return Err("HelpDesk has not sent a call screen yet.".into());
+                return Err("Connect to HelpDesk first.".into());
             }
-            open::that_detached(&screen).map_err(|e| format!("Could not open the browser: {e}"))?;
+            open::that_detached(&page).map_err(|e| format!("Could not open the browser: {e}"))?;
             Ok(Value::Null)
         }
         "helpdesk" => {

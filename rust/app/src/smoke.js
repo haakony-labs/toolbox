@@ -13,6 +13,18 @@ window.addEventListener('DOMContentLoaded', () => (async () => {
     item.click()
     if (document.getElementById(item.dataset.page + 'Page').hidden) throw Error('Settings navigation failed')
   }
+  // HelpDesk shows nowhere until it is turned on, and then asks to connect.
+  const helpdesk = [...document.querySelectorAll('[data-helpdesk]')]
+  const seen = () => helpdesk.filter(node => getComputedStyle(node).display !== 'none').length
+  if (!helpdesk.length || seen()) throw Error('HelpDesk should be hidden while it is off')
+  $('helpdeskEnabled').checked = true
+  await saveHelpdesk()
+  if (!data.helpdesk.enabled || $('helpdeskChip').textContent !== 'Offline' || $('panelConnect').hidden || $('addressRow').hidden)
+    throw Error('HelpDesk should ask to connect')
+  if (getComputedStyle($('helpdeskPanel')).display === 'none') throw Error('The HelpDesk panel should show')
+  $('helpdeskEnabled').checked = false
+  await saveHelpdesk()
+  if (data.helpdesk.enabled || seen()) throw Error('HelpDesk should hide again')
   await applyState(api.editFolder(null, 'Work / Staff'))
   renderFolders()
   if (!$('folders').querySelector('option[value="Work / Staff"]')) throw Error('Nested folders failed')
