@@ -5716,6 +5716,7 @@ version = "0.16.1"
 dependencies = [
  "toolbox-audio",
  "whisper-rs-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

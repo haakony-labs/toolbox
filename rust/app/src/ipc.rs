@@ -252,17 +252,25 @@ async fn device_test(app: &AppHandle, toolbox: &Arc<Toolbox>) -> Result<Value, S
     let wav = sample(app, "audio/01-regning.wav");
     let stop = cancel.clone();
     let result = blocking(move || -> Result<Value, String> {
-        let options = options?;
+        let mut options = options?;
+        options.cancel = Some(stop.clone());
         if !options.model.is_file() {
             return Err("Download or choose a Whisper model in Settings first.".into());
         }
         let samples = crate::models::test_sample(&wav?)?;
         let start = std::time::Instant::now();
-        let mut worker = toolbox_speech::Worker::start(&options).map_err(|e| e.0)?;
+        let cancelled = |e: toolbox_speech::Error| if e.0 == toolbox_speech::client::CANCELLED { Ok(json!({ "cancelled": true })) } else { Err(e.0) };
+        let mut worker = match toolbox_speech::Worker::start(&options) {
+            Ok(worker) => worker,
+            Err(e) => return cancelled(e),
+        };
         if stop.load(Ordering::SeqCst) {
             return Ok(json!({ "cancelled": true }));
         }
-        let text = worker.transcribe(&samples).map_err(|e| e.0)?;
+        let text = match worker.transcribe(&samples) {
+            Ok(text) => text,
+            Err(e) => return cancelled(e),
+        };
         worker.stop();
         if stop.load(Ordering::SeqCst) {
             return Ok(json!({ "cancelled": true }));

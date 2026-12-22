@@ -44,6 +44,9 @@ pub fn encoder_for(model: &Path) -> Result<PathBuf, String> {
         return Err("Choose a Whisper model to check for a matching encoder.".into());
     };
     let base = quantized_base(stem);
+    if base.starts_with("ggml-large") {
+        return Err("The NPU runs the Base and Small models. Choose one of them, or the GPU or CPU for Large.".into());
+    }
     for root in [stem, base] {
         let xml = model.with_file_name(format!("{root}-encoder-openvino.xml"));
         if xml.is_file() && xml.with_extension("bin").is_file() {

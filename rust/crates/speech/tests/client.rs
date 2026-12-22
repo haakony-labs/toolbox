@@ -51,6 +51,7 @@ fn options(device: &str) -> WorkerOptions {
         openvino: None,
         ready_timeout: Duration::from_secs(20),
         label: "Test worker".into(),
+        cancel: None,
     }
 }
 

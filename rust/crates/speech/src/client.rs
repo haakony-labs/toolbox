@@ -3,6 +3,8 @@
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
@@ -11,8 +13,10 @@ use crate::frame::{write_phrase, write_prompt};
 
 /// How long a phrase may take before the worker counts as hung.
 pub const PHRASE_TIMEOUT: Duration = Duration::from_secs(120);
-/// First-time NPU compilation can take far longer than recognition.
-pub const NPU_FIRST_LOAD_TIMEOUT: Duration = Duration::from_secs(3600);
+/// First-time NPU compilation can take far longer than recognition (minutes for Small).
+pub const NPU_FIRST_LOAD_TIMEOUT: Duration = Duration::from_secs(1200);
+/// What a cancelled start or phrase returns.
+pub const CANCELLED: &str = "Cancelled.";
 
 #[derive(Debug, Clone)]
 pub struct WorkerOptions {
@@ -29,6 +33,8 @@ pub struct WorkerOptions {
     pub ready_timeout: Duration,
     /// Shown in errors, such as "Vulkan on NVIDIA GeForce RTX 3060".
     pub label: String,
+    /// Set to stop the worker while it starts or works (a cancelled device test).
+    pub cancel: Option<Arc<AtomicBool>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +55,7 @@ pub struct Worker {
     openvino: bool,
     failed: Option<Error>,
     label: String,
+    cancel: Option<Arc<AtomicBool>>,
 }
 
 impl Worker {
@@ -69,9 +76,14 @@ impl Worker {
         {
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
+            // Compiling the encoder for the NPU keeps every core busy for minutes: below normal
+            // priority keeps the PC usable meanwhile.
+            const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+            let priority = if options.openvino.is_some() { BELOW_NORMAL_PRIORITY_CLASS } else { 0 };
+            command.creation_flags(CREATE_NO_WINDOW | priority);
         }
         let mut child = command.spawn().map_err(|e| Error(format!("Could not start {}: {e}", options.label)))?;
+        tie_to_app(&child);
         let stdout = child.stdout.take().expect("stdout is piped");
         let stdin = child.stdin.take();
         let (tx, lines) = mpsc::channel();
@@ -93,6 +105,7 @@ impl Worker {
             openvino: options.openvino.is_some(),
             failed: None,
             label: options.label.clone(),
+            cancel: options.cancel.clone(),
         };
         worker.receive("READY", options.ready_timeout)?;
         Ok(worker)
@@ -115,16 +128,34 @@ impl Worker {
         }
         let deadline = std::time::Instant::now() + timeout;
         loop {
+            if self.cancel.as_ref().is_some_and(|c| c.load(Ordering::SeqCst)) {
+                self.failed = Some(Error(CANCELLED.into()));
+                return Err(self.fail());
+            }
             let left = deadline.saturating_duration_since(std::time::Instant::now());
-            match self.lines.recv_timeout(left) {
+            if left.is_zero() {
+                // Named, so the error log tells a slow start (an NPU compiling) from a crash.
+                let waited = if prefix == "READY" { "start" } else { "answer" };
+                self.failed.get_or_insert_with(|| {
+                    Error(format!("{} did not {waited} within {} s. Check the driver and model.", self.label, timeout.as_secs()))
+                });
+                return Err(self.fail());
+            }
+            // Short waits, so a cancel is seen within a quarter second.
+            match self.lines.recv_timeout(left.min(Duration::from_millis(250))) {
+                Err(RecvTimeoutError::Timeout) => continue,
                 // whisper.cpp reports OpenVINO inference exceptions on stdout.
-                Ok(line) if self.openvino && line.starts_with("in openvino ") => return Err(self.fail()),
+                Ok(line) if self.openvino && line.starts_with("in openvino ") => {
+                    let detail: String = line.chars().take(300).collect();
+                    self.failed.get_or_insert_with(|| Error(format!("{} could not process audio ({detail}).", self.label)));
+                    return Err(self.fail());
+                }
                 Ok(line) => {
                     if let Some(rest) = line.strip_prefix(prefix) {
                         return Ok(rest.trim().to_string());
                     }
                 }
-                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => return Err(self.fail()),
+                Err(RecvTimeoutError::Disconnected) => return Err(self.fail()),
             }
         }
     }
@@ -177,6 +208,41 @@ impl Worker {
         let _ = self.child.wait();
     }
 }
+
+/// Windows: puts the worker in a job that closes with this app, so it ends when the app quits or
+/// is killed instead of carrying on alone (an NPU compile can run for many minutes).
+#[cfg(windows)]
+fn tie_to_app(child: &Child) {
+    use std::os::windows::io::AsRawHandle;
+    use std::sync::OnceLock;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
+    };
+    // The handle stays open for the app's life; Windows closes it, and so the job, on exit.
+    static JOB: OnceLock<usize> = OnceLock::new();
+    let job = *JOB.get_or_init(|| unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return 0;
+        }
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &limits as *const _ as *const _,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        );
+        job as usize
+    });
+    if job != 0 {
+        unsafe { AssignProcessToJobObject(job as _, child.as_raw_handle() as _) };
+    }
+}
+
+#[cfg(not(windows))]
+fn tie_to_app(_child: &Child) {}
 
 impl Drop for Worker {
     fn drop(&mut self) {

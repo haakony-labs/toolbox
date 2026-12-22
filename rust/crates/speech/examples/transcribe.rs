@@ -57,6 +57,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         openvino: std::env::var_os("TOOLBOX_ENCODER").map(|xml| (xml.into(), std::env::temp_dir().join("toolbox-encoder-cache"))),
         ready_timeout: Duration::from_secs(120),
         label: "Whisper".into(),
+        cancel: None,
     };
     let started = Instant::now();
     let mut worker = Worker::start(&options)?;

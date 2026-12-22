@@ -203,7 +203,10 @@ $('testDevice').onclick = async () => {
   $('testDevice').textContent = 'Cancel test'
   lockHardware()
   const result = $('testResult')
-  result.replaceChildren('Transcribing sample…', element('small', 'The first run can take longer while the model loads.'))
+  const npu = data.compute?.current?.kind === 'npu'
+  result.replaceChildren(npu ? 'Preparing the NPU…' : 'Transcribing sample…', element('small', npu
+    ? 'The first test on the NPU compiles the model for it, which can take a few minutes. Cancel test stops it.'
+    : 'The first run can take longer while the model loads.'))
   try {
     const { device, seconds, text, cancelled } = await api.testDevice()
     if (cancelled || cancellingTest) {

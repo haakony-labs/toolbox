@@ -25,21 +25,27 @@ struct Choice {
     threads: usize,
 }
 
-fn choose(settings: &Map<String, Value>, inventory: &Inventory) -> Choice {
+/// The chosen device, and for the NPU the GPU to fall back to before the CPU.
+fn choose(settings: &Map<String, Value>, inventory: &Inventory) -> (Choice, Option<Choice>) {
     let described = compute::describe(settings, inventory);
-    let current = &described["current"];
     let threads = described["threads"].as_u64().unwrap_or(4) as usize;
-    let kind = current["kind"].as_str().unwrap_or("cpu");
-    if kind == "cpu" {
-        return Choice { device: "cpu".into(), label: "CPU".into(), gpu: false, npu: false, threads };
-    }
-    Choice {
-        device: current["key"].as_str().unwrap_or("cpu").into(),
-        label: format!("{} on {}", current["backend"].as_str().unwrap_or("GPU"), current["name"].as_str().unwrap_or("GPU")),
-        gpu: true,
-        npu: kind == "npu",
-        threads,
-    }
+    let choice = |device: &Value| {
+        let kind = device["kind"].as_str().unwrap_or("cpu");
+        if kind == "cpu" {
+            return Choice { device: "cpu".into(), label: "CPU".into(), gpu: false, npu: false, threads };
+        }
+        Choice {
+            device: device["key"].as_str().unwrap_or("cpu").into(),
+            label: format!("{} on {}", device["backend"].as_str().unwrap_or("GPU"), device["name"].as_str().unwrap_or("GPU")),
+            gpu: true,
+            npu: kind == "npu",
+            threads,
+        }
+    };
+    let chosen = choice(&described["current"]);
+    let graphics = described["devices"].as_array().and_then(|devices| devices.iter().find(|d| d["kind"] == "gpu")).map(choice);
+    let fallback = if chosen.npu { graphics } else { None };
+    (chosen, fallback)
 }
 
 pub struct Processor {
@@ -49,6 +55,8 @@ pub struct Processor {
     encoder_cache: PathBuf,
     language: String,
     choice: Choice,
+    /// For the NPU: the GPU a failed model moves to, before the CPU.
+    fallback: Option<Choice>,
     workers: HashMap<PathBuf, Arc<Mutex<Worker>>>,
     /// Models whose accelerated worker failed; they run on the CPU from then on.
     failed: HashSet<PathBuf>,
@@ -60,13 +68,15 @@ pub type Warn = Box<dyn Fn(String, &Path) + Send + Sync>;
 
 impl Processor {
     pub fn new(settings: &Map<String, Value>, inventory: &Inventory, language: &str, encoder_cache: &Path) -> Self {
+        let (choice, fallback) = choose(settings, inventory);
         Self {
             program: compute::worker_path(),
             accelerated: compute::gpu_worker_path(),
             neural: compute::npu_worker_path(),
             encoder_cache: encoder_cache.into(),
             language: language.into(),
-            choice: choose(settings, inventory),
+            choice,
+            fallback,
             workers: HashMap::new(),
             failed: HashSet::new(),
             prompt: String::new(),
@@ -79,10 +89,14 @@ impl Processor {
         } else {
             self.choice.clone()
         };
+        self.options_on(model, choice, testing)
+    }
+
+    fn options_on(&self, model: &Path, choice: Choice, testing: bool) -> Result<WorkerOptions, String> {
         let program = if choice.npu { &self.neural } else if choice.gpu { &self.accelerated } else { &self.program };
         let program = program.clone().ok_or("The Whisper worker is missing from this build.")?;
         // The NPU needs the encoder made for this model; the first load compiles it, which the
-        // device test may wait for (compute.cjs allows an hour there).
+        // device test may wait for.
         let openvino = if choice.npu { Some((compute::encoder_for(model)?, self.encoder_cache.clone())) } else { None };
         let ready_timeout = if choice.npu && testing { toolbox_speech::client::NPU_FIRST_LOAD_TIMEOUT } else { Duration::from_secs(120) };
         Ok(WorkerOptions {
@@ -94,6 +108,7 @@ impl Processor {
             openvino,
             ready_timeout,
             label: choice.label,
+            cancel: None,
         })
     }
 
@@ -113,8 +128,22 @@ impl Processor {
             Ok(worker) => worker,
             Err(error) if accelerated => {
                 self.failed.insert(model.into());
-                warn(format!("{error} Using CPU for this model."), model);
-                Worker::start(&self.options(model, true, false)?).map_err(|e| e.0)?
+                // An NPU that can't take the model moves it to the GPU when there is one.
+                let graphics = self.fallback.clone().and_then(|gpu| {
+                    let label = gpu.label.clone();
+                    let options = self.options_on(model, gpu, false).ok()?;
+                    Worker::start(&options).ok().map(|worker| (worker, label))
+                });
+                match graphics {
+                    Some((worker, label)) => {
+                        warn(format!("{error} Using {label} for this model."), model);
+                        worker
+                    }
+                    None => {
+                        warn(format!("{error} Using CPU for this model."), model);
+                        Worker::start(&self.options(model, true, false)?).map_err(|e| e.0)?
+                    }
+                }
             }
             Err(error) => return Err(error),
         };

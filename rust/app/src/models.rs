@@ -49,13 +49,9 @@ const ENCODERS: &[EncoderSource] = &[
         xml: (519_190, "106b178c2c14a8807abe64fdb32bc9a6f6a269ad"),
         bin: (352_616_620, "2ceb0ba081d9469c2c192a32b98c60b3aa301423e33ab629f2a3f869b1d1f24d"),
     },
-    EncoderSource {
-        stem: "ggml-large-v3",
-        folder: "large",
-        xml: (1_353_825, "6d9442a6c0c182c54c76f08fbc63269a525c018c"),
-        bin: (2_547_876_012, "1c439bf2e95bb16e737ac679ebd3674efb929ac6e2ff348b9c961246f8e50da5"),
-    },
 ];
+// Large v3's encoder (2.5 GB, from the same place) is left out: compiling it for an Intel NPU kept
+// every core busy without finishing in Håkon's test (Dec 2026). The NPU runs Base and Small.
 
 impl EncoderSource {
     pub fn bytes(&self) -> u64 {
@@ -63,9 +59,12 @@ impl EncoderSource {
     }
 }
 
-/// Every NPU encoder file this app can download, for Clear speech data.
+/// Every NPU encoder file this app can download (and Large v3's, which earlier builds did), for
+/// Clear speech data.
 pub fn encoder_files(folder: &Path) -> Vec<PathBuf> {
-    ENCODERS.iter().flat_map(|e| ["xml", "bin"].map(|ext| folder.join(format!("{}-encoder-openvino.{ext}", e.stem)))).collect()
+    ENCODERS.iter().map(|e| e.stem).chain(["ggml-large-v3"])
+        .flat_map(|stem| ["xml", "bin"].map(|ext| folder.join(format!("{stem}-encoder-openvino.{ext}"))))
+        .collect()
 }
 
 /// The NPU encoder that can be downloaded for a model file, if any.
@@ -316,14 +315,20 @@ mod tests {
     fn npu_encoders_match_quantized_models_and_sit_beside_them() {
         let folder = std::env::temp_dir().join(format!("toolbox-encoder-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let model = folder.join("ggml-large-v3-q5_0.bin");
-        assert_eq!(encoder_source(&model).unwrap().stem, "ggml-large-v3");
-        assert!(encoder_source(&folder.join("ggml-large-v3-turbo-q5_0.bin")).is_none());
-        assert!(crate::compute::encoder_for(&model).unwrap_err().contains("ggml-large-v3-encoder-openvino.xml"));
+        let model = folder.join("ggml-small-q5_1.bin");
+        assert_eq!(encoder_source(&model).unwrap().stem, "ggml-small");
+        assert!(crate::compute::encoder_for(&model).unwrap_err().contains("ggml-small-encoder-openvino.xml"));
+        for ext in ["xml", "bin"] {
+            std::fs::write(folder.join(format!("ggml-small-encoder-openvino.{ext}")), b"x").unwrap();
+        }
+        assert_eq!(crate::compute::encoder_for(&model).unwrap(), folder.join("ggml-small-encoder-openvino.xml"));
+        // Large models stay off the NPU, even with an encoder beside them.
+        let large = folder.join("ggml-large-v3-q5_0.bin");
+        assert!(encoder_source(&large).is_none());
         for ext in ["xml", "bin"] {
             std::fs::write(folder.join(format!("ggml-large-v3-encoder-openvino.{ext}")), b"x").unwrap();
         }
-        assert_eq!(crate::compute::encoder_for(&model).unwrap(), folder.join("ggml-large-v3-encoder-openvino.xml"));
+        assert!(crate::compute::encoder_for(&large).unwrap_err().contains("Base and Small"));
         assert!(encoder_files(&folder).contains(&folder.join("ggml-large-v3-encoder-openvino.bin")));
         let _ = std::fs::remove_dir_all(&folder);
     }

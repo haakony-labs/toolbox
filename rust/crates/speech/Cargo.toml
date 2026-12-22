@@ -9,6 +9,9 @@ publish.workspace = true
 [dependencies]
 whisper-rs-sys = { version = "0.15.0", optional = true }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
 [features]
 # Builds the worker binary with whisper.cpp. Without it only the client and framing are built.
 whisper = ["dep:whisper-rs-sys"]
