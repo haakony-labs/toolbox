@@ -14,6 +14,8 @@ mod ipc;
 mod library;
 mod login;
 mod media;
+#[cfg(target_os = "linux")]
+mod package;
 mod portal;
 mod quick;
 mod recorder;

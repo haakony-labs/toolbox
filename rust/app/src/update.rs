@@ -90,8 +90,9 @@ pub async fn check(app: &AppHandle, manual: bool) {
         return;
     }
     crate::applog::write(&format!("installing {}", update.version));
-    match update.download_and_install(|_, _| {}, || {}).await {
-        Ok(()) => app.restart(),
+    match install(&update).await {
+        Ok(true) => app.restart(),
+        Ok(false) => crate::applog::write("update cancelled at the password prompt"),
         Err(error) => {
             crate::applog::write(&format!("update failed: {error}"));
             let text = format!("The update could not be installed: {error}\n\nOpen the download page?");
@@ -100,4 +101,24 @@ pub async fn check(app: &AppHandle, manual: bool) {
             }
         }
     }
+}
+
+/// Downloads the update, checks its signature and installs it. False when the user closed the
+/// password prompt.
+async fn install(update: &tauri_plugin_updater::Update) -> Result<bool, String> {
+    let bytes = update.download(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
+    #[cfg(target_os = "linux")]
+    {
+        use tauri::utils::{config::BundleType, platform::bundle_type};
+        let kind = match bundle_type() {
+            Some(BundleType::Rpm) => Some("rpm"),
+            Some(BundleType::Deb) => Some("deb"),
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            return tauri::async_runtime::spawn_blocking(move || crate::package::install(&bytes, kind)).await.map_err(|e| e.to_string())?;
+        }
+    }
+    update.install(bytes).map_err(|e| e.to_string())?;
+    Ok(true)
 }

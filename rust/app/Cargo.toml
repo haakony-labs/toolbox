@@ -46,6 +46,7 @@ tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "i
 wl-clipboard-rs = "0.9.3"
 x11rb = "0.13.2"
 keyring = { version = "3.6.3", features = ["sync-secret-service", "crypto-rust"] }
+tempfile = "3"
 toolbox-audio = { path = "../crates/audio", features = ["pipewire", "pulseaudio"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
