@@ -38,6 +38,9 @@ jobs:
           - { name: Windows, os: windows-2025 }
           - { name: macOS, os: macos-15 }
     runs-on: ${{ matrix.os }}
+    # GitHub's Mac runners often time out in the queue (Dec 2026): a missing Mac build doesn't stop
+    # a release, which then goes out without the Mac installer and update.
+    continue-on-error: ${{ matrix.name == 'macOS' }}
     defaults:
       run:
         shell: bash
@@ -102,7 +105,7 @@ jobs:
 
   release:
     name: Publish the release
-    if: (github.event_name == 'release' && startsWith(github.ref, 'refs/tags/rust-v')) || inputs.publish
+    if: always() && ((github.event_name == 'release' && startsWith(github.ref, 'refs/tags/rust-v')) || inputs.publish)
     needs: package
     runs-on: ubuntu-24.04
     permissions:

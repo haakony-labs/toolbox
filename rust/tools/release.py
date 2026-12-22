@@ -32,9 +32,11 @@ def main(folder, tag, commit=None):
             files.append(plain)
     names = {f.name: f for f in files}
 
-    def entry(suffix):
+    def entry(suffix, required=True):
         # The macOS update bundle is named after the app only, the rest carry the version.
         found = [n for n in names if n.endswith(suffix) and (version in n or suffix == ".app.tar.gz")]
+        if not found and not required:
+            return None
         if len(found) != 1:
             sys.exit(f"expected one {suffix} for {version}, found {found}")
         name = found[0]
@@ -53,8 +55,10 @@ def main(folder, tag, commit=None):
         "linux-x86_64-appimage": appimage,
         "linux-x86_64-deb": entry(".deb"),
         "linux-x86_64-rpm": entry(".rpm"),
-        "darwin-aarch64": entry(".app.tar.gz"),
+        # The Mac build can be switched off in the workflow; the manifest then leaves macOS out.
+        "darwin-aarch64": entry(".app.tar.gz", required=False),
     }
+    platforms = {key: value for key, value in platforms.items() if value}
     manifest = {
         "version": version,
         "notes": f"Haakony Toolbox {version}",
@@ -66,8 +70,9 @@ def main(folder, tag, commit=None):
 
     notes = (f"Haakony Toolbox {version}, the Rust app for Windows, macOS and Linux.\n\n"
              "- Windows: the -setup.exe installer (unsigned: choose More info, then Run anyway).\n"
-             "- macOS: the .dmg (unsigned: right-click the app and choose Open the first time).\n"
-             "- Fedora: the .rpm; Debian and Ubuntu: the .deb; other Linux: the .AppImage.\n\n"
+             + ("- macOS: the .dmg (unsigned: right-click the app and choose Open the first time).\n"
+                if any(n.endswith(".dmg") for n in names) else "")
+             + "- Fedora: the .rpm; Debian and Ubuntu: the .deb; other Linux: the .AppImage.\n\n"
              "Installed copies update themselves from here.")
     if gh("release", "view", tag, "--repo", REPO, check=False).returncode == 0:
         # Made on GitHub's release page: add the files and the notes to it.

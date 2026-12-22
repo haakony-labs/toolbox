@@ -25,7 +25,8 @@ jobs:
         include:
           - { name: Linux, os: ubuntu-24.04, worker: whisper, gpu: vulkan }
           - { name: Windows, os: windows-2025, worker: whisper, gpu: vulkan }
-          - { name: macOS, os: macos-15, worker: metal, gpu: metal }
+          # macOS is off until Håkon turns it back on (Dec 22 2026): GitHub's Mac runners kept timing out.
+          # - { name: macOS, os: macos-15, worker: metal, gpu: metal }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
