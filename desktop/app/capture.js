@@ -172,6 +172,13 @@ async function record(stream, preview, area, fps) {
 async function nativeShot(region) {
   setActivity('starting')
   try {
+    if (!data.wayland) {
+      // Like the Snipping Tool: the screens freeze, then an area, a window or a whole screen.
+      const chosen = await api.snip('shot')
+      if (!chosen) return
+      const image = await createImageBitmap(new Blob([await api.snipImage()], { type: 'image/png' }))
+      return editor.open(image)
+    }
     const id = await showChoices(await api.screenSources())
     if (!id) return
     await api.minimize()
@@ -194,10 +201,17 @@ async function nativeShot(region) {
 async function nativeRecord(region, fps) {
   setActivity('starting')
   try {
-    const source = await showChoices(await api.screenSources())
-    if (!source) return
-    let area
-    if (region) {
+    let source, area
+    if (!data.wayland) {
+      const chosen = await api.snip('record')
+      if (!chosen) return
+      source = chosen.source
+      if (!chosen.full) area = chosen.area
+    } else {
+      source = await showChoices(await api.screenSources())
+      if (!source) return
+    }
+    if (region && data.wayland) {
       await api.minimize()
       await new Promise(resolve => setTimeout(resolve, 400))
       const image = await createImageBitmap(new Blob([await api.grabScreen(source)], { type: 'image/png' }))
@@ -207,6 +221,8 @@ async function nativeRecord(region, fps) {
       chosen.cropped.close()
       area = chosen.selection
     }
+    // Out of the picture, but in the taskbar to stop it (the overlay hid the window).
+    if (!data.wayland) await api.show()
     await api.minimize()
     await new Promise(resolve => setTimeout(resolve, 400))
     await api.startRecording({ source, area, fps, cursor: !!data.settings.cursor, mic: $('mic').checked, computer: $('computer').checked })

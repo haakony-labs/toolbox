@@ -163,6 +163,9 @@ function renderHardware() {
   $('npuDetail').textContent = current.key === 'coreml' ? 'The compiled encoder is installed for this model.' : info.npuInfo
   const selected = devices.find(d => d.id === prefs.computeDevice)
   if (selected?.issue) $('npuDetail').textContent = selected.issue
+  // The Rust app can fetch the NPU encoder for the chosen model.
+  $('npuFiles').hidden = !info.npuDownload
+  $('npuFiles').textContent = 'Download NPU files (' + (info.npuDownload / 1e9).toFixed(1) + ' GB)'
 }
 $('computeDevice').onchange = $('cpuThreads').onchange = () => saveSettings()
 async function refreshDevices() {
@@ -230,6 +233,8 @@ function renderTools() {
 async function checkTools() {
   refreshDevices()
   $('minimizedRow').hidden = data.wayland
+  // The Rust build always lets you drag an area on the frozen screen (except on Wayland).
+  $('region').parentElement.hidden = !!(api.native && !data.wayland)
   $('windowInfo').textContent = data.wayland ? 'Use your desktop’s switch windows of an application shortcut.' :
     'Enable Next and Previous window above. Repeat within a second to cycle. ' + (data.mac ?
     'Requires Accessibility and Automation access. Cmd + the backtick key also works natively.' : 'Requires xdotool and xprop on X11.')
@@ -321,11 +326,15 @@ $('forgetSpeaker').onclick = () => {
 $('download').onclick = () => downloadModel($('models').value)
 $('speakerModel').onclick = () => downloadModel('speaker')
 $('largeModel').onclick = () => downloadModel('large-v3-q5_0', true)
+$('npuFiles').onclick = async () => {
+  await downloadModel('npu')
+  refreshDevices()
+}
 async function downloadModel(id, accuracy = false) {
   $('progress').value = 0
   $('downloadRow').hidden = false
   lockHardware()
-  const controls = ['clearSpeech','download','models','speakerModel','largeModel','listen','forget','forgetSpeaker']
+  const controls = ['clearSpeech','download','models','speakerModel','largeModel','listen','forget','forgetSpeaker','npuFiles']
   for (const key of controls) $(key).disabled = true
   try {
     await applyState(api.download(id, accuracy))

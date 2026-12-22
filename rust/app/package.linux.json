@@ -7,12 +7,19 @@
     ],
     "externalBin": [
       "package/bin/toolbox-whisper",
-      "package/bin/toolbox-whisper-gpu"
+      "package/bin/toolbox-whisper-gpu",
+      "package/bin/toolbox-whisper-npu"
     ],
     "resources": {
       "package/lib/libonnxruntime.so": "libonnxruntime.so",
       "../../desktop/portal.py": "portal.py",
-      "../../desktop/onnxruntime-LICENSE": "onnxruntime-LICENSE"
+      "../../desktop/onnxruntime-LICENSE": "onnxruntime-LICENSE",
+      "package/lib/openvino/libopenvino.so.2651": "libopenvino.so.2651",
+      "package/lib/openvino/libopenvino_c.so.2651": "libopenvino_c.so.2651",
+      "package/lib/openvino/libopenvino_intel_npu_plugin.so": "libopenvino_intel_npu_plugin.so",
+      "package/lib/openvino/libopenvino_ir_frontend.so.2651": "libopenvino_ir_frontend.so.2651",
+      "package/lib/openvino/libtbb.so.12": "libtbb.so.12",
+      "package/lib/openvino/openvino-LICENSE": "openvino-LICENSE"
     },
     "linux": {
       "rpm": {

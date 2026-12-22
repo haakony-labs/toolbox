@@ -20,6 +20,8 @@ struct Choice {
     device: String,
     label: String,
     gpu: bool,
+    /// The NPU through OpenVINO: its own worker, with the model's encoder.
+    npu: bool,
     threads: usize,
 }
 
@@ -29,12 +31,13 @@ fn choose(settings: &Map<String, Value>, inventory: &Inventory) -> Choice {
     let threads = described["threads"].as_u64().unwrap_or(4) as usize;
     let kind = current["kind"].as_str().unwrap_or("cpu");
     if kind == "cpu" {
-        return Choice { device: "cpu".into(), label: "CPU".into(), gpu: false, threads };
+        return Choice { device: "cpu".into(), label: "CPU".into(), gpu: false, npu: false, threads };
     }
     Choice {
         device: current["key"].as_str().unwrap_or("cpu").into(),
         label: format!("{} on {}", current["backend"].as_str().unwrap_or("GPU"), current["name"].as_str().unwrap_or("GPU")),
         gpu: true,
+        npu: kind == "npu",
         threads,
     }
 }
@@ -42,6 +45,8 @@ fn choose(settings: &Map<String, Value>, inventory: &Inventory) -> Choice {
 pub struct Processor {
     program: Option<PathBuf>,
     accelerated: Option<PathBuf>,
+    neural: Option<PathBuf>,
+    encoder_cache: PathBuf,
     language: String,
     choice: Choice,
     workers: HashMap<PathBuf, Arc<Mutex<Worker>>>,
@@ -54,10 +59,12 @@ pub struct Processor {
 pub type Warn = Box<dyn Fn(String, &Path) + Send + Sync>;
 
 impl Processor {
-    pub fn new(settings: &Map<String, Value>, inventory: &Inventory, language: &str) -> Self {
+    pub fn new(settings: &Map<String, Value>, inventory: &Inventory, language: &str, encoder_cache: &Path) -> Self {
         Self {
             program: compute::worker_path(),
             accelerated: compute::gpu_worker_path(),
+            neural: compute::npu_worker_path(),
+            encoder_cache: encoder_cache.into(),
             language: language.into(),
             choice: choose(settings, inventory),
             workers: HashMap::new(),
@@ -66,18 +73,26 @@ impl Processor {
         }
     }
 
-    fn options(&self, model: &Path, cpu: bool) -> Result<WorkerOptions, String> {
-        let choice = if cpu || !self.choice.gpu { Choice { device: "cpu".into(), label: "CPU".into(), gpu: false, threads: self.choice.threads } } else { self.choice.clone() };
-        let program = if choice.gpu { &self.accelerated } else { &self.program };
+    fn options(&self, model: &Path, cpu: bool, testing: bool) -> Result<WorkerOptions, String> {
+        let choice = if cpu || !self.choice.gpu {
+            Choice { device: "cpu".into(), label: "CPU".into(), gpu: false, npu: false, threads: self.choice.threads }
+        } else {
+            self.choice.clone()
+        };
+        let program = if choice.npu { &self.neural } else if choice.gpu { &self.accelerated } else { &self.program };
         let program = program.clone().ok_or("The Whisper worker is missing from this build.")?;
+        // The NPU needs the encoder made for this model; the first load compiles it, which the
+        // device test may wait for (compute.cjs allows an hour there).
+        let openvino = if choice.npu { Some((compute::encoder_for(model)?, self.encoder_cache.clone())) } else { None };
+        let ready_timeout = if choice.npu && testing { toolbox_speech::client::NPU_FIRST_LOAD_TIMEOUT } else { Duration::from_secs(120) };
         Ok(WorkerOptions {
             program,
             model: model.into(),
             language: self.language.clone(),
             threads: choice.threads,
             device: choice.device,
-            openvino: None,
-            ready_timeout: Duration::from_secs(120),
+            openvino,
+            ready_timeout,
             label: choice.label,
         })
     }
@@ -93,15 +108,15 @@ impl Processor {
             return Ok(worker.clone());
         }
         let accelerated = self.choice.gpu && !self.failed.contains(model);
-        let started = Worker::start(&self.options(model, !accelerated)?);
+        let started = self.options(model, !accelerated, false).and_then(|options| Worker::start(&options).map_err(|e| e.0));
         let mut worker = match started {
             Ok(worker) => worker,
             Err(error) if accelerated => {
                 self.failed.insert(model.into());
                 warn(format!("{error} Using CPU for this model."), model);
-                Worker::start(&self.options(model, true)?).map_err(|e| e.0)?
+                Worker::start(&self.options(model, true, false)?).map_err(|e| e.0)?
             }
-            Err(error) => return Err(error.0),
+            Err(error) => return Err(error),
         };
         if !self.prompt.is_empty() {
             worker.prompt(&self.prompt).map_err(|e| e.0)?;
@@ -113,7 +128,7 @@ impl Processor {
 
     /// Worker options on the chosen device with no CPU fallback, for the device test.
     pub fn test_options(&self, model: &Path) -> Result<WorkerOptions, String> {
-        self.options(model, false)
+        self.options(model, false, true)
     }
 
     pub fn set_prompt(&mut self, text: &str) {

@@ -1,6 +1,9 @@
 //! Transcribes a WAV file phrase by phrase through a worker process, as a call would.
 //!
 //! cargo run -p toolbox-speech --example transcribe -- <worker> <model> <file.wav> [language] [device] [prompt]
+//!
+//! With TOOLBOX_ENCODER=<encoder.xml> an OpenVINO worker runs the encoder on `device` (NPU, or CPU
+//! with the CPU plugin beside it, to test without an NPU).
 
 use std::time::{Duration, Instant};
 
@@ -50,7 +53,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         language: args.get(3).cloned().unwrap_or_else(|| "no".into()),
         threads: std::thread::available_parallelism().map_or(4, |n| n.get().min(8)),
         device: args.get(4).cloned().unwrap_or_else(|| "cpu".into()),
-        openvino: None,
+        // TOOLBOX_ENCODER names an OpenVINO encoder (.xml) for an OpenVINO worker.
+        openvino: std::env::var_os("TOOLBOX_ENCODER").map(|xml| (xml.into(), std::env::temp_dir().join("toolbox-encoder-cache"))),
         ready_timeout: Duration::from_secs(120),
         label: "Whisper".into(),
     };

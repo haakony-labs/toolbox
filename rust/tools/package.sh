@@ -14,7 +14,7 @@ case "$triple" in *windows*) exe=.exe ;; esac
 bin=app/package/bin
 (cd ../desktop && node prepare.mjs)
 mkdir -p "$bin" app/package/lib
-rm -f "$bin"/* app/package/lib/*
+rm -f "$bin"/* app/package/lib/*.*
 
 # Shipped workers must run on any x86-64 PC from the last decade: AVX2 and FMA, no -march=native.
 case "$triple" in
@@ -40,6 +40,27 @@ case "$triple" in
     cp "$gpu_dir/release/toolbox-whisper$exe" "$bin/toolbox-whisper-gpu-$triple$exe"
     ;;
 esac
+
+# The NPU worker (Intel NPUs through OpenVINO) on x86-64 Linux and Windows. The OpenVINO runtime
+# comes from its pinned pip wheel, which also carries the CMake files and import libraries the
+# build needs; only the libraries for the NPU go into the package.
+case "$triple" in x86_64-unknown-linux-gnu|x86_64-pc-windows-msvc) ov=$(tools/openvino.sh) ;; *) ov='' ;; esac
+case "$triple" in
+  *linux*) ov_libs="libopenvino.so.2651 libopenvino_c.so.2651 libopenvino_intel_npu_plugin.so libopenvino_ir_frontend.so.2651 libtbb.so.12" ;;
+  *) ov_libs="openvino.dll openvino_c.dll openvino_intel_npu_plugin.dll openvino_intel_npu_compiler.dll
+      openvino_intel_npu_compiler_loader.dll openvino_intel_npu_vm_runtime.dll openvino_ir_frontend.dll tbb12.dll" ;;
+esac
+if [ -n "$ov" ]; then
+  npu_dir=target/npu
+  case "$triple" in *windows*) npu_dir=C:/n ;; esac
+  TOOLBOX_OPENVINO="$ov/openvino" CMAKE_PREFIX_PATH="$ov/openvino" WHISPER_OPENVINO=ON \
+    cargo build --release -p toolbox-speech --features openvino --bin toolbox-whisper --target-dir "$npu_dir"
+  cp "$npu_dir/release/toolbox-whisper$exe" "$bin/toolbox-whisper-npu-$triple$exe"
+  mkdir -p app/package/lib/openvino
+  rm -f app/package/lib/openvino/*
+  for lib in $ov_libs; do cp "$ov/openvino/libs/$lib" app/package/lib/openvino/; done
+  cp "$ov"/openvino-*.dist-info/licenses/LICENSE app/package/lib/openvino/openvino-LICENSE
+fi
 
 # ONNX Runtime from the onnxruntime-node release the Electron build and the speaker tests use.
 ort=1.21.1

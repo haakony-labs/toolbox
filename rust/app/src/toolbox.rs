@@ -18,6 +18,8 @@ pub struct Paths {
     pub config: PathBuf,
     pub snippets: PathBuf,
     pub models: PathBuf,
+    /// OpenVINO's compiled copies of NPU encoders (encoder-cache, as Electron names it).
+    pub encoder_cache: PathBuf,
 }
 
 pub struct Toolbox {

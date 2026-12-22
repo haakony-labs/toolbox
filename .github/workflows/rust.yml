@@ -91,6 +91,12 @@ jobs:
         with:
           path: ~/whisper-models
           key: whisper-tiny-${{ env.WHISPER_TINY_SHA256 }}
+      - name: Base model and NPU encoder (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/cache@v4
+        with:
+          path: ~/openvino-models
+          key: openvino-base-661454e
       - name: Transcribe a practice call
         run: |
           mkdir -p ~/whisper-models
@@ -101,6 +107,30 @@ jobs:
           ./target/release/examples/transcribe ./target/release/toolbox-whisper "$model" \
             ../desktop/app/samples/wattn/audio/01-regning.wav no cpu | tee transcript.txt
           grep -qi "velkommen" transcript.txt
+      - name: NPU worker on OpenVINO's CPU plugin (Linux)
+        if: runner.os == 'Linux'
+        # No NPU on CI: the same OpenVINO encoder path runs on the CPU plugin instead.
+        run: |
+          ov=$(tools/openvino.sh)/openvino
+          TOOLBOX_OPENVINO=$ov CMAKE_PREFIX_PATH=$ov WHISPER_OPENVINO=ON \
+            cargo build --release -p toolbox-speech --features openvino --bin toolbox-whisper --target-dir target/npu
+          cp "$ov"/libs/{libopenvino.so.2651,libopenvino_c.so.2651,libopenvino_intel_cpu_plugin.so,libopenvino_intel_npu_plugin.so,libopenvino_ir_frontend.so.2651,libtbb.so.12} target/npu/release/
+          target/npu/release/toolbox-whisper --list
+          mkdir -p ~/openvino-models && cd ~/openvino-models
+          get() { [ -f "$1" ] || curl -fsSL -o "$1" "$2"; }
+          get ggml-base.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin
+          encoders=https://huggingface.co/twdragon/whisper.cpp-openvino/resolve/661454e2c8545bdffca61b4c99caf76da4480229/base
+          get ggml-base-encoder-openvino.xml $encoders/ggml-base-encoder-openvino.xml
+          get ggml-base-encoder-openvino.bin $encoders/ggml-base-encoder-openvino.bin
+          sha256sum --check - <<'SUMS'
+          60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe  ggml-base.bin
+          832617d9985a27ed2394fe087ade33068d5b78fa29e61ea60522497a4ff6bcde  ggml-base-encoder-openvino.bin
+          SUMS
+          [ "$(git hash-object ggml-base-encoder-openvino.xml)" = c2e2982dfc2c37eebce58397dbdfcb07c139a824 ]
+          cd "$GITHUB_WORKSPACE/rust"
+          TOOLBOX_ENCODER=~/openvino-models/ggml-base-encoder-openvino.xml ./target/release/examples/transcribe \
+            target/npu/release/toolbox-whisper ~/openvino-models/ggml-base.bin ../desktop/app/samples/wattn/audio/01-regning.wav no CPU | tee npu.txt
+          grep -qi "velkommen" npu.txt
       - name: Build the GPU worker (${{ matrix.gpu }})
         # A short folder on Windows: the Vulkan shader tool's build paths pass 260 characters.
         run: cargo build --release -p toolbox-speech --features ${{ matrix.gpu }} --bin toolbox-whisper --target-dir ${{ runner.os == 'Windows' && 'C:/g' || 'target/gpu' }}

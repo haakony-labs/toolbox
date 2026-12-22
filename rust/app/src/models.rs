@@ -23,6 +23,75 @@ pub const MODELS: &[(&str, u64, &str)] = &[
     ("large-v3-turbo-q5_0", 574_041_195, "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"),
 ];
 
+/// OpenVINO encoders for the NPU (MIT, converted by twdragon from whisper.cpp's script), at a
+/// fixed revision. Large v3's also serves the quantized Large v3. Turbo has none published.
+pub const ENCODER_BASE: &str = "https://huggingface.co/twdragon/whisper.cpp-openvino/resolve/661454e2c8545bdffca61b4c99caf76da4480229/";
+
+pub struct EncoderSource {
+    /// e.g. "ggml-base", as the encoder files begin.
+    pub stem: &'static str,
+    folder: &'static str,
+    /// The XML is not in Git LFS, so its Git blob id checks it.
+    xml: (u64, &'static str),
+    bin: (u64, &'static str),
+}
+
+const ENCODERS: &[EncoderSource] = &[
+    EncoderSource {
+        stem: "ggml-base",
+        folder: "base",
+        xml: (271_376, "c2e2982dfc2c37eebce58397dbdfcb07c139a824"),
+        bin: (82_362_540, "832617d9985a27ed2394fe087ade33068d5b78fa29e61ea60522497a4ff6bcde"),
+    },
+    EncoderSource {
+        stem: "ggml-small",
+        folder: "small",
+        xml: (519_190, "106b178c2c14a8807abe64fdb32bc9a6f6a269ad"),
+        bin: (352_616_620, "2ceb0ba081d9469c2c192a32b98c60b3aa301423e33ab629f2a3f869b1d1f24d"),
+    },
+    EncoderSource {
+        stem: "ggml-large-v3",
+        folder: "large",
+        xml: (1_353_825, "6d9442a6c0c182c54c76f08fbc63269a525c018c"),
+        bin: (2_547_876_012, "1c439bf2e95bb16e737ac679ebd3674efb929ac6e2ff348b9c961246f8e50da5"),
+    },
+];
+
+impl EncoderSource {
+    pub fn bytes(&self) -> u64 {
+        self.xml.0 + self.bin.0
+    }
+}
+
+/// Every NPU encoder file this app can download, for Clear speech data.
+pub fn encoder_files(folder: &Path) -> Vec<PathBuf> {
+    ENCODERS.iter().flat_map(|e| ["xml", "bin"].map(|ext| folder.join(format!("{}-encoder-openvino.{ext}", e.stem)))).collect()
+}
+
+/// The NPU encoder that can be downloaded for a model file, if any.
+pub fn encoder_source(model: &Path) -> Option<&'static EncoderSource> {
+    let stem = model.file_stem()?.to_str()?;
+    let base = crate::compute::quantized_base(stem);
+    ENCODERS.iter().find(|e| e.stem == base)
+}
+
+/// Downloads the NPU encoder for `model` beside it and returns the .xml.
+pub async fn download_encoder(
+    model: &Path,
+    base_url: &str,
+    progress: &(dyn Fn(u64) + Send + Sync),
+    cancel: Arc<AtomicBool>,
+) -> Result<PathBuf, String> {
+    let source = encoder_source(model).ok_or("No NPU files are published for this model. Choose Large v3, Small or Base.")?;
+    let folder = model.parent().ok_or("Choose a Whisper model first.")?;
+    let name = |ext: &str| format!("{}-encoder-openvino.{ext}", source.stem);
+    let url = |ext: &str| format!("{base_url}{}/{}", source.folder, name(ext));
+    let quiet = |_: u64| {};
+    let xml = fetch(folder, &name("xml"), &url("xml"), source.xml.0, Expected::GitBlob(source.xml.1), &quiet, cancel.clone()).await?;
+    fetch(folder, &name("bin"), &url("bin"), source.bin.0, Expected::Sha256(source.bin.1), progress, cancel).await?;
+    Ok(xml)
+}
+
 pub fn model_file(folder: &Path, id: &str) -> PathBuf {
     folder.join(format!("ggml-{id}.bin"))
 }
@@ -37,22 +106,32 @@ fn source(id: &str, whisper_base: &str) -> Result<(String, String, u64, String),
     Ok((name.clone(), format!("{whisper_base}{name}"), *size, sha.to_string()))
 }
 
+/// What a download must hash to.
+#[derive(Clone, Copy)]
+enum Expected<'a> {
+    Sha256(&'a str),
+    /// SHA-1 of "blob <size>\0" and the bytes, as Git names a file.
+    GitBlob(&'a str),
+}
+
 /// Counts bytes and hashes them, and reports whole percents.
 struct Check<'a> {
     size: u64,
     received: u64,
     last: i64,
     hash: Sha256,
+    blob: sha1::Sha1,
     progress: &'a (dyn Fn(u64) + Send + Sync),
 }
 
-impl Check<'_> {
+impl<'a> Check<'a> {
     fn add(&mut self, bytes: &[u8]) -> Result<(), String> {
         self.received += bytes.len() as u64;
         if self.received > self.size {
             return Err("Model exceeds the expected size.".into());
         }
         self.hash.update(bytes);
+        self.blob.update(bytes);
         let percent = (self.received * 100 / self.size) as i64;
         if percent != self.last {
             self.last = percent;
@@ -61,9 +140,19 @@ impl Check<'_> {
         Ok(())
     }
 
-    fn finish(self, expected: &str) -> Result<(), String> {
-        let digest: String = self.hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-        if self.received != self.size || digest != expected {
+    fn new(size: u64, progress: &'a (dyn Fn(u64) + Send + Sync)) -> Self {
+        let mut blob = sha1::Sha1::new();
+        blob.update(format!("blob {size}\0").as_bytes());
+        Check { size, received: 0, last: -1, hash: Sha256::new(), blob, progress }
+    }
+
+    fn finish(self, expected: Expected) -> Result<(), String> {
+        let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let matches = match expected {
+            Expected::Sha256(want) => hex(&self.hash.finalize()) == want,
+            Expected::GitBlob(want) => hex(&self.blob.finalize()) == want,
+        };
+        if self.received != self.size || !matches {
             return Err("Model verification failed. Remove the damaged model and retry.".into());
         }
         Ok(())
@@ -79,9 +168,22 @@ pub async fn download(
     cancel: Arc<AtomicBool>,
 ) -> Result<PathBuf, String> {
     let (name, url, size, expected) = source(id, whisper_base)?;
+    fetch(folder, &name, &url, size, Expected::Sha256(&expected), progress, cancel).await
+}
+
+/// Downloads `url` to `folder/name` (or checks the file already there) and returns its path.
+async fn fetch(
+    folder: &Path,
+    name: &str,
+    url: &str,
+    size: u64,
+    expected: Expected<'_>,
+    progress: &(dyn Fn(u64) + Send + Sync),
+    cancel: Arc<AtomicBool>,
+) -> Result<PathBuf, String> {
     std::fs::create_dir_all(folder).map_err(|e| format!("Could not create the model folder: {e}"))?;
-    let dest = folder.join(&name);
-    let mut check = Check { size, received: 0, last: -1, hash: Sha256::new(), progress };
+    let dest = folder.join(name);
+    let mut check = Check::new(size, progress);
     let cancelled = || cancel.load(Ordering::SeqCst);
     if dest.exists() {
         // Check cached models before reuse.
@@ -97,14 +199,14 @@ pub async fn download(
             }
             check.add(&buffer[..n])?;
         }
-        check.finish(&expected)?;
+        check.finish(expected)?;
         return Ok(dest);
     }
     let temp = folder.join(format!("{name}.part"));
     let result = async {
         helpdesk_link::tls();
         let client = reqwest::Client::builder().build().map_err(|e| e.to_string())?;
-        let mut response = client.get(&url).send().await.map_err(|_| "Could not reach the model server. Check the network.".to_string())?;
+        let mut response = client.get(url).send().await.map_err(|_| "Could not reach the model server. Check the network.".to_string())?;
         if !response.status().is_success() {
             return Err(format!("Model download failed (HTTP {}).", response.status().as_u16()));
         }
@@ -117,7 +219,7 @@ pub async fn download(
             file.write_all(&chunk).map_err(|e| format!("Could not save the model: {e}"))?;
         }
         file.sync_all().map_err(|e| e.to_string())?;
-        check.finish(&expected)?;
+        check.finish(expected)?;
         std::fs::rename(&temp, &dest).map_err(|e| e.to_string())?;
         Ok(dest)
     }
@@ -194,13 +296,36 @@ mod tests {
         let digest: String = Sha256::digest(body).iter().map(|b| format!("{b:02x}")).collect();
         let seen = Mutex::new(Vec::new());
         let progress = |p: u64| seen.lock().unwrap().push(p);
-        let mut check = Check { size: body.len() as u64, received: 0, last: -1, hash: Sha256::new(), progress: &progress };
+        let mut check = Check::new(body.len() as u64, &progress);
         check.add(&body[..5]).unwrap();
         check.add(&body[5..]).unwrap();
-        check.finish(&digest).unwrap();
+        check.finish(Expected::Sha256(&digest)).unwrap();
         assert_eq!(*seen.lock().unwrap(), vec![45, 100]);
-        let mut check = Check { size: 3, received: 0, last: -1, hash: Sha256::new(), progress: &progress };
+        // Git's blob id, as `git hash-object` gives it for the same bytes.
+        let mut check = Check::new(body.len() as u64, &progress);
+        check.add(body).unwrap();
+        check.finish(Expected::GitBlob("ac383a24332cbbd2dac41a402343e1a2ebdb05a8")).unwrap();
+        let mut check = Check::new(body.len() as u64, &progress);
+        check.add(body).unwrap();
+        assert!(check.finish(Expected::GitBlob("0000000000000000000000000000000000000000")).is_err());
+        let mut check = Check::new(3, &progress);
         assert!(check.add(body).unwrap_err().contains("exceeds"));
+    }
+
+    #[test]
+    fn npu_encoders_match_quantized_models_and_sit_beside_them() {
+        let folder = std::env::temp_dir().join(format!("toolbox-encoder-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let model = folder.join("ggml-large-v3-q5_0.bin");
+        assert_eq!(encoder_source(&model).unwrap().stem, "ggml-large-v3");
+        assert!(encoder_source(&folder.join("ggml-large-v3-turbo-q5_0.bin")).is_none());
+        assert!(crate::compute::encoder_for(&model).unwrap_err().contains("ggml-large-v3-encoder-openvino.xml"));
+        for ext in ["xml", "bin"] {
+            std::fs::write(folder.join(format!("ggml-large-v3-encoder-openvino.{ext}")), b"x").unwrap();
+        }
+        assert_eq!(crate::compute::encoder_for(&model).unwrap(), folder.join("ggml-large-v3-encoder-openvino.xml"));
+        assert!(encoder_files(&folder).contains(&folder.join("ggml-large-v3-encoder-openvino.bin")));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

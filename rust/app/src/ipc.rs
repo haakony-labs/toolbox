@@ -205,11 +205,11 @@ async fn scan_devices(toolbox: &Arc<Toolbox>) -> Result<(), String> {
         return Ok(());
     }
     let trace = std::env::var_os("TOOLBOX_TRACE").is_some();
-    let worker = crate::compute::gpu_worker_path();
+    let (worker, npu) = (crate::compute::gpu_worker_path(), crate::compute::npu_worker_path());
     if trace {
-        eprintln!("devices: listing with {worker:?}");
+        eprintln!("devices: listing with {worker:?} and {npu:?}");
     }
-    let inventory = blocking(move || crate::compute::discover(worker.as_deref())).await?;
+    let inventory = blocking(move || crate::compute::discover(worker.as_deref(), npu.as_deref())).await?;
     *toolbox.inventory.lock().unwrap() = Some(inventory);
     SCANS.fetch_add(1, Ordering::SeqCst);
     if trace {
@@ -244,7 +244,7 @@ async fn device_test(app: &AppHandle, toolbox: &Arc<Toolbox>) -> Result<Value, S
     let (options, device) = {
         let inventory = toolbox.inventory.lock().unwrap();
         let inventory = inventory.as_ref().expect("checked above");
-        let processor = crate::speech::Processor::new(&settings, inventory, "no");
+        let processor = crate::speech::Processor::new(&settings, inventory, "no", &toolbox.paths.encoder_cache);
         let model = PathBuf::from(settings.get("model").and_then(Value::as_str).unwrap_or_default());
         let device = crate::compute::describe(&settings, inventory)["current"]["name"].clone();
         (processor.test_options(&model), device)
@@ -305,7 +305,7 @@ async fn speech(app: &AppHandle, toolbox: Arc<Toolbox>, args: &[Value]) -> Resul
         let language = if practice { "no".to_string() } else { settings.get("language").and_then(Value::as_str).unwrap_or("auto").to_string() };
         let mut processor = {
             let inventory = toolbox.inventory.lock().unwrap();
-            crate::speech::Processor::new(&settings, inventory.as_ref().expect("discovered"), &language)
+            crate::speech::Processor::new(&settings, inventory.as_ref().expect("discovered"), &language, &toolbox.paths.encoder_cache)
         };
         processor.set_prompt(&toolbox.prompt_text());
         let processor = blocking(move || processor.worker(&model, &warn).map(|_| processor)).await??;
@@ -790,6 +790,15 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
             let progress = move |percent: u64| {
                 let _ = shown.emit("progress", percent);
             };
+            if id == "npu" {
+                // The NPU encoder for the chosen model, beside it.
+                let model = PathBuf::from(toolbox.setting("model").as_str().unwrap_or_default());
+                let base = std::env::var("TOOLBOX_ENCODER_BASE").unwrap_or_else(|_| crate::models::ENCODER_BASE.to_string());
+                let result = crate::models::download_encoder(&model, &base, &progress, cancel).await;
+                toolbox.downloading.lock().unwrap().take();
+                result?;
+                return Ok(toolbox.state());
+            }
             let base = std::env::var("TOOLBOX_MODEL_BASE").unwrap_or_else(|_| crate::models::WHISPER_BASE.to_string());
             let result = crate::models::download(&toolbox.paths.models, &id, &base, &progress, cancel).await;
             toolbox.downloading.lock().unwrap().take();
@@ -817,6 +826,7 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
             let folder = &toolbox.paths.models;
             let mut files = vec![folder.join(crate::models::SPEAKER_FILE)];
             files.extend(crate::models::MODELS.iter().map(|(id, ..)| crate::models::model_file(folder, id)));
+            files.extend(crate::models::encoder_files(folder));
             let current = PathBuf::from(toolbox.setting("model").as_str().unwrap_or_default());
             for file in files.iter().filter(|f| f.exists()) {
                 trash::delete(file).map_err(|e| format!("Could not move {} to the trash: {e}", file.display()))?;
@@ -935,6 +945,7 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
         }
         "audioDevices" => blocking(crate::call::devices).await?,
         "screenSources" => blocking(crate::capture::sources).await?,
+        "snip" => crate::snip::choose(&app, &text(&arg(&args, 0), 20)).await,
         "startRecording" => {
             if toolbox.recording.lock().unwrap().is_some() {
                 return Err("Already recording.".into());
@@ -1044,6 +1055,10 @@ pub async fn ipc_bytes(
             sample(app, &format!("audio/{id}.wav")).map(tauri::ipc::Response::new)
         }
         "sampleAudio" => sample(app, "call.wav").map(tauri::ipc::Response::new),
+        "snipImage" => {
+            let app = app.clone();
+            blocking(move || crate::snip::image(&app)).await?.map(tauri::ipc::Response::new)
+        }
         "grabScreen" => {
             let id = text(&arg(&args, 0), 100);
             blocking(move || crate::capture::grab(&id)).await?.map(tauri::ipc::Response::new)

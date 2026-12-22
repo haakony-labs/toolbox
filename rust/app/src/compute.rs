@@ -31,6 +31,36 @@ pub fn gpu_worker_path() -> Option<PathBuf> {
     beside_app("toolbox-whisper-gpu").or_else(worker_path)
 }
 
+/// The OpenVINO worker, which runs Whisper's encoder on an Intel NPU (Windows and Linux x86-64).
+pub fn npu_worker_path() -> Option<PathBuf> {
+    if cfg!(target_os = "macos") { None } else { beside_app("toolbox-whisper-npu") }
+}
+
+/// The OpenVINO encoder for a model: `<model>-encoder-openvino.xml` and its .bin beside it, also
+/// for a quantized model (ggml-large-v3-q5_0.bin uses ggml-large-v3-encoder-openvino.xml), as
+/// encoderFor in compute.cjs finds it.
+pub fn encoder_for(model: &Path) -> Result<PathBuf, String> {
+    let Some(stem) = model.file_stem().and_then(|s| s.to_str()) else {
+        return Err("Choose a Whisper model to check for a matching encoder.".into());
+    };
+    let base = quantized_base(stem);
+    for root in [stem, base] {
+        let xml = model.with_file_name(format!("{root}-encoder-openvino.xml"));
+        if xml.is_file() && xml.with_extension("bin").is_file() {
+            return Ok(xml);
+        }
+    }
+    Err(format!("Place {base}-encoder-openvino.xml and its .bin beside your Whisper model."))
+}
+
+/// "ggml-large-v3" for "ggml-large-v3-q5_0".
+pub fn quantized_base(stem: &str) -> &str {
+    match stem.rsplit_once("-q") {
+        Some((base, quant)) if quant.len() == 3 && quant.as_bytes()[0].is_ascii_digit() && quant.as_bytes()[1] == b'_' && quant.as_bytes()[2].is_ascii_digit() => base,
+        _ => stem,
+    }
+}
+
 pub fn max_threads() -> usize {
     std::thread::available_parallelism().map_or(4, |n| n.get())
 }
@@ -67,14 +97,18 @@ fn traced(listed: Result<Vec<Device>, toolbox_speech::Error>) -> Result<Vec<Devi
     listed
 }
 
-pub fn discover(worker: Option<&Path>) -> Inventory {
+pub fn discover(worker: Option<&Path>, npu_worker: Option<&Path>) -> Inventory {
     let backend = if cfg!(target_os = "macos") { "Metal" } else { "Vulkan" };
-    let (devices, issue) = match worker {
+    // Both lists at once: OpenVINO can take a few seconds to look at its devices.
+    let (graphics, neural) = std::thread::scope(|scope| {
+        let neural = scope.spawn(|| npu_worker.map(|w| traced(toolbox_speech::list_devices(w))));
+        let graphics = worker.map(|w| traced(toolbox_speech::list_devices(w)));
+        (graphics, neural.join().unwrap_or(None))
+    });
+    let (mut devices, issue) = match graphics {
         None => (Vec::new(), format!("{backend} is not included in this build.")),
-        Some(worker) => match traced(toolbox_speech::list_devices(worker)) {
-            Ok(devices) => (devices, String::new()),
-            Err(_) => (Vec::new(), format!("Could not start {backend}. Check the driver and try again.")),
-        },
+        Some(Ok(devices)) => (devices.into_iter().filter(|d| d.kind != DeviceKind::Npu).collect(), String::new()),
+        Some(Err(_)) => (Vec::new(), format!("Could not start {backend}. Check the driver and try again.")),
     };
     let gpu_issue = if !issue.is_empty() {
         issue
@@ -83,10 +117,16 @@ pub fn discover(worker: Option<&Path>) -> Inventory {
     } else {
         String::new()
     };
-    let npu_issue = if cfg!(target_os = "macos") {
-        "Core ML acceleration comes with the macOS build of the worker.".to_string()
-    } else {
-        "OpenVINO found no Intel NPU. Check the NPU driver and device permissions.".to_string()
+    let npu_issue = match neural {
+        _ if cfg!(target_os = "macos") => "Core ML acceleration comes with the macOS build of the worker.".to_string(),
+        None => "OpenVINO is not included in this build.".to_string(),
+        Some(Err(_)) => "Could not start OpenVINO. Check the NPU driver and try again.".to_string(),
+        Some(Ok(found)) => {
+            let npus: Vec<Device> = found.into_iter().filter(|d| d.kind == DeviceKind::Npu).collect();
+            let none = npus.is_empty();
+            devices.extend(npus);
+            if none { "OpenVINO found no Intel NPU. Check the NPU driver and device permissions.".to_string() } else { String::new() }
+        }
     };
     Inventory { devices, gpu_issue, npu_issue }
 }
@@ -108,17 +148,29 @@ pub fn cpu() -> Value {
 pub fn describe(settings: &Map<String, Value>, inventory: &Inventory) -> Value {
     let (device, threads) = preferences(settings, max_threads());
     let backend = if cfg!(target_os = "macos") { "Metal" } else { "Vulkan" };
+    let model = settings.get("model").and_then(Value::as_str).filter(|m| !m.is_empty()).map(PathBuf::from);
     let mut devices: Vec<Value> = inventory
         .devices
         .iter()
-        .map(|d| device_json(d, if d.kind == DeviceKind::Npu { "OpenVINO" } else { backend }))
+        .map(|d| {
+            let mut device = device_json(d, if d.kind == DeviceKind::Npu { "OpenVINO" } else { backend });
+            if d.kind == DeviceKind::Npu {
+                // The NPU runs the encoder that belongs to the chosen model.
+                let encoder = model.as_deref().ok_or_else(|| "Choose a Whisper model to check for a matching encoder.".to_string()).and_then(encoder_for);
+                match encoder {
+                    Ok(xml) => device["encoder"] = json!(xml.display().to_string()),
+                    Err(issue) => device["issue"] = json!(issue),
+                }
+            }
+            device
+        })
         .collect();
     devices.push(cpu());
     let find_kind = |kind: &str| devices.iter().find(|d| d["kind"] == kind).cloned();
     let automatic = find_kind("gpu").or_else(|| find_kind("integrated")).unwrap_or_else(cpu);
     let selected = if device == "auto" { Some(automatic.clone()) } else { devices.iter().find(|d| d["id"] == device.as_str()).cloned() };
     let fallback = selected.as_ref().is_none_or(|s| s.get("issue").is_some());
-    let neural = devices.iter().find(|d| d["kind"] == "npu");
+    let neural = devices.iter().find(|d| d["kind"] == "npu").cloned();
     json!({
         "devices": devices,
         "automatic": automatic,
@@ -128,7 +180,17 @@ pub fn describe(settings: &Map<String, Value>, inventory: &Inventory) -> Value {
         "defaultThreads": default_threads(),
         "maxThreads": max_threads(),
         "gpuIssue": inventory.gpu_issue,
-        "npuInfo": if neural.is_some() { "OpenVINO runs the encoder on the NPU. The CPU decodes text.".to_string() } else { inventory.npu_issue.clone() },
+        "npuInfo": match &neural {
+            None => json!(inventory.npu_issue),
+            Some(npu) => npu.get("issue").cloned().unwrap_or_else(|| json!("OpenVINO runs the encoder on the NPU. The CPU decodes text.")),
+        },
+        // Whether the NPU files for the chosen model can be downloaded here.
+        // Bytes of NPU files that can be downloaded for the chosen model, 0 when none are needed.
+        "npuDownload": if neural.as_ref().is_some_and(|n| n.get("issue").is_some()) {
+            model.as_deref().and_then(crate::models::encoder_source).map_or(0, |e| e.bytes())
+        } else {
+            0
+        },
     })
 }
 
@@ -158,5 +220,22 @@ mod tests {
         let gone = describe(json!({ "computeDevice": "gpu:other" }).as_object().unwrap(), &inventory);
         assert_eq!(gone["current"]["id"], "cpu");
         assert_eq!(gone["fallback"], true);
+    }
+
+    #[test]
+    fn the_npu_needs_the_models_encoder() {
+        let inventory = Inventory {
+            devices: toolbox_speech::parse_devices("npu\tNPU\tIntel(R) AI Boost\t0\n"),
+            gpu_issue: "No Vulkan GPU detected.".into(),
+            npu_issue: String::new(),
+        };
+        let settings = json!({ "computeDevice": "npu:NPU", "model": "/nowhere/ggml-small.bin" });
+        let described = describe(settings.as_object().unwrap(), &inventory);
+        assert_eq!(described["devices"][0]["kind"], "npu");
+        assert!(described["devices"][0]["issue"].as_str().unwrap().contains("ggml-small-encoder-openvino.xml"));
+        assert_eq!(described["fallback"], true);
+        assert_eq!(described["npuDownload"], 352_616_620 + 519_190);
+        let turbo = json!({ "computeDevice": "npu:NPU", "model": "/nowhere/ggml-large-v3-turbo-q5_0.bin" });
+        assert_eq!(describe(turbo.as_object().unwrap(), &inventory)["npuDownload"], 0);
     }
 }

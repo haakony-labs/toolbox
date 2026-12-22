@@ -18,6 +18,7 @@ mod quick;
 mod recorder;
 mod models;
 mod secrets;
+mod snip;
 mod snippets;
 mod switching;
 mod speech;
@@ -96,6 +97,15 @@ pub fn sync_login_item(app: &tauri::AppHandle) {
 }
 
 pub fn show(window: &WebviewWindow, action: Option<&str>) {
+    // Screenshots and recordings start on the frozen screen, as the Snipping Tool does: the
+    // window comes up afterwards, with the result. Wayland keeps the chooser in the window.
+    let wayland = window.try_state::<Arc<Toolbox>>().is_some_and(|t| t.wayland);
+    if let Some(action @ ("screenshot" | "record")) = action
+        && !wayland
+    {
+        let _ = window.emit_to("main", "action", action);
+        return;
+    }
     let _ = window.unminimize();
     let _ = window.show();
     let _ = window.set_focus();
@@ -161,6 +171,7 @@ fn main() {
     let paths_setting = settings.get("paths").cloned().unwrap_or_default();
     let paths = Paths {
         models: data.join("speech"),
+        encoder_cache: data.join("encoder-cache"),
         config,
         snippets: snippets_file,
     };
@@ -201,7 +212,7 @@ fn main() {
                 })
                 .build(),
         )
-        .invoke_handler(tauri::generate_handler![ipc::ipc, ipc::ipc_bytes, smoke_result, test_report])
+        .invoke_handler(tauri::generate_handler![ipc::ipc, ipc::ipc_bytes, snip::snip_call, smoke_result, test_report])
         .register_asynchronous_uri_scheme_protocol("toolbox", |context, request, responder| {
             let app = context.app_handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
@@ -287,6 +298,7 @@ fn main() {
                 portal: Default::default(),
             });
             app.manage(toolbox.clone());
+            app.manage(snip::Snip::default());
             tauri::async_runtime::spawn({
                 let toolbox = toolbox.clone();
                 async move { ipc::configure_link(&toolbox).await }
