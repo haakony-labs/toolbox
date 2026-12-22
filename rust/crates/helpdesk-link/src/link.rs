@@ -51,6 +51,9 @@ impl State {
 /// What the settings page and the HelpDesk panel show.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Status {
+    /// Counts changes. A status reaches the screens both as an event and as the answer to a call,
+    /// in either order, so an older one must not replace a newer.
+    pub revision: u64,
     pub state: State,
     pub agent: String,
     pub call: Option<String>,
@@ -146,6 +149,7 @@ pub struct Link {
     socket: Option<Socket>,
     next_conn: u64,
     state: State,
+    revision: u64,
     attempt: usize,
     retry_at: Option<u64>,
     error: String,
@@ -186,6 +190,7 @@ impl Link {
             socket: None,
             next_conn: 0,
             state: State::Off,
+            revision: 0,
             attempt: 0,
             retry_at: None,
             error: String::new(),
@@ -211,6 +216,7 @@ impl Link {
 
     pub fn status(&self) -> Status {
         Status {
+            revision: self.revision,
             state: self.state,
             agent: self.config.agent.clone(),
             call: self.current.clone(),
@@ -234,6 +240,7 @@ impl Link {
     }
 
     fn changed(&mut self) {
+        self.revision += 1;
         let status = self.status();
         self.effects.push(Effect::Changed(status));
     }

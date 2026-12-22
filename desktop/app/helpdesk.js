@@ -112,6 +112,8 @@ function agentName() {
 }
 
 function renderLink(status = linkStatus) {
+  // Answers and events cross on their way here: an older status never replaces a newer one.
+  if (status.revision < linkStatus.revision) status = linkStatus
   const wasRefused = linkStatus.refused
   linkStatus = status
   if (status.state === 'disconnected') linkDown = true

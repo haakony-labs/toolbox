@@ -152,7 +152,7 @@ pub fn load_settings(saved: &Value, wayland: bool, max_threads: usize) -> Map<St
 
 fn status_json(status: &Status) -> Value {
     json!({
-        "state": status.state.as_str(), "agent": status.agent, "call": status.call, "screen": status.screen,
+        "revision": status.revision, "state": status.state.as_str(), "agent": status.agent, "call": status.call, "screen": status.screen,
         "paused": status.paused, "error": status.error, "refused": status.refused, "warning": status.warning, "pending": status.pending,
         "engines": status.speech.as_ref().map(|offer| offer.engines.clone())
     })
@@ -198,6 +198,14 @@ impl Toolbox {
 
     pub fn helpdesk(&self) -> Map<String, Value> {
         self.setting("helpdesk").as_object().cloned().unwrap_or_default()
+    }
+
+    /// Keeps the newest status: events and answers from the link arrive in any order.
+    pub fn set_link_status(&self, status: Status) {
+        let mut current = self.link_status.lock().unwrap();
+        if status.revision >= current.revision {
+            *current = status;
+        }
     }
 
     /// The link's status for the screens, with why audio can't go to this HelpDesk.

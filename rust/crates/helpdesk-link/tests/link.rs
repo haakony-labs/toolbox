@@ -298,6 +298,17 @@ fn pause_ai_sends_call_pause_ai_only_on_a_change() {
 }
 
 #[test]
+fn each_change_has_a_newer_revision() {
+    let mut sim = Sim::new();
+    let before = sim.link.status().revision;
+    sim.configure(true);
+    let connected = sim.link.status();
+    assert_eq!(connected.state, State::Connected);
+    assert!(connected.revision > before);
+    assert!(sim.link.reconnect().revision > connected.revision);
+}
+
+#[test]
 fn an_auth_error_stops_reconnecting_and_shows_the_message() {
     let mut sim = Sim::new();
     sim.auth_error = true;

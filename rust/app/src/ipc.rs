@@ -128,7 +128,7 @@ pub async fn configure_link(toolbox: &Toolbox) {
         Ok(status) => status,
         Err(_) => toolbox.link.configure(Config::default()).await.unwrap_or_default(),
     };
-    *toolbox.link_status.lock().unwrap() = status;
+    toolbox.set_link_status(status);
     if !enabled {
         toolbox.glossary.lock().unwrap().clear();
     }
@@ -713,7 +713,7 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
         // Connects again now: Try again while offline, and Check again for what HelpDesk allows.
         "helpdeskRefresh" => {
             let status = toolbox.link.reconnect().await;
-            *toolbox.link_status.lock().unwrap() = status;
+            toolbox.set_link_status(status);
             Ok(toolbox.link_json())
         }
         "helpdeskTest" => {
@@ -765,7 +765,7 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
                 _ => return Err("Unknown HelpDesk event.".into()),
             }
             let status = link.status().await;
-            *toolbox.link_status.lock().unwrap() = status;
+            toolbox.set_link_status(status);
             Ok(toolbox.link_json())
         }
         "list" => Ok(toolbox.library().list()),
