@@ -44,7 +44,7 @@ pub fn encoder_for(model: &Path) -> Result<PathBuf, String> {
         return Err("Choose a Whisper model to check for a matching encoder.".into());
     };
     let base = quantized_base(stem);
-    if base.starts_with("ggml-large") {
+    if is_large(model) {
         return Err("The NPU runs the Base and Small models. Choose one of them, or the GPU or CPU for Large.".into());
     }
     for root in [stem, base] {
@@ -54,6 +54,11 @@ pub fn encoder_for(model: &Path) -> Result<PathBuf, String> {
         }
     }
     Err(format!("Place {base}-encoder-openvino.xml and its .bin beside your Whisper model."))
+}
+
+/// Large v3 and its quantized and turbo versions: too big for the NPU.
+pub fn is_large(model: &Path) -> bool {
+    model.file_stem().and_then(|s| s.to_str()).is_some_and(|stem| stem.starts_with("ggml-large"))
 }
 
 /// "ggml-large-v3" for "ggml-large-v3-q5_0".
@@ -172,12 +177,21 @@ pub fn describe(settings: &Map<String, Value>, inventory: &Inventory) -> Value {
     let find_kind = |kind: &str| devices.iter().find(|d| d["kind"] == kind).cloned();
     let automatic = find_kind("gpu").or_else(|| find_kind("integrated")).unwrap_or_else(cpu);
     let selected = if device == "auto" { Some(automatic.clone()) } else { devices.iter().find(|d| d["id"] == device.as_str()).cloned() };
-    let fallback = selected.as_ref().is_none_or(|s| s.get("issue").is_some());
     let neural = devices.iter().find(|d| d["kind"] == "npu").cloned();
+    // Large models skip the NPU and go to the graphics: as the live model with the NPU chosen,
+    // and for finished lines ("Best accuracy").
+    let graphics = find_kind("gpu").or_else(|| find_kind("integrated"));
+    let large_on_npu = selected.as_ref().is_some_and(|s| s["kind"] == "npu") && model.as_deref().is_some_and(is_large);
+    let selected = if large_on_npu { Some(graphics.clone().unwrap_or_else(cpu)) } else { selected };
+    let fallback = selected.as_ref().is_none_or(|s| s.get("issue").is_some());
+    let current = if fallback { cpu() } else { selected.unwrap_or_else(cpu) };
+    let npu_chosen = device.starts_with("npu:");
+    let final_device = if npu_chosen && !fallback { graphics.unwrap_or_else(cpu) } else { current.clone() };
     json!({
         "devices": devices,
         "automatic": automatic,
-        "current": if fallback { cpu() } else { selected.unwrap_or_else(cpu) },
+        "current": current,
+        "finalDevice": final_device["name"],
         "fallback": fallback,
         "threads": if threads > 0 { threads } else { default_threads() },
         "defaultThreads": default_threads(),
@@ -185,7 +199,10 @@ pub fn describe(settings: &Map<String, Value>, inventory: &Inventory) -> Value {
         "gpuIssue": inventory.gpu_issue,
         "npuInfo": match &neural {
             None => json!(inventory.npu_issue),
-            Some(npu) => npu.get("issue").cloned().unwrap_or_else(|| json!("OpenVINO runs the encoder on the NPU. The CPU decodes text.")),
+            Some(npu) => npu.get("issue").cloned().unwrap_or_else(|| {
+                let large = final_device["name"].as_str().filter(|_| npu_chosen).map(|name| format!(" Large models run on {name}.")).unwrap_or_default();
+                json!(format!("OpenVINO runs the encoder on the NPU. The CPU decodes text.{large}"))
+            }),
         },
         // Whether the NPU files for the chosen model can be downloaded here.
         // Bytes of NPU files that can be downloaded for the chosen model, 0 when none are needed.
@@ -240,5 +257,19 @@ mod tests {
         assert_eq!(described["npuDownload"], 352_616_620 + 519_190);
         let turbo = json!({ "computeDevice": "npu:NPU", "model": "/nowhere/ggml-large-v3-turbo-q5_0.bin" });
         assert_eq!(describe(turbo.as_object().unwrap(), &inventory)["npuDownload"], 0);
+    }
+
+    #[test]
+    fn large_models_skip_the_npu_for_the_graphics() {
+        let inventory = Inventory {
+            devices: toolbox_speech::parse_devices("npu\tNPU\tIntel(R) AI Boost\t0\nintegrated\t0\tIntel(R) Arc(TM) Graphics\t0\n"),
+            gpu_issue: String::new(),
+            npu_issue: String::new(),
+        };
+        let large = json!({ "computeDevice": "npu:NPU", "model": "/nowhere/ggml-large-v3-q5_0.bin" });
+        let described = describe(large.as_object().unwrap(), &inventory);
+        assert_eq!(described["current"]["kind"], "integrated");
+        assert_eq!(described["fallback"], false);
+        assert_eq!(described["finalDevice"], "Intel(R) Arc(TM) Graphics");
     }
 }

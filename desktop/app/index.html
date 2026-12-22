@@ -257,7 +257,7 @@
         <label class="row"><span>Live drafts<small>Show temporary words every two seconds. Only finished lines are saved.</small></span><input type="checkbox" id="drafts"></label>
         <div class="row"><span>Tell speakers apart<small>WeSpeaker · 29 MB. Voice profiles stay in memory for this session.</small></span>
           <button id="speakerModel">Download</button><button id="forgetSpeaker" hidden>Remove</button><input type="checkbox" id="speakers" aria-label="Tell speakers apart"></div>
-        <div class="row"><span>Best accuracy<small>Use slower Large v3 for finished lines. Stopping may take longer.</small></span>
+        <div class="row"><span>Best accuracy<small id="accuracyInfo">Use slower Large v3 for finished lines. Stopping may take longer.</small></span>
           <button id="largeModel">Download 1.08 GB</button><input type="checkbox" id="accuracy" aria-label="Best accuracy"></div>
         <label class="row"><span>New conversation after a pause<small>Starts the next conversation, and the next HelpDesk call, when nobody has spoken for this long.</small></span>
           <select id="splitAfter"><option value="0">Off</option><option value="30">30 seconds</option><option value="60">1 minute</option><option value="120">2 minutes</option><option value="300">5 minutes</option></select></label>

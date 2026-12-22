@@ -43,7 +43,9 @@ fn choose(settings: &Map<String, Value>, inventory: &Inventory) -> (Choice, Opti
         }
     };
     let chosen = choice(&described["current"]);
-    let graphics = described["devices"].as_array().and_then(|devices| devices.iter().find(|d| d["kind"] == "gpu")).map(choice);
+    let devices = described["devices"].as_array().cloned().unwrap_or_default();
+    let find = |kind: &str| devices.iter().find(|d| d["kind"] == kind).map(choice);
+    let graphics = find("gpu").or_else(|| find("integrated"));
     let fallback = if chosen.npu { graphics } else { None };
     (chosen, fallback)
 }
@@ -83,9 +85,13 @@ impl Processor {
         }
     }
 
+    fn cpu(&self) -> Choice {
+        Choice { device: "cpu".into(), label: "CPU".into(), gpu: false, npu: false, threads: self.choice.threads }
+    }
+
     fn options(&self, model: &Path, cpu: bool, testing: bool) -> Result<WorkerOptions, String> {
         let choice = if cpu || !self.choice.gpu {
-            Choice { device: "cpu".into(), label: "CPU".into(), gpu: false, npu: false, threads: self.choice.threads }
+            self.cpu()
         } else {
             self.choice.clone()
         };
@@ -123,7 +129,14 @@ impl Processor {
             return Ok(worker.clone());
         }
         let accelerated = self.choice.gpu && !self.failed.contains(model);
-        let started = self.options(model, !accelerated, false).and_then(|options| Worker::start(&options).map_err(|e| e.0));
+        // Large models never go to the NPU: with the NPU chosen they run on the graphics (or the
+        // CPU without one), as the Windows app did for "Best accuracy".
+        let started = if self.choice.npu && compute::is_large(model) {
+            let choice = self.fallback.clone().unwrap_or_else(|| self.cpu());
+            self.options_on(model, choice, false).and_then(|options| Worker::start(&options).map_err(|e| e.0))
+        } else {
+            self.options(model, !accelerated, false).and_then(|options| Worker::start(&options).map_err(|e| e.0))
+        };
         let mut worker = match started {
             Ok(worker) => worker,
             Err(error) if accelerated => {

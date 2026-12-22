@@ -313,6 +313,9 @@ function renderSettings() {
   $('forgetSpeaker').hidden = !data.speakerReady
   $('speakers').disabled = !!activity || !data.speakerReady
   $('accuracy').disabled = !!activity || !large
+  // Which device does the finished lines (Large skips the NPU), so live and final are both visible.
+  $('accuracyInfo').textContent = 'Use slower Large v3 for finished lines' +
+    (data.compute?.finalDevice ? ', on ' + data.compute.finalDevice : '') + '. Stopping may take longer.'
   $('models').onchange()
   renderTools()
   renderHelpdeskSettings()
