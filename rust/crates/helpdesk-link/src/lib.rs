@@ -1,5 +1,5 @@
 //! The ToolBox side of the HelpDesk link: call text and metadata to the HelpDesk container over a
-//! WebSocket, never audio. A port of desktop/app/helpdesk-link.cjs.
+//! WebSocket, never audio (that is `helpdesk-speech`, opt-in). A port of desktop/app/helpdesk-link.cjs.
 //!
 //! [`Link`] is the state machine with no I/O; [`LinkHandle`] runs it on a Tokio task.
 
@@ -7,6 +7,8 @@ pub mod address;
 pub mod driver;
 pub mod link;
 pub mod pair;
+
+pub use helpdesk_protocol::SpeechOffer;
 
 pub use address::{check_url, private_host};
 pub use driver::{Event, LinkHandle, test_connection};

@@ -1,6 +1,6 @@
 'use strict'
 const fields = ['cursor','center','minimized','history', 'capacity', 'background', 'shortcuts', 'language', 'drafts', 'speakers', 'accuracy', 'saveSound',
-  'login','keepImages','keepFiles','paste','fps','microphone','output','autoSave','autoMp4','saveLive','splitAfter']
+  'login','keepImages','keepFiles','paste','fps','microphone','output','autoSave','autoMp4','saveLive','splitAfter','speechEngine']
 const keyNames = { nextWindow: 'Next window of this app', previousWindow: 'Previous window of this app', clipboard: 'Quick picker', screenshot: 'Take screenshot', record: 'Record screen', transcribe: 'Transcribe' }
 let tools = {}, binding, lastSound
 
@@ -230,9 +230,10 @@ function renderTools() {
   $('cliStatus').textContent = tools.speech ? 'whisper-cli is ready' : data.mac ? 'Install with brew install whisper.cpp' : 'Install whisper-cli or use a build with Whisper included.'
   $('ffmpegStatus').textContent = tools.ffmpeg ? 'Ready to export GIF and MP4' : 'Install FFmpeg for GIF and MP4 exports.'
   const ready = tools.speech && data.settings.model
+  const outside = routeText()
   $('speechReady').textContent = ready ? 'Ready on device' : 'Setup needed'
   $('speechReady').classList.toggle('warning', !ready)
-  $('speechInfo').textContent = ready ? 'Whisper · ' + data.settings.model.split('/').pop().replace(/^ggml-|\.bin$/g,'') +
+  $('speechInfo').textContent = outside && activity !== 'practice' ? outside : ready ? 'Whisper · ' + data.settings.model.split('/').pop().replace(/^ggml-|\.bin$/g,'') +
     ' · ' + ($('language').selectedOptions[0]?.text || 'Auto') +
     (usingCPU || data.compute?.fallback ? ' · CPU fallback' : data.compute ? ' · ' + data.compute.current.name : '') : 'Choose a model in Speech settings'
   $('speechInfo').title = $('speechInfo').textContent

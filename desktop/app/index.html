@@ -130,7 +130,7 @@
           <div class="scroll" id="conversation" hidden tabindex="0" aria-label="Speaker turns"></div>
           <div id="welcome" class="intro">
             <div class="illustration" data-icon="wave"></div><h2>Ready to transcribe</h2>
-            <p>Choose your microphone, computer audio or both, then start transcription. Audio and text stay on this device.</p>
+            <p>Choose your microphone, computer audio or both, then start transcription. <span id="introPrivacy">Audio and text stay on this device.</span></p>
             <button id="example" data-icon="play">Try a sample recording</button>
             <button id="pasteText" class="quiet">Paste a transcript</button>
           </div>
@@ -150,7 +150,7 @@
             <button id="helpdeskOpen" class="primary" disabled>Åpne i HelpDesk</button>
             <label class="pauseRow"><input type="checkbox" id="pauseAI" disabled> Pause AI</label>
             <p id="helpdeskPaused" class="paused" hidden>New lines are shown in HelpDesk but not sent to the model.</p>
-            <p>Answers, solutions and chat are in HelpDesk. Only text is sent, never audio.</p>
+            <p>Answers, solutions and chat are in HelpDesk. <span id="panelPrivacy">Only text is sent, never audio.</span></p>
           </div>
         </div>
       </div>
@@ -223,6 +223,12 @@
       <p>Choose the frame rate, sound and capture area on the Captures page.</p>
     </div>
     <div id="speechPage" hidden>
+      <h2 id="engineHead" hidden>Phone calls</h2>
+      <div class="list" id="engineRow" hidden>
+        <label class="row"><span>Transcribe phone calls on<small id="engineHelp"></small></span>
+          <select id="speechEngine" aria-label="Transcribe phone calls on"><option value="local">This PC</option><option value="server">HelpDesk server</option><option value="elevenlabs">ElevenLabs</option></select></label>
+        <p id="engineProblem" class="warning" hidden></p>
+      </div>
       <div class="line"><h2>Transcription hardware</h2><button id="scanDevices">Refresh devices</button></div>
       <div class="list" id="hardware">
         <label class="row"><span>Processing device<small id="deviceDetail"></small></span>
@@ -271,7 +277,7 @@
     <div id="helpdeskPage" hidden>
       <h2>HelpDesk link</h2>
       <div class="list">
-        <label class="row"><span>Send calls to HelpDesk<small>While on, transcript text and call details go to the server below. Audio is never sent.</small></span><input id="helpdeskEnabled" type="checkbox"></label>
+        <label class="row"><span>Send calls to HelpDesk<small id="sendInfo"></small></span><input id="helpdeskEnabled" type="checkbox"></label>
         <div class="row"><span>HelpDesk address or key<small id="helpdeskWho"></small></span>
           <input id="helpdeskTarget" placeholder="helpdesk.example or 192.168.1.10:8700" spellcheck="false" autocomplete="off" aria-label="HelpDesk address or key"><button id="helpdeskConnect">Connect</button></div>
         <div class="row" id="helpdeskPairRow" hidden><span>Code <strong id="helpdeskCode"></strong><small>Approve it in the browser window that opened. Sign in there first if HelpDesk asks.</small></span><button id="helpdeskCancel">Cancel</button></div>
@@ -281,7 +287,7 @@
         <div class="row"><span>Status<small id="helpdeskStatus"></small></span></div>
       </div>
       <p>Enter the HelpDesk address and press Connect. HelpDesk opens in the browser, where you sign in and approve this PC. An admin can instead give you a key line from HelpDesk settings to paste here.</p>
-      <p>Sent: call start and end, live drafts, finished lines with channel, speaker and times, speaker renames and Pause AI. Never sent: audio, files, API keys or the caller's number.</p>
+      <p id="sentInfo"></p>
     </div>
   </section>
 </main>

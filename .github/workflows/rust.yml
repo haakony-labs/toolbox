@@ -142,6 +142,11 @@ jobs:
       - name: Live call test (Linux)
         if: runner.os == 'Linux'
         run: tools/call-test.sh ~/whisper-models/ggml-tiny.bin
+      - name: Live call transcribed by HelpDesk, then locally (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cargo build -p helpdesk-speech --example fake-speech
+          tools/call-test.sh ~/whisper-models/ggml-tiny.bin 72 external
       - name: Quick picker and paste (Linux)
         if: runner.os == 'Linux'
         run: PYTHON=/usr/bin/python3 tools/picker-test.sh

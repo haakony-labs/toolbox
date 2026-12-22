@@ -447,3 +447,16 @@ async fn wss_failure_is_an_error() {
     let answer = helpdesk_link::test_connection(&format!("wss://localhost:{port}/ws/toolbox"), "kari", "hd_token", "0").await;
     assert_eq!(answer.unwrap_err(), "Could not connect to the server.");
 }
+
+#[test]
+fn welcome_says_where_audio_may_be_transcribed() {
+    let mut sim = Sim::connected();
+    let conn = sim.open.unwrap();
+    assert_eq!(sim.link.status().speech, None, "an older HelpDesk offers nothing");
+    sim.reply(conn, json!({ "type": "welcome", "agent": "kari", "speech": { "key": "abc=", "engines": ["server", "later"], "extra": 1 } }));
+    let offer = sim.link.status().speech.unwrap();
+    assert_eq!((offer.key.as_str(), offer.engines), ("abc=", vec!["server".to_string(), "later".to_string()]));
+    sim.reply(conn, json!({ "type": "welcome", "agent": "kari", "speech": "nonsense" }));
+    assert_eq!(sim.link.status().state, State::Connected, "a broken offer never breaks the link");
+    assert_eq!(sim.link.status().speech, None);
+}

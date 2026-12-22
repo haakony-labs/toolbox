@@ -1,6 +1,7 @@
 //! Frames of the HelpDesk link: JSON text messages between ToolBox and the HelpDesk container.
 //!
-//! The contract is `desktop/app/helpdesk-protocol.schema.json`. ToolBox never sends audio. Both
+//! The contract is `desktop/app/helpdesk-protocol.schema.json`. This link never carries audio: the
+//! opt-in transcription outside the PC has a WebSocket of its own (`helpdesk-speech`). Both
 //! directions serialize and deserialize, so the Rust container can use the same types.
 
 use serde::{Deserialize, Serialize};
@@ -99,12 +100,25 @@ impl Outgoing {
     }
 }
 
+/// Where phone-call audio may be transcribed outside the PC, when an admin has allowed it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpeechOffer {
+    /// HelpDesk's public key (base64, 32 bytes) that audio is sealed with.
+    pub key: String,
+    /// "server" and "elevenlabs".
+    pub engines: Vec<String>,
+}
+
 /// Container to ToolBox. Unknown fields are ignored.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum Incoming {
     #[serde(rename = "welcome")]
-    Welcome { agent: String },
+    Welcome {
+        agent: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        speech: Option<SpeechOffer>,
+    },
     /// Acknowledges every message of the call up to and including `seq`.
     #[serde(rename = "ack")]
     Ack { call: String, seq: u64 },
@@ -182,7 +196,11 @@ mod tests {
     fn incoming_frames_match_the_schema() {
         let incoming = validator("container_to_toolbox");
         let frames = [
-            Incoming::Welcome { agent: "kari".into() },
+            Incoming::Welcome { agent: "kari".into(), speech: None },
+            Incoming::Welcome {
+                agent: "kari".into(),
+                speech: Some(SpeechOffer { key: format!("{}=", "A".repeat(43)), engines: vec!["server".into(), "elevenlabs".into()] }),
+            },
             Incoming::Ack { call: "c_0123".into(), seq: 0 },
             Incoming::Screen { call: "c_0123".into(), url: "https://helpdesk.lan/call/c_0123".into() },
             Incoming::Glossary { terms: vec!["Norgespris".into(), "Elhub".into()] },

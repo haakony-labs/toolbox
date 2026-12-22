@@ -123,7 +123,8 @@ async function listen() {
   if (activity === 'practice') return endPractice()
   if (stopSpeech) return stopSpeech()
   if (activity) return
-  if (!data.settings.model || !tools.speech) {
+  // A phone call transcribed by HelpDesk or ElevenLabs needs no model here.
+  if ((!data.settings.model || !tools.speech) && !wantsRoute()) {
     $('setup').click()
     return notify('Check the speech runtime and choose a model first.')
   }
@@ -141,6 +142,9 @@ async function listen() {
     stopSpeech?.()
   }
   try {
+    await openRoute()
+    if (route?.error && (!data.settings.model || !tools.speech))
+      throw Error(route.error + ' There is no speech model on this PC to use instead.')
     await api.speech()
     const labels = phone ? ['Me', 'Them'] : [$('speechMic').checked && 'Me', $('speechComputer').checked && 'Them'].filter(Boolean)
     sound = api.native ? await nativeInputs(labels, phone, fail)
@@ -161,6 +165,7 @@ async function listen() {
     updateCount()
     const device = phone ? phone.label : sources.map(s => s.label === 'Me' ? 'Microphone' : 'Computer sound').join(' + ')
     helpdeskStart(sources.map(s => s.label), device)
+    if (!route && wantsRoute()) openRoute().catch(failure)  // Switched to Phone call while starting.
     let queue = Promise.resolve(), stopping = false, pending = 0, drafting = false, revision = 0
     // Sentence numbers tie live text to its final line. Finished sentences stay shown until their line lands.
     let phrase = 0, finalized = -1, liveText = []
@@ -312,6 +317,7 @@ async function listen() {
         correcting.clear()
         clearDraft()
         helpdeskEnd()
+        await closeRoute()
         await api.finishText()
         call.live = false
         splitSpeech = null
@@ -329,6 +335,7 @@ async function listen() {
     setActivity('transcribe')
   } catch (err) {
     helpdeskEnd()
+    await closeRoute().catch(() => {})
     if (call) call.live = false
     splitSpeech = null
     await finishAudio?.()

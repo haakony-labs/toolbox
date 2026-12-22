@@ -74,6 +74,7 @@ fn settings_changes(toolbox: &Toolbox, s: &Value) -> Result<Map<String, Value>, 
     let split = number("splitAfter").filter(|f| [0.0, 30.0, 60.0, 120.0, 300.0].contains(f)).unwrap_or(60.0) as u64;
     let capacity = number("capacity").filter(|c| *c != 0.0).unwrap_or(10.0).clamp(5.0, 30.0) as u64;
     let language = s["language"].as_str().filter(|l| LANGUAGES.contains(l)).unwrap_or("auto");
+    let engine = s["speechEngine"].as_str().and_then(helpdesk_speech::Engine::parse).map_or("local", |e| e.as_str());
     // A running session keeps its processor choice.
     let busy = !toolbox.active.lock().unwrap().is_empty();
     let source = if busy { Value::Object(toolbox.settings()) } else { s.clone() };
@@ -91,7 +92,7 @@ fn settings_changes(toolbox: &Toolbox, s: &Value) -> Result<Map<String, Value>, 
         "accuracy": flag(&s["accuracy"]) && large.exists(), "saveSound": flag(&s["saveSound"]),
         "autoSave": flag(&s["autoSave"]), "autoMp4": flag(&s["autoMp4"]), "saveLive": flag(&s["saveLive"]),
         "splitAfter": split, "history": flag(&s["history"]), "capacity": capacity,
-        "shortcuts": flag(&s["shortcuts"]), "background": flag(&s["background"]), "language": language
+        "shortcuts": flag(&s["shortcuts"]), "background": flag(&s["background"]), "language": language, "speechEngine": engine
     });
     Ok(changes.as_object().cloned().unwrap_or_default())
 }
@@ -316,7 +317,9 @@ async fn speech(app: &AppHandle, toolbox: Arc<Toolbox>, args: &[Value]) -> Resul
             crate::speech::Processor::new(&settings, inventory.as_ref().expect("discovered"), &language, &toolbox.paths.encoder_cache)
         };
         processor.set_prompt(&toolbox.prompt_text());
-        let processor = blocking(move || processor.worker(&model, &warn).map(|_| processor)).await??;
+        // A call transcribed outside needs no model here; one that is here starts if it has to.
+        let outside = !practice && crate::external::is_open(&toolbox);
+        let processor = if outside { processor } else { blocking(move || processor.worker(&model, &warn).map(|_| processor)).await?? };
         *toolbox.speech.processor.lock().unwrap() = Some(processor);
         toolbox.speech.voices.lock().unwrap().take();
         if !practice && settings.get("speakers").and_then(Value::as_bool).unwrap_or(false) {
@@ -347,8 +350,18 @@ async fn speech(app: &AppHandle, toolbox: Arc<Toolbox>, args: &[Value]) -> Resul
     if practice {
         return run(model, warn).await?.map(Value::String);
     }
+    let quick = preview.as_str() == Some("quick");
+    if quick && crate::external::is_open(&toolbox) {
+        return Ok(json!(""));
+    }
+    let end = !flag(&preview);
+    if (end || toolbox.setting("drafts").as_bool().unwrap_or(true))
+        && let Some(text) = crate::external::transcribe(app, &toolbox, &input, &samples, end).await
+    {
+        return Ok(json!(text));
+    }
     // The whole sentence from the live model at once, shown while Large v3 corrects it.
-    if preview.as_str() == Some("quick") {
+    if quick {
         return if accurate(&toolbox) { run(model, warn).await?.map(Value::String) } else { Ok(json!("")) };
     }
     if flag(&preview) {
@@ -1005,6 +1018,15 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
             let recording = toolbox.recording.lock().unwrap().take().ok_or("Not recording.")?;
             let name = tauri::async_runtime::spawn_blocking(move || recording.stop()).await.map_err(|e| e.to_string())??;
             Ok(json!(name))
+        }
+        // A phone call opens the route the settings choose; a meeting and the end of a session
+        // close it. See external.rs.
+        "speechRoute" => {
+            if flag(&arg(&args, 0)) {
+                return Ok(crate::external::open(&app, &toolbox).await);
+            }
+            crate::external::close(&toolbox);
+            Ok(Value::Null)
         }
         "listenStart" => {
             if toolbox.session.lock().unwrap().is_some() {

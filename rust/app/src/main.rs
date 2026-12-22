@@ -9,6 +9,7 @@ mod channels;
 mod clip_types;
 mod clips;
 mod compute;
+mod external;
 mod ipc;
 mod library;
 mod login;
@@ -234,7 +235,10 @@ fn main() {
                 let seconds: u32 = std::env::var("TOOLBOX_TEST_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(75);
                 // TOOLBOX_TEST_PAIR is a test HelpDesk to pair with through the settings page first.
                 let pair = serde_json::to_string(&std::env::var("TOOLBOX_TEST_PAIR").unwrap_or_default()).unwrap_or_default();
-                builder = builder.initialization_script(format!("window.__callTestSeconds = {seconds}; window.__callTestPair = {pair}")).initialization_script(CALL_TEST);
+                // TOOLBOX_TEST_ENGINE has HelpDesk transcribe the call ("server" or "elevenlabs").
+                let engine = serde_json::to_string(&std::env::var("TOOLBOX_TEST_ENGINE").unwrap_or_default()).unwrap_or_default();
+                let values = format!("window.__callTestSeconds = {seconds}; window.__callTestPair = {pair}; window.__callTestEngine = {engine}");
+                builder = builder.initialization_script(values).initialization_script(CALL_TEST);
             } else if smoke {
                 builder = builder.initialization_script(SMOKE_TEST);
             }
@@ -251,11 +255,21 @@ fn main() {
                         Event::Status(status) => {
                             let agent = status.agent.clone();
                             let current = toolbox.helpdesk();
+                            let mut next = current.clone();
                             if !agent.is_empty() && current.get("agent").and_then(Value::as_str) != Some(agent.as_str()) {
                                 // A pasted key learns its agent from welcome: keep it for the next start.
-                                let mut next = current;
                                 next.insert("agent".into(), json!(agent));
                                 next.insert("name".into(), json!(""));
+                            }
+                            // The key audio is sealed with is remembered the first time HelpDesk
+                            // offers it, until the next Connect (see external::key).
+                            if let Some(offer) = &status.speech
+                                && !current.contains_key("speechKey")
+                                && external::decode(&offer.key).is_some()
+                            {
+                                next.insert("speechKey".into(), json!(offer.key));
+                            }
+                            if next != current {
                                 let _ = toolbox.update(serde_json::Map::from_iter([("helpdesk".into(), Value::Object(next))]));
                             }
                             let _ = handle.emit("helpdesk", toolbox::status_json(&status));
@@ -286,6 +300,7 @@ fn main() {
                 active: Mutex::new(String::new()),
                 library: Mutex::new(Arc::new(library::Library::new(root, paths_setting))),
                 speech: speech::Speech::default(),
+                route: Default::default(),
                 phrases: Arc::new(Mutex::new(call::Phrases::default())),
                 session: Mutex::new(None),
                 pairing: Mutex::new(None),

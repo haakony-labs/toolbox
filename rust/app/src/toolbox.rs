@@ -36,6 +36,8 @@ pub struct Toolbox {
     pub active: Mutex<String>,
     pub library: Mutex<std::sync::Arc<crate::library::Library>>,
     pub speech: crate::speech::Speech,
+    /// Where phone calls are transcribed when it isn't here.
+    pub route: crate::external::Route,
     pub phrases: std::sync::Arc<Mutex<crate::call::Phrases>>,
     pub session: Mutex<Option<crate::call::Session>>,
     pub pairing: Mutex<Option<helpdesk_link::Pairing>>,
@@ -107,7 +109,7 @@ pub fn load_settings(saved: &Value, wayland: bool, max_threads: usize) -> Map<St
         "cpuThreads": 0, "drafts": true, "speakers": false, "accuracy": false, "saveSound": false, "autoSave": false,
         "autoMp4": false, "saveLive": false, "microphone": "", "output": "", "capacity": 10, "background": false,
         "shortcuts": false, "language": "auto", "model": "", "folder": "", "splitAfter": 60, "phone": null,
-        "helpdesk": { "enabled": false, "url": "", "agent": "", "name": "" }
+        "speechEngine": "local", "helpdesk": { "enabled": false, "url": "", "agent": "", "name": "" }
     });
     let settings = settings.as_object_mut().expect("object");
     if let Value::Object(saved) = saved {
@@ -142,7 +144,8 @@ pub fn load_settings(saved: &Value, wayland: bool, max_threads: usize) -> Map<St
 pub fn status_json(status: &Status) -> Value {
     json!({
         "state": status.state.as_str(), "agent": status.agent, "call": status.call, "screen": status.screen,
-        "paused": status.paused, "error": status.error, "warning": status.warning, "pending": status.pending
+        "paused": status.paused, "error": status.error, "warning": status.warning, "pending": status.pending,
+        "engines": status.speech.as_ref().map(|offer| offer.engines.clone())
     })
 }
 
@@ -204,6 +207,9 @@ impl Toolbox {
             helpdesk_link::check_url(&url).map(|c| c.warning).unwrap_or_default()
         };
         hd.insert("warning".into(), json!(warning));
+        // Why audio can't go to HelpDesk at all, whatever its admin allows.
+        let refused = helpdesk_speech::speech_url(&url).err().or_else(|| crate::external::key(self).err());
+        hd.insert("audioRefused".into(), json!(refused));
         let model = settings.get("model").and_then(Value::as_str).unwrap_or_default();
         let large = self.paths.models.join("ggml-large-v3-q5_0.bin");
         let accurate = settings.get("accuracy").and_then(Value::as_bool).unwrap_or(false)

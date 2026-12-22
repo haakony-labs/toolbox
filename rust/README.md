@@ -15,6 +15,8 @@ everything behind it is Rust.
 - `crates/speech`: the `toolbox-whisper` worker (whisper.cpp) and the client that drives it.
 - `crates/speakers`: the speaker model (ONNX Runtime, loaded at run time).
 - `crates/helpdesk-protocol`, `crates/helpdesk-link`: the HelpDesk link and pairing.
+- `crates/helpdesk-speech`: phone-call audio to HelpDesk for transcription there or by ElevenLabs,
+  when the agent picks it (`app/src/external.rs` decides what may leave the PC).
 
 ## Build and run
 
@@ -34,6 +36,8 @@ system, as the Electron app did.
 - `cargo test --workspace`
 - `./target/debug/haakony-toolbox --smoke-test` (under `xvfb-run -a dbus-run-session` on Linux)
 - `tools/call-test.sh <model>`: a live call through PulseAudio null sinks to a fake HelpDesk
+- `tools/call-test.sh <model> 72 external`: the same with the fake HelpDesk transcribing, until it
+  goes away and the local model takes over (build `-p helpdesk-speech --example fake-speech` first)
 - `tools/picker-test.sh`: quick picker, paste and Alt+F6 on X11
 - `tools/portal-test.sh`: the Wayland clipboard session against a fake portal
 

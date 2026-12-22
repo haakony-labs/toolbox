@@ -39,8 +39,8 @@ main:has(#transcripts:not([hidden])) { padding:24px clamp(18px,2.4vw,40px) }
 .callTools, .sheet, #settings .list {
   background:var(--panel); border:1px solid var(--line); border-radius:14px; box-shadow:var(--shadow)
 }
-.callTools { display:flex; align-items:center; padding:12px 14px 12px 20px; gap:16px }
-.status { flex:1; min-width:0 }
+.callTools { display:flex; align-items:center; flex-wrap:wrap; padding:12px 14px 12px 20px; gap:10px 16px }
+.status { flex:1 1 210px; min-width:0 }
 #speechInfo { font-size:12px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; margin-top:1px }
 .inputs { display:flex; gap:clamp(12px,1.55vw,28px); flex-wrap:wrap }
 .inputs label { display:flex; align-items:center; gap:7px; font-size:13px; font-weight:500; cursor:pointer }

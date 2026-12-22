@@ -22,7 +22,7 @@
   ]
   // Only in this build: sound is captured in Rust and phrases arrive by reference.
   const native = ['audioDevices', 'listenStart', 'listenFlush', 'listenRecord', 'screenSources', 'grabScreen', 'snip', 'snipImage', 'pauseShortcuts',
-    'startRecording', 'pauseRecording', 'stopRecording']
+    'startRecording', 'pauseRecording', 'stopRecording', 'speechRoute']
   // These answer with bytes; readImage gives a Uint8Array as Electron's Buffer did.
   const bytes = { practiceAudio: buffer => buffer, sampleAudio: buffer => buffer, readImage: buffer => new Uint8Array(buffer), grabScreen: buffer => new Uint8Array(buffer), snipImage: buffer => new Uint8Array(buffer) }
   const failed = error => { throw Error(typeof error === 'string' ? error : error?.message || String(error)) }
@@ -31,7 +31,7 @@
     api[channel] = channel in bytes
       ? (...args) => internals().invoke('ipc_bytes', { channel, args: args.map(plain) }).then(bytes[channel], failed)
       : (...args) => internals().invoke('ipc', { channel, args: args.map(plain) }).catch(failed)
-  for (const channel of [...events, 'phrase', 'recordingEnded'])
+  for (const channel of [...events, 'phrase', 'recordingEnded', 'speechRoute'])
     api[channel + 'Event'] = fn => internals().invoke('plugin:event|listen', {
       event: channel, target: { kind: 'WebviewWindow', label: internals().metadata.currentWebview.label },
       handler: internals().transformCallback(event => fn(event.payload))

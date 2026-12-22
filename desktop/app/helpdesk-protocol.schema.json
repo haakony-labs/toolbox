@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://haakony.no/schemas/helpdesk-protocol.json",
   "title": "HelpDesk link protocol",
-  "description": "JSON text frames between ToolBox and the HelpDesk container. ToolBox never sends audio.",
+  "description": "JSON text frames between ToolBox and the HelpDesk container. This link never carries audio; see rust/crates/helpdesk-speech for the separate, opt-in audio connection.",
   "$defs": {
     "call": { "type": "string", "pattern": "^c_[A-Za-z0-9]{4,40}$" },
     "seq": { "type": "integer", "minimum": 1 },
@@ -134,7 +134,19 @@
       {
         "title": "welcome",
         "type": "object",
-        "properties": { "type": { "const": "welcome" }, "agent": { "type": "string" } },
+        "properties": {
+          "type": { "const": "welcome" },
+          "agent": { "type": "string" },
+          "speech": {
+            "description": "Present when an admin allows phone-call audio to be transcribed outside the PC.",
+            "type": "object",
+            "properties": {
+              "key": { "description": "X25519 public key for /ws/speech, base64.", "type": "string", "pattern": "^[A-Za-z0-9+/]{43}=$" },
+              "engines": { "type": "array", "items": { "type": "string" } }
+            },
+            "required": ["key", "engines"]
+          }
+        },
         "required": ["type", "agent"]
       },
       {

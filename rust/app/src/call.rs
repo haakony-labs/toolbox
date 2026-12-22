@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use helpdesk_speech::Side;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter};
 use toolbox_audio::capture::{self, Capture, Message, RATE, Source};
@@ -18,18 +19,50 @@ use crate::library::Library;
 
 /// Phrases kept for `speech` and `identify` to look up. The screens stop at 12 waiting phrases.
 const KEEP: usize = 48;
+/// Sound can wait this long on its way here (see Aligner), so what is held back reaches past it.
+const DELAY: u64 = RATE as u64 / 2;
+
+struct Kept {
+    id: u64,
+    /// The phrase's first sample, the same for its drafts and its end.
+    start: u64,
+    samples: Vec<Vec<f32>>,
+}
 
 #[derive(Default)]
 pub struct Phrases {
     next: u64,
-    kept: VecDeque<(u64, Arc<Vec<Vec<f32>>>)>,
+    kept: VecDeque<Kept>,
+    /// Each input's side of the call; None for an unknown label.
+    sides: Vec<Option<Side>>,
+    /// Samples heard in this session.
+    heard: u64,
+    /// Phrases that began before this point never leave the PC.
+    held: u64,
 }
 
 impl Phrases {
-    fn add(&mut self, samples: Vec<Vec<f32>>) -> u64 {
+    /// A new session: its inputs, and positions counted from zero again.
+    fn begin(&mut self, labels: &[String]) {
+        self.sides = labels.iter().map(|l| match l.as_str() {
+            "Me" => Some(Side::Agent),
+            "Them" => Some(Side::Caller),
+            _ => None,
+        }).collect();
+        self.kept.clear();
+        self.heard = 0;
+        self.held = 0;
+    }
+
+    /// Keeps everything heard so far, and the phrase under way, on this PC.
+    pub fn hold_back(&mut self) {
+        self.held = if self.heard == 0 { 0 } else { self.heard + DELAY };
+    }
+
+    fn add(&mut self, start: u64, samples: Vec<Vec<f32>>) -> u64 {
         let id = self.next;
         self.next += 1;
-        self.kept.push_back((id, Arc::new(samples)));
+        self.kept.push_back(Kept { id, start, samples });
         while self.kept.len() > KEEP {
             self.kept.pop_front();
         }
@@ -37,7 +70,15 @@ impl Phrases {
     }
 
     pub fn get(&self, id: u64, input: usize) -> Option<Vec<f32>> {
-        self.kept.iter().find(|(k, _)| *k == id).and_then(|(_, s)| s.get(input).cloned())
+        self.kept.iter().find(|k| k.id == id).and_then(|k| k.samples.get(input).cloned())
+    }
+
+    /// Whose phrase it is and its number in the call, if it may leave the PC. A phrase's drafts
+    /// and its end share a number.
+    pub fn place(&self, id: u64, input: usize) -> Option<(Side, u32)> {
+        let kept = self.kept.iter().find(|k| k.id == id)?;
+        let side = (*self.sides.get(input)?)?;
+        (kept.start >= self.held).then_some((side, (kept.start / QUANTUM as u64) as u32))
     }
 }
 
@@ -71,6 +112,7 @@ impl Session {
         let (tx, rx) = mpsc::channel();
         let capture = Capture::start(inputs.into_iter().map(|i| i.source).collect(), tx).map_err(|e| e.0)?;
         let (control, commands) = mpsc::channel();
+        phrases.lock().unwrap().begin(&labels);
         let count = labels.len();
         let agent = labels.iter().position(|l| l == "Me");
         let caller = labels.iter().position(|l| l == "Them");
@@ -114,7 +156,7 @@ fn run(
     let mut chunker = PhraseChunker::new(count, RATE as usize, drafts);
     let silence = [0f32; QUANTUM];
     let emit = |phrase: Phrase| {
-        let id = phrases.lock().unwrap().add(phrase.samples.clone());
+        let id = phrases.lock().unwrap().add(phrase.start, phrase.samples.clone());
         let _ = app.emit("phrase", describe(&phrase, id));
     };
     // Call audio is written while the library has a recording open (Save audio is on).
@@ -124,7 +166,9 @@ fn run(
             crate::applog::notify(&app, "soundError", format!("Could not save the call audio: {error}"));
         }
         let inputs: Vec<Option<&[f32]>> = block.iter().map(|b| b.as_ref().map(|q| &q[..])).collect();
-        if let Some(phrase) = chunker.process(&inputs, QUANTUM) {
+        let phrase = chunker.process(&inputs, QUANTUM);
+        phrases.lock().unwrap().heard += QUANTUM as u64;
+        if let Some(phrase) = phrase {
             emit(phrase);
         }
     };
@@ -282,6 +326,30 @@ mod tests {
         assert_eq!(pairs[1]["label"], "Håkon sine AirPods Pro - Find My · Headphones");
         assert_eq!(pairs[2]["label"], "Håkon sine AirPods Pro - Find My · Headset");
         assert_eq!(pairs[3]["input"], "USB Headset");
+    }
+
+    #[test]
+    fn only_phrases_begun_after_the_route_opened_leave_the_pc() {
+        let mut phrases = Phrases::default();
+        phrases.begin(&["Me".into(), "Them".into(), "Other".into()]);
+        phrases.hold_back();
+        let two = || vec![vec![0.0; 4], vec![0.0; 4], vec![0.0; 4]];
+        // Opened before the first sound: everything goes.
+        let first = phrases.add(0, two());
+        assert_eq!(phrases.place(first, 0), Some((Side::Agent, 0)));
+        assert_eq!(phrases.place(first, 2), None, "an unknown input stays here");
+        // A meeting became a phone call four seconds in: the phrase under way stays here.
+        phrases.heard = 64_000;
+        phrases.hold_back();
+        let (under_way, queued, next) = (phrases.add(51_200, two()), phrases.add(70_400, two()), phrases.add(72_064, two()));
+        assert_eq!(phrases.place(under_way, 1), None);
+        assert_eq!(phrases.place(queued, 1), None);
+        assert_eq!(phrases.place(next, 1), Some((Side::Caller, 563)));
+        // The next session counts from zero.
+        phrases.begin(&["Them".into()]);
+        let id = phrases.add(1280, vec![vec![0.0; 4]]);
+        assert_eq!(phrases.place(id, 0), Some((Side::Caller, 10)));
+        assert_eq!(phrases.place(next, 0), None);
     }
 
     #[test]

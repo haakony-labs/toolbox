@@ -17,6 +17,7 @@ dirs = "6"
 gethostname = "1.1.0"
 url = "2.5.9"
 helpdesk-link = { path = "../crates/helpdesk-link" }
+helpdesk-speech = { path = "../crates/helpdesk-speech" }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 open = "5.4.5"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "http2"] }

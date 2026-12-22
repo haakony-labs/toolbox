@@ -27,6 +27,14 @@ window.addEventListener('DOMContentLoaded', () => (async () => {
     await new Promise(resolve => setTimeout(resolve, 100))
   $('speechMic').checked = true
   $('speechComputer').checked = true
+  if (window.__callTestEngine) {
+    // Phone calls transcribed by HelpDesk, chosen the way an agent does.
+    const option = [...$('speechEngine').options].find(o => o.value === window.__callTestEngine)
+    if (option.disabled || $('engineRow').hidden) throw Error('The engine is not offered: ' + option.textContent)
+    $('speechEngine').value = window.__callTestEngine
+    await saveSettings()
+    await report('ENGINE ' + data.settings.speechEngine + ' ' + option.textContent + ' | ' + $('speechInfo').textContent, false)
+  }
   if (data.helpdesk?.enabled) {
     // A meeting first: transcribed here, but HelpDesk hears nothing of it (checked in its log).
     if ($('callMode').hidden) throw Error('The phone call / meeting switch is not shown')
@@ -34,6 +42,7 @@ window.addEventListener('DOMContentLoaded', () => (async () => {
     $('saveAudio').checked = $('saveLive').checked = false
     await listen()
     await new Promise(resolve => setTimeout(resolve, 1500))
+    if (route) throw Error('A meeting must not open the audio route')
     await stopSpeech()
     while (activity) await new Promise(resolve => setTimeout(resolve, 200))
     await report('MEETING ' + $('helpdeskChip').textContent, false)
@@ -42,9 +51,11 @@ window.addEventListener('DOMContentLoaded', () => (async () => {
   $('saveAudio').checked = $('saveLive').checked = true
   await listen()
   if (activity !== 'transcribe') throw Error('Transcription did not start')
+  if (window.__callTestEngine) await report('ROUTE ' + $('speechInfo').textContent, false)
   await report('LISTENING', false)
   const seconds = Number(new URLSearchParams(location.search).get('seconds')) || window.__callTestSeconds || 75
   await new Promise(resolve => setTimeout(resolve, seconds * 1000))
+  if (window.__callTestEngine) await report('ROUTE ' + $('speechInfo').textContent, false)
   await stopSpeech()
   while (activity) await new Promise(resolve => setTimeout(resolve, 200))
   const items = await api.list()

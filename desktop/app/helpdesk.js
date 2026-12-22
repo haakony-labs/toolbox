@@ -8,6 +8,35 @@ let callMode = localStorage.getItem('callMode') === 'meeting' ? 'meeting' : 'cal
 const linkWords = { connected: 'tilkoblet', connecting: 'kobler til', disconnected: 'frakoblet', off: 'av' }
 const channelOf = side => side === 'Me' ? 'agent' : 'caller'
 
+// Where a phone call is transcribed: null for this PC, else what the Rust side opened
+// ({ engine, label, model, error }). An error means this PC has taken over for now.
+let route = null
+const engineNames = { server: 'HelpDesk server', elevenlabs: 'ElevenLabs' }
+const engineOf = () => data?.settings.speechEngine in engineNames ? data.settings.speechEngine : ''
+// A meeting is never sent, and neither are practice calls and files, which don't ask for a route.
+const wantsRoute = () => !!(api.native && engineOf() && callMode === 'call' && data.helpdesk?.enabled)
+async function openRoute() {
+  route = wantsRoute() ? await api.speechRoute(true) : null
+  if (route?.error) notify('Transcribing on this PC: ' + route.error, 8000)
+  renderTools()
+}
+function closeRoute() {
+  route = null
+  renderTools()
+  return api.native ? api.speechRoute(false) : Promise.resolve()
+}
+if (api.native) api.speechRouteEvent(state => {
+  if (!route) return
+  route = state
+  renderTools()
+  notify(state.error ? 'Transcribing on this PC for now: ' + state.error : state.label + ' is transcribing again', 6000)
+})
+function routeText() {
+  if (!route) return wantsRoute() ? 'Phone calls: ' + engineNames[engineOf()] + (engineOf() === 'elevenlabs' ? ' through HelpDesk' : '') : ''
+  if (route.error) return 'This PC for now · ' + route.label + ' is not answering'
+  return 'Audio goes to ' + route.label + (route.model ? ' · ' + route.model : '')
+}
+
 function helpdeskSend(kind, payload) {
   return api.helpdesk(kind, payload).then(renderLink).catch(() => {})
 }
@@ -22,8 +51,15 @@ function setCallMode(mode) {
   localStorage.setItem('callMode', mode)
   // Switching mid-transcription takes effect at once: a meeting ends the HelpDesk call, a phone
   // call starts one from here on.
-  if (mode === 'meeting') helpdeskEnd()
-  else if (liveSession && lastStart) helpdeskStart(lastStart.labels, lastStart.device)
+  if (mode === 'meeting') {
+    // At once and always, so a session that is just starting can't open it either.
+    closeRoute().catch(failure)
+    helpdeskEnd()
+  } else if (liveSession && lastStart) {
+    openRoute().catch(failure)
+    helpdeskStart(lastStart.labels, lastStart.device)
+  }
+  renderTools()
   renderLink()
   notify(mode === 'meeting' ? 'Meeting: nothing is sent to HelpDesk' : 'Phone call: the transcript goes to HelpDesk')
 }
@@ -56,6 +92,7 @@ function renderLink(status = linkStatus) {
     choice.setAttribute('aria-checked', String(choice.dataset.mode === callMode))
   $('helpdeskChip').title = status.error || (status.pending ? status.pending + ' messages waiting' : '')
   $('helpdeskPanel').hidden = !on
+  if (data) renderPrivacy()
   $('helpdeskState').textContent = linkWords[state] + (status.error ? ' · ' + status.error : '')
   $('helpdeskCall').textContent = status.call || (meeting ? 'Møte: ingenting sendes' : 'Ingen samtale')
   $('helpdeskOpen').disabled = !status.screen
@@ -77,12 +114,50 @@ api.helpdeskEvent(renderLink)
 $('helpdeskOpen').onclick = () => api.helpdeskOpen().catch(failure)
 $('pauseAI').onchange = () => helpdeskSend('pause', { on: $('pauseAI').checked })
 
+const stays = ' Meetings, sample calls and files stay on this PC.'
+const engineHelp = {
+  '': 'Audio never leaves this PC.',
+  server: 'During phone calls, audio is sent encrypted to your HelpDesk server, which doesn’t store it.' + stays,
+  elevenlabs: 'During phone calls, audio is sent encrypted to HelpDesk and on to ElevenLabs, an outside company. ElevenLabs hears the call and may store it in the USA, depending on your company’s agreement.' + stays
+}
+// Every place that says where sound and text go, kept true for the chosen engine and mode.
+function renderPrivacy() {
+  const chosen = engineNames[engineOf()]
+  $('panelPrivacy').textContent = callMode === 'meeting' ? 'Nothing is sent in a meeting.'
+    : wantsRoute() ? 'Text is sent, and phone-call audio goes to ' + chosen + ' for transcription.' : 'Only text is sent, never audio.'
+  $('introPrivacy').textContent = callMode === 'meeting' || !data.helpdesk?.enabled ? 'Audio and text stay on this device.'
+    : wantsRoute() ? 'In a phone call, audio goes to ' + chosen + ' and text to HelpDesk.' : 'Audio stays on this device and text goes to HelpDesk.'
+}
+function renderEngines() {
+  $('engineHead').hidden = $('engineRow').hidden = !api.native
+  const chosen = engineOf(), offered = linkStatus.engines || [], refused = data.helpdesk.audioRefused
+  for (const option of $('speechEngine').options) {
+    const name = engineNames[option.value]
+    if (!name) continue
+    const missing = !data.helpdesk.enabled ? 'HelpDesk is off' : refused || (linkStatus.state === 'connected' && !offered.includes(option.value))
+      ? 'not available' : linkStatus.state !== 'connected' && option.value !== chosen ? 'HelpDesk is not connected' : ''
+    option.textContent = name + (missing ? ' · ' + missing : '')
+    option.disabled = !!missing && option.value !== chosen
+  }
+  const problem = !chosen ? '' : !data.helpdesk.enabled ? 'Turn on Send calls to HelpDesk first.' : refused ||
+    (linkStatus.state === 'connected' && !offered.includes(chosen) ? 'An admin has switched this off in HelpDesk.' : '')
+  $('engineHelp').textContent = engineHelp[chosen]
+  renderPrivacy()
+  $('engineProblem').textContent = problem && problem + ' Until then, calls are transcribed on this PC.'
+  $('engineProblem').hidden = !problem
+  $('sendInfo').textContent = 'While on, transcript text and call details go to the server below. ' +
+    (chosen ? 'Phone-call audio goes to ' + engineNames[chosen] + ' for transcription, as chosen in Speech settings.' : 'Audio is not sent.')
+  $('sentInfo').textContent = 'Sent: call start and end, live drafts, finished lines with channel, speaker and times, speaker renames and Pause AI' +
+    (chosen ? ', and phone-call audio, sealed so only HelpDesk can open it. Never sent: meetings, ' : '. Never sent: audio, ') + 'files, API keys or the caller\'s number.'
+}
+
 function renderHelpdeskSettings() {
   const hd = data.helpdesk
   // Refill the field only when the saved address changes, so a failed Connect keeps what was typed.
   if (hd.base !== shownBase && document.activeElement !== $('helpdeskTarget')) $('helpdeskTarget').value = shownBase = hd.base
   $('helpdeskEnabled').checked = hd.enabled
   $('helpdeskEnabled').disabled = !hd.url
+  renderEngines()
   $('helpdeskWarning').textContent = hd.warning
   $('helpdeskWarning').hidden = !hd.warning
   $('helpdeskTokenState').textContent = (hd.token ? 'Saved' : 'Not saved') + ' · ' + (hd.tokenMode === 'keyring'

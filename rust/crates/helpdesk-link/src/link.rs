@@ -7,7 +7,8 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, SystemTime};
 
-use helpdesk_protocol::{CallMeta, Channel, Outgoing, Resume};
+use helpdesk_protocol::{CallMeta, Channel, Outgoing, Resume, SpeechOffer};
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::address::check_url;
@@ -58,6 +59,8 @@ pub struct Status {
     pub error: String,
     pub warning: String,
     pub pending: usize,
+    /// Where HelpDesk lets audio be transcribed, from its latest welcome.
+    pub speech: Option<SpeechOffer>,
 }
 
 /// Work for the driver. `conn` numbers each socket so late events from an old one are ignored.
@@ -149,6 +152,7 @@ pub struct Link {
     current: Option<String>,
     paused: bool,
     screen: String,
+    speech: Option<SpeechOffer>,
     calls: Vec<(String, CallLog)>,
     drafts: HashMap<Channel, DraftSlot>,
     finals: HashSet<String>,
@@ -188,6 +192,7 @@ impl Link {
             current: None,
             paused: false,
             screen: String::new(),
+            speech: None,
             calls: Vec::new(),
             drafts: HashMap::new(),
             finals: HashSet::new(),
@@ -212,6 +217,7 @@ impl Link {
             error: self.error.clone(),
             warning: self.warning.clone(),
             pending: self.calls.iter().map(|(_, call)| call.unacked.len()).sum(),
+            speech: self.speech.clone(),
         }
     }
 
@@ -301,6 +307,7 @@ impl Link {
         }
         let warning = if next.url.is_empty() { String::new() } else { check_url(&next.url)?.warning };
         self.config = next;
+        self.speech = None;
         self.disconnect();
         self.auth_failed = false;
         self.attempt = 0;
@@ -368,6 +375,7 @@ impl Link {
                 if let Some(agent) = text("agent").filter(|a| !a.is_empty()) {
                     self.config.agent = clip(agent, 64);
                 }
+                self.speech = message.get("speech").and_then(|offer| SpeechOffer::deserialize(offer).ok());
                 self.state = State::Connected;
                 self.attempt = 0;
                 self.error.clear();
