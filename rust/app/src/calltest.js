@@ -27,6 +27,18 @@ window.addEventListener('DOMContentLoaded', () => (async () => {
     await new Promise(resolve => setTimeout(resolve, 100))
   $('speechMic').checked = true
   $('speechComputer').checked = true
+  if (data.helpdesk?.enabled) {
+    // A meeting first: transcribed here, but HelpDesk hears nothing of it (checked in its log).
+    if ($('callMode').hidden) throw Error('The phone call / meeting switch is not shown')
+    $('callMode').querySelector('[data-mode=meeting]').click()
+    $('saveAudio').checked = $('saveLive').checked = false
+    await listen()
+    await new Promise(resolve => setTimeout(resolve, 1500))
+    await stopSpeech()
+    while (activity) await new Promise(resolve => setTimeout(resolve, 200))
+    await report('MEETING ' + $('helpdeskChip').textContent, false)
+    $('callMode').querySelector('[data-mode=call]').click()
+  }
   $('saveAudio').checked = $('saveLive').checked = true
   await listen()
   if (activity !== 'transcribe') throw Error('Transcription did not start')

@@ -90,6 +90,10 @@
       <div class="callTools">
         <div class="status"><strong id="sessionState">Ready</strong><small id="speechInfo"></small></div>
         <span id="helpdeskChip" class="linkChip" data-state="off">HelpDesk: av</span>
+        <div id="callMode" class="modeSwitch" role="radiogroup" aria-label="What you are transcribing" hidden>
+          <button type="button" role="radio" data-mode="call" title="Phone call: the transcript goes to HelpDesk">Phone call</button>
+          <button type="button" role="radio" data-mode="meeting" title="Meeting: nothing is sent to HelpDesk">Meeting</button>
+        </div>
         <span id="phoneChip" class="linkChip" hidden></span>
         <div class="inputs">
           <label><input type="checkbox" id="speechMic" checked>Microphone</label>

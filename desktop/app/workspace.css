@@ -219,6 +219,10 @@ main:has(#transcripts:not([hidden])) { padding:24px clamp(18px,2.4vw,40px) }
 .linkChip[data-state=connected] { color:var(--accent); background:var(--hover) }
 .linkChip[data-state=connecting] { color:light-dark(#884900,#f0c079) }
 .linkChip[data-state=disconnected] { color:light-dark(#9c2336,#ffa5b4) }
+.linkChip[data-state=meeting] { color:var(--muted); text-decoration:line-through 1px }
+.modeSwitch { flex:none; display:flex; border:1px solid var(--line); border-radius:20px; overflow:hidden }
+.modeSwitch button { border:0; border-radius:0; padding:4px 12px; font-size:12px; background:transparent; color:var(--muted) }
+.modeSwitch button[aria-checked=true] { background:var(--hover); color:var(--accent); font-weight:600 }
 #phoneChip::before { display:none }
 #workspace { gap:14px }
 #helpdeskPanel { flex:0 0 250px }

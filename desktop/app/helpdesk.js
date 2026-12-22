@@ -2,6 +2,9 @@
 // HelpDesk link in the renderer: call events, the status chip and panel, and the settings page.
 // Events are fire-and-forget, so transcription carries on locally when the link is down.
 let linkStatus = { state: 'off' }, linkCall = false, phraseNumber = 0, pairingCode = null, shownBase
+// Phone call or meeting: a meeting is transcribed here but nothing about it goes to HelpDesk, not
+// even that it started. Remembered between starts, shown beside the link chip, switchable any time.
+let callMode = localStorage.getItem('callMode') === 'meeting' ? 'meeting' : 'call', lastStart = null
 const linkWords = { connected: 'tilkoblet', connecting: 'kobler til', disconnected: 'frakoblet', off: 'av' }
 const channelOf = side => side === 'Me' ? 'agent' : 'caller'
 
@@ -9,9 +12,22 @@ function helpdeskSend(kind, payload) {
   return api.helpdesk(kind, payload).then(renderLink).catch(() => {})
 }
 function helpdeskStart(labels, device) {
-  linkCall = !!data.helpdesk?.enabled && linkStatus.state !== 'off'
+  lastStart = { labels, device }
+  linkCall = !!data.helpdesk?.enabled && linkStatus.state !== 'off' && callMode === 'call'
   if (linkCall) helpdeskSend('start', { lang: data.settings.language, channels: [...new Set(labels.map(channelOf))], device })
 }
+function setCallMode(mode) {
+  if (mode === callMode) return
+  callMode = mode
+  localStorage.setItem('callMode', mode)
+  // Switching mid-transcription takes effect at once: a meeting ends the HelpDesk call, a phone
+  // call starts one from here on.
+  if (mode === 'meeting') helpdeskEnd()
+  else if (liveSession && lastStart) helpdeskStart(lastStart.labels, lastStart.device)
+  renderLink()
+  notify(mode === 'meeting' ? 'Meeting: nothing is sent to HelpDesk' : 'Phone call: the transcript goes to HelpDesk')
+}
+for (const choice of $('callMode').querySelectorAll('button')) choice.onclick = () => setCallMode(choice.dataset.mode)
 // One id per sentence and side, so HelpDesk replaces exactly that sentence's live text with its final line.
 const phraseId = (side, n) => 'p' + n + (side === 'Me' ? 'a' : 'c')
 function helpdeskDraft(side, text, n) {
@@ -22,6 +38,7 @@ function helpdeskFinal(side, speaker, t0, t1, text, n = 'x' + ++phraseNumber) {
 }
 function helpdeskRename(from, to) { if (linkCall) helpdeskSend('rename', { from, to }) }
 function helpdeskEnd() {
+  if (!liveSession) lastStart = null
   if (!linkCall) return
   linkCall = false
   helpdeskSend('end')
@@ -31,12 +48,16 @@ function renderLink(status = linkStatus) {
   linkStatus = status
   const on = !!data?.helpdesk?.enabled
   const state = on ? status.state : 'off'
-  $('helpdeskChip').textContent = 'HelpDesk: ' + linkWords[state]
-  $('helpdeskChip').dataset.state = state
+  const meeting = on && callMode === 'meeting'
+  $('helpdeskChip').textContent = 'HelpDesk: ' + (meeting ? 'sendes ikke' : linkWords[state])
+  $('helpdeskChip').dataset.state = meeting ? 'meeting' : state
+  $('callMode').hidden = !on
+  for (const choice of $('callMode').querySelectorAll('button'))
+    choice.setAttribute('aria-checked', String(choice.dataset.mode === callMode))
   $('helpdeskChip').title = status.error || (status.pending ? status.pending + ' messages waiting' : '')
   $('helpdeskPanel').hidden = !on
   $('helpdeskState').textContent = linkWords[state] + (status.error ? ' · ' + status.error : '')
-  $('helpdeskCall').textContent = status.call || 'Ingen samtale'
+  $('helpdeskCall').textContent = status.call || (meeting ? 'Møte: ingenting sendes' : 'Ingen samtale')
   $('helpdeskOpen').disabled = !status.screen
   $('pauseAI').checked = !!status.paused
   $('pauseAI').disabled = !status.call

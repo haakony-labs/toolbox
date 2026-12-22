@@ -36,7 +36,7 @@ grep -q LISTENING "$work/app.log" || { tail -30 "$work/app.log"; exit 1; }
 paplay --device=micsink "$work/agent.wav" &
 paplay --device=speakers "$work/caller.wav" &
 wait $app
-sed -n '/^PAIRED/p;/^DOWNLOADED/p;/^DEVICE TEST/p;/^HELPDESK/,$p' "$work/app.log"
+sed -n '/^PAIRED/p;/^DOWNLOADED/p;/^DEVICE TEST/p;/^MEETING/p;/^HELPDESK/,$p' "$work/app.log"
 
 python3 - "$work/app.log" "$work/helpdesk.log" <<'PY'
 import json, re, sys
@@ -55,6 +55,8 @@ helpdesk = [m for m in helpdesk if m['type'] != 'http']
 assert helpdesk[0]['token'] == 'hd_' + 'test' * 8, 'the paired key should be used'
 types = [m['type'] for m in helpdesk]
 assert types[0] == 'hello' and 'call.start' in types and types[-1] == 'call.end', types
+assert re.search(r'^MEETING HelpDesk: sendes ikke$', app, re.M), 'the meeting should show it is not sent'
+assert types.count('call.start') == 1 and types.count('call.end') == 1, "the meeting must not reach HelpDesk"
 finals = [m for m in helpdesk if m['type'] == 'utterance.final']
 assert len(finals) == len(lines), (len(finals), len(lines))
 assert {m['channel'] for m in finals} == {'agent', 'caller'}
