@@ -44,6 +44,12 @@ pub struct CallMeta {
     pub channels: Vec<Channel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
+    /// The caller's phone number. Only sample calls have one, and it is made up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<String>,
+    /// A sample call: its number belongs to a demo customer, never to a real one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sample: bool,
 }
 
 /// ToolBox to container. Every frame but `hello` carries the call id and a per-call sequence number.
@@ -168,7 +174,25 @@ mod tests {
                 call: call.clone(),
                 seq: 1,
                 at: "2026-12-21T07:39:12.000Z".into(),
-                meta: CallMeta { lang: "no".into(), channels: vec![Channel::Agent, Channel::Caller], device: Some("Jabra".into()) },
+                meta: CallMeta {
+                    lang: "no".into(),
+                    channels: vec![Channel::Agent, Channel::Caller],
+                    device: Some("Jabra".into()),
+                    number: None,
+                    sample: false,
+                },
+            },
+            Outgoing::CallStart {
+                call: call.clone(),
+                seq: 1,
+                at: "2026-12-23T07:39:12.000Z".into(),
+                meta: CallMeta {
+                    lang: "no".into(),
+                    channels: vec![Channel::Agent, Channel::Caller],
+                    device: Some("Sample call".into()),
+                    number: Some("+47 68 05 00 01".into()),
+                    sample: true,
+                },
             },
             Outgoing::UtteranceDraft { call: call.clone(), seq: 2, id: "u1".into(), channel: Channel::Caller, text: "men".into() },
             Outgoing::UtteranceFinal {

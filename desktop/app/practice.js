@@ -15,7 +15,8 @@ for (const choice of document.querySelectorAll('[data-call]')) {
     $('practiceDialog').close()
     const natural = $('naturalPace').checked
     return startPractice(choice.dataset.call + (natural ? '-natural' : ''),
-      choice.children[1].firstChild.nodeValue + (natural ? ' · natural pace' : ''))
+      choice.children[1].firstChild.nodeValue + (natural ? ' · natural pace' : ''),
+      choice.querySelector('.callerNumber').textContent)
   }
 }
 $('naturalPace').onchange = () => {
@@ -64,7 +65,7 @@ function enqueuePractice(session, { start, speaker, pcm }) {
   }).finally(() => { session.pending-- })
 }
 
-async function startPractice(id, name) {
+async function startPractice(id, name, number) {
   if (activity) return
   if (!data.settings.model || !tools.speech) {
     $('setup').click()
@@ -89,7 +90,7 @@ async function startPractice(id, name) {
     session.call.live = true
     liveSession = true
     updateCount()
-    helpdeskStart(['Me', 'Them'], 'Sample call · ' + name)
+    helpdeskStart(['Me', 'Them'], 'Sample call · ' + name, { sample: true, number })
     practiceAudio.src = session.url
     await practiceAudio.play()
     session.timer = setInterval(updatePractice, 100)

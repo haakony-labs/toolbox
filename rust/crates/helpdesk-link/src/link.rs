@@ -124,11 +124,20 @@ pub struct CallStart {
     pub lang: String,
     pub channels: Vec<String>,
     pub device: String,
+    /// The caller's number of a sample call, empty for every other call.
+    pub number: String,
+    pub sample: bool,
 }
 
 impl Default for CallStart {
     fn default() -> Self {
-        Self { lang: "auto".into(), channels: vec!["agent".into(), "caller".into()], device: String::new() }
+        Self {
+            lang: "auto".into(),
+            channels: vec!["agent".into(), "caller".into()],
+            device: String::new(),
+            number: String::new(),
+            sample: false,
+        }
     }
 }
 
@@ -502,6 +511,8 @@ impl Link {
             lang: clip(&start.lang, 8),
             channels,
             device: (!start.device.is_empty()).then(|| clip(&start.device, 200)),
+            number: (!start.number.is_empty()).then(|| clip(&start.number, 32)),
+            sample: start.sample,
         };
         let at = iso_time(now);
         self.emit(|call, seq| Outgoing::CallStart { call, seq, at, meta });

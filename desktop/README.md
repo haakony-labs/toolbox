@@ -169,6 +169,9 @@ Select **Save** if you want to keep a transcript. The new recordings have no acc
 The voices are ElevenLabs Eleven v4 voices. [samples/make-calls.py](samples/make-calls.py) regenerates the recordings,
 the replay call and its transcript with the key in `desktop/.env`.
 
+Each exercise has a made-up phone number, shown in the list while HelpDesk is on. HelpDesk uses it to bring up a demo
+customer that suits the call, and never looks it up among real customers.
+
 ### Review a recording
 
 Choose **Replay with a prepared transcript** to try playback without a model download.
@@ -205,8 +208,9 @@ Toolbox only captures and transcribes.
 
 What is sent, only while the switch is on: call start and end with language, channels and device name;
 drafts (at most one a second per channel); final lines with speaker, times and text; speaker renames;
-and Pause AI. Audio is sent only for phone calls, and only when **Transcribe phone calls on** is not this PC. Never sent:
-meetings, the caller's number, API keys, or files. Each message has a per-call
+and Pause AI. A sample call also sends a made-up phone number, which brings up a demo customer in HelpDesk.
+Audio is sent only for phone calls, and only when **Transcribe phone calls on** is not this PC. Never sent:
+meetings, the number of a real caller, API keys, or files. Each message has a per-call
 sequence number. Unacknowledged messages, up to 5000 per call, are held in memory and resent after a
 reconnect (1, 2, 5, 10, then every 30 seconds). An `auth` error stops reconnecting. The server may send
 glossary terms, which are added to Whisper's prompt for the rest of the session.

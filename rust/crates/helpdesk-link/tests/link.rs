@@ -161,6 +161,18 @@ fn hello_carries_agent_client_and_token_and_acks_clear_the_buffer() {
 }
 
 #[test]
+fn only_a_sample_call_carries_a_number() {
+    let mut sim = Sim::connected();
+    let sample = CallStart { number: "+47 68 05 00 01".into(), sample: true, ..CallStart::default() };
+    sim.link.start_call(sample, sim.now).unwrap();
+    sim.pump();
+    sim.start();
+    let starts = sim.of("call.start");
+    assert_eq!(starts[0]["meta"], json!({ "lang": "auto", "channels": ["agent", "caller"], "number": "+47 68 05 00 01", "sample": true }));
+    assert_eq!(starts[1]["meta"], json!({ "lang": "auto", "channels": ["agent", "caller"] }));
+}
+
+#[test]
 fn sequence_numbers_rise_by_one_per_call_message_in_order() {
     let mut sim = Sim::connected();
     sim.start();

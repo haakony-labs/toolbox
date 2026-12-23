@@ -46,14 +46,15 @@ function routeText() {
 function helpdeskSend(kind, payload) {
   return api.helpdesk(kind, payload).then(renderLink).catch(() => {})
 }
-function helpdeskStart(labels, device) {
-  lastStart = { labels, device }
+// `caller` is only for sample calls: { sample: true, number }, the made-up number of a demo customer.
+function helpdeskStart(labels, device, caller) {
+  lastStart = { labels, device, caller }
   linkCall = signedIn() && linkStatus.state !== 'off' && callMode === 'call'
   if (callMode === 'call' && !toldOffline && ['new', 'refused', 'offline'].includes(linkStage())) {
     toldOffline = true
     notify('HelpDesk is offline. This call is transcribed here' + (linkCall ? ' and sent when HelpDesk is back.' : ' only.'), 8000)
   }
-  if (linkCall) helpdeskSend('start', { lang: data.settings.language, channels: [...new Set(labels.map(channelOf))], device })
+  if (linkCall) helpdeskSend('start', { lang: data.settings.language, channels: [...new Set(labels.map(channelOf))], device, ...caller })
 }
 function setCallMode(mode) {
   if (mode === callMode) return
@@ -74,7 +75,7 @@ function setCallMode(mode) {
 function joinCall() {
   if (!liveSession || !lastStart || linkCall || callMode !== 'call' || !signedIn()) return
   if (activity === 'transcribe') openRoute().catch(failure)
-  helpdeskStart(lastStart.labels, lastStart.device)
+  helpdeskStart(lastStart.labels, lastStart.device, lastStart.caller)
 }
 for (const choice of $('callMode').querySelectorAll('button')) choice.onclick = () => setCallMode(choice.dataset.mode)
 // One id per sentence and side, so HelpDesk replaces exactly that sentence's live text with its final line.
@@ -243,9 +244,9 @@ function renderEngines() {
   const outside = signedIn() && chosen
   $('engineNote').textContent = 'Phone calls are transcribed ' + (chosen === 'server' ? 'on the HelpDesk server' : 'by ElevenLabs') + ', as chosen in HelpDesk settings. The models here do everything else, and take over when HelpDesk doesn’t answer.'
   $('engineNote').hidden = !outside
-  $('sentInfo').textContent = 'The text of phone calls and sample calls while they run, with who speaks and when, and this PC’s name and sound device.' +
+  $('sentInfo').textContent = 'The text of phone calls and sample calls while they run, with who speaks and when, and this PC’s name and sound device. Sample calls also send a made-up number that brings up a demo customer.' +
     (outside ? ' Phone-call audio too, encrypted so only HelpDesk can open it' + (chosen === 'server' ? '.' : ', and HelpDesk passes it on to ElevenLabs.') : '')
-  $('keptInfo').textContent = (outside ? 'Meetings' : 'Audio, meetings') + ', files, screenshots, the clipboard and the caller’s number.'
+  $('keptInfo').textContent = (outside ? 'Meetings' : 'Audio, meetings') + ', files, screenshots, the clipboard and the number of a real caller.'
 }
 
 function renderHelpdeskSettings() {

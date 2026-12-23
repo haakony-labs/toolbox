@@ -750,6 +750,8 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
                         lang: if lang.is_empty() { "auto".into() } else { lang },
                         channels: channels.unwrap_or_else(|| vec!["agent".into(), "caller".into()]),
                         device: text(&p["device"], 200),
+                        number: text(&p["number"], 32),
+                        sample: flag(&p["sample"]),
                     };
                     link.start_call(start).await;
                 }
