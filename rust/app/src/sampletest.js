@@ -23,12 +23,16 @@ window.addEventListener('DOMContentLoaded', () => (async () => {
   // one being spoken marked with *, and spoken ones that wait for their final words with ~.
   let shown = ''
   const read = node => (node.dataset.spoken ? '*' : node.classList.contains('live') ? '~' : '') + node.querySelector('.utterance > div:last-child').textContent
-  while (activity) {
+  const look = async () => {
     const turns = [...timeline.querySelectorAll('.turn')].filter(node => node.checkVisibility()).map(read)
     const now = turns.join(' / ')
     if (now !== shown) await report('SCREEN ' + JSON.stringify({ at: practiceAudio.currentTime, turns }), false)
     shown = now
+  }
+  while (activity) {
+    await look()
     await new Promise(resolve => setTimeout(resolve, 100))
   }
+  await look()
   await report('TRANSCRIPT\n' + $('text').value, true)
 })().catch(error => window.__TAURI_INTERNALS__.invoke('test_report', { text: 'FAILED ' + (error?.message || error), exit: true })))
