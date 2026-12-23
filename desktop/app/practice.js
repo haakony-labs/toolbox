@@ -1,6 +1,36 @@
 'use strict'
-const practiceAudio = $('practiceAudio')
 let practice
+// Plays the decoded recording. A sound element is not used, because on Linux WebKit sometimes reads
+// the file from the wrong place and refuses to play it.
+const practiceAudio = {
+  start(buffer) {
+    const context = this.context = new AudioContext()
+    const source = context.createBufferSource()
+    source.buffer = buffer
+    source.connect(context.destination)
+    source.onended = () => {
+      if (this.context !== context) return
+      this.ended = true
+      endPractice()
+    }
+    this.duration = buffer.duration
+    this.ended = false
+    this.from = context.currentTime
+    context.onstatechange = updatePractice
+    source.start(this.from)
+  },
+  get currentTime() { return this.ended ? this.duration : this.context ? Math.min(this.duration, this.context.currentTime - this.from) : 0 },
+  get paused() { return this.context?.state !== 'running' },
+  play() { return this.context?.resume() },
+  pause() { return this.context?.suspend() },
+  close() {
+    this.context?.close()
+    this.context = null
+    this.ended = false
+    this.duration = 0
+  },
+  context: null, from: 0, duration: 0, ended: false
+}
 function choosePractice() {
   if (activity) return notify('Finish the active session first.')
   $('practiceModel').textContent = data.settings.model && tools.speech
@@ -33,7 +63,7 @@ function updatePractice() {
     livePractice(practice)
   }
   const { pending } = practice
-  const total = Number.isFinite(practiceAudio.duration) ? practiceAudio.duration : 0
+  const total = practiceAudio.duration
   $('practiceProgress').value = total ? time / total : 0
   $('practiceTime').textContent = timecode(time).slice(3) + ' / ' + timecode(Math.round(total)).slice(3)
   $('practicePause').textContent = practiceAudio.paused ? 'Resume' : 'Pause'
@@ -44,11 +74,9 @@ function updatePractice() {
 }
 $('practicePause').onclick = async () => {
   if (practiceAudio.paused) await practiceAudio.play()
-  else practiceAudio.pause()
+  else await practiceAudio.pause()
   updatePractice()
 }
-practiceAudio.onplay = practiceAudio.onpause = updatePractice
-practiceAudio.onended = () => endPractice()
 
 // Rust has the recording that is playing, so a sentence is only a place in it, not its sound.
 const practiceSound = ({ channel, from, to }) => ({ sample: { channel, from, to } })
@@ -150,7 +178,6 @@ async function startPractice(id, name, number) {
     callAudio.pause()
     await api.speech()
     const bytes = await api.practiceAudio(id)
-    session.url = URL.createObjectURL(new Blob([bytes],{type:'audio/wav'}))
     const offline = new OfflineAudioContext(2,1,16000)
     const buffer = await offline.decodeAudioData(bytes)
     session.stream = new PracticeStream(buffer, turn => enqueuePractice(session, turn))
@@ -159,8 +186,7 @@ async function startPractice(id, name, number) {
     liveSession = true
     updateCount()
     helpdeskStart(['Me', 'Them'], 'Sample call · ' + name, { sample: true, number })
-    practiceAudio.src = session.url
-    await practiceAudio.play()
+    practiceAudio.start(buffer)
     session.timer = setInterval(updatePractice, 100)
     $('listen').disabled = $('stop').disabled = $('practicePause').disabled = false
   } catch (err) {
@@ -191,9 +217,7 @@ async function endPractice() {
     showLive([])
     if (session.call) session.call.live = false
     if (session.stream) liveSession = false
-    if (session.url) URL.revokeObjectURL(session.url)
-    practiceAudio.removeAttribute('src')
-    practiceAudio.load()
+    practiceAudio.close()
     practice = null
     $('stop').disabled = false
     setActivity('')

@@ -6,7 +6,7 @@
 # Needs pulseaudio, xvfb-run, dbus-run-session and python3.
 set -euo pipefail
 work=$(mktemp -d)
-trap 'kill $(jobs -p) 2>/dev/null || true; pulseaudio --kill 2>/dev/null || true' EXIT
+trap 'kill $(jobs -p) 2>/dev/null || true; pulseaudio --kill 2>/dev/null || true; rm -f "$work/ggml-base.bin"' EXIT
 pulseaudio --kill 2>/dev/null || true
 pulseaudio -D --exit-idle-time=-1 -n --load=module-native-protocol-unix --load="module-null-sink sink_name=speakers"
 sleep 1
