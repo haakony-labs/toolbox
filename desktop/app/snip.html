@@ -9,6 +9,7 @@
   body > * { position: absolute; left: 0; top: 0; pointer-events: none; box-sizing: border-box; }
   #screen { width: 100vw; height: 100vh; pointer-events: auto; }
   .shade { background: rgba(0, 0, 0, .45); }
+  .shade:first-of-type { width: 100vw; height: 100vh; }  /* until the first draw() */
   #area, #loupe { border: 2px solid #0078d7; }
   .label { font: 13px/22px "Segoe UI", system-ui, sans-serif; padding: 0 6px; white-space: nowrap; color: #fff; background: rgba(20, 20, 20, .85); }
   [hidden] { display: none; }

@@ -8,9 +8,10 @@ everything behind it is Rust.
 ## Layout
 
 - `app/`: the Tauri app. `ipc.rs` answers the screens, `call.rs` runs live transcription,
-  `clips.rs`/`quick.rs` the clipboard history and quick picker, `capture.rs`/`recorder.rs`
-  screenshots and screen recording, `switching.rs` Alt+F6, `login.rs` start at login,
-  `portal.rs` the Wayland clipboard session.
+  `clips.rs`/`quick.rs` the clipboard history and quick picker, `snip.rs` the frozen screens to
+  mark an area on, `editors.rs` the screenshot editor windows, `capture.rs`/`recorder.rs` screens
+  and screen recording, `switching.rs` Alt+F6, `login.rs` start at login, `portal.rs` the Wayland
+  clipboard session, `wayland.rs` shortcuts and screenshots on Wayland.
 - `crates/audio`: capture with cpal, resampling, putting inputs on one clock, phrase chunking.
 - `crates/speech`: the `toolbox-whisper` worker (whisper.cpp) and the client that drives it.
 - `crates/speakers`: the speaker model (ONNX Runtime, loaded at run time).
@@ -39,7 +40,17 @@ system, as the Electron app did.
 - `tools/call-test.sh <model> 72 external`: the same with the fake HelpDesk transcribing, until it
   goes away and the local model takes over (build `-p helpdesk-speech --example fake-speech` first)
 - `tools/picker-test.sh`: quick picker, paste and Alt+F6 on X11
-- `tools/portal-test.sh`: the Wayland clipboard session against a fake portal
+- `tools/portal-test.sh`: the Wayland clipboard session, shortcuts and a screenshot against a fake
+  portal
+
+## Wayland
+
+An app sees neither other apps' keys nor the screen there, so shortcuts and screenshots go through
+the desktop's portals. GNOME asks the user once for the shortcuts, again for a changed one, and
+once whether Toolbox may take screenshots. It knows the app by its installed desktop file: from a
+checkout, install `app/linux/haakony-toolbox.desktop` as `Haakony Toolbox.desktop` with `Exec` and
+`StartupWMClass` set to a `haakony-toolbox` on the `PATH`, or GNOME refuses. The Shortcuts and
+Captures pages say when a shortcut is not active, and `TOOLBOX_TRACE=1` logs how far a capture came.
 
 ## Installers
 

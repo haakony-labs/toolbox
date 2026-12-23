@@ -173,7 +173,7 @@ fn overlay(app: &AppHandle, index: usize) -> Result<WebviewWindow, String> {
     if let Some(old) = app.get_webview_window(&label) {
         let _ = old.destroy();
     }
-    WebviewWindowBuilder::new(app, &label, WebviewUrl::App(format!("snip.html#{index}").into()))
+    let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(format!("snip.html#{index}").into()))
         .title("Screen capture")
         .decorations(false)
         .always_on_top(true)
@@ -181,9 +181,11 @@ fn overlay(app: &AppHandle, index: usize) -> Result<WebviewWindow, String> {
         .resizable(false)
         .shadow(false)
         .visible(false)
-        .focused(true)
-        .build()
-        .map_err(|e| e.to_string())
+        .focused(true);
+    // On Wayland the picture is also under the page, see wayland::Backdrop.
+    #[cfg(target_os = "linux")]
+    let window = window.transparent(wayland(app));
+    window.build().map_err(|e| e.to_string())
 }
 
 /// Places and shows an overlay. macOS gives screen positions in points, the others in pixels.
@@ -207,7 +209,8 @@ async fn overlays(app: &AppHandle, sources: &[String]) -> Result<(), String> {
         // These show once their picture is drawn, see `ready`.
         #[cfg(target_os = "linux")]
         for index in 0..sources.len() {
-            crate::wayland::cover(app, &overlay(app, index)?, index).await?;
+            let under = crate::wayland::Backdrop::new(&app.state::<Snip>().session.lock().unwrap().screens[index].image);
+            crate::wayland::cover(app, &overlay(app, index)?, index, under).await?;
         }
         return Ok(());
     }

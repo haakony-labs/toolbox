@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use image::RgbaImage;
@@ -241,13 +241,50 @@ pub async fn screens(app: &AppHandle) -> Result<Vec<[i32; 4]>, String> {
     .await
 }
 
+/// The darkened picture under an overlay's page: the window is on the screen some frames before
+/// the page is painted, and would be a white or black flash.
+pub struct Backdrop {
+    width: i32,
+    height: i32,
+    pixels: Vec<u8>,
+}
+
+impl Backdrop {
+    pub fn new(image: &RgbaImage) -> Self {
+        // As dark as the shade in snip.html, and in cairo's order of colours.
+        let dim = |c: u8| (c as u32 * 55 / 100) as u8;
+        let pixels = image.pixels().flat_map(|p| [dim(p[2]), dim(p[1]), dim(p[0]), 255]).collect();
+        Self { width: image.width() as i32, height: image.height() as i32, pixels }
+    }
+}
+
 /// Has `window` fill screen `index` when it shows. Wayland places no window by position.
-pub async fn cover(app: &AppHandle, window: &WebviewWindow, index: usize) -> Result<(), String> {
+pub async fn cover(app: &AppHandle, window: &WebviewWindow, index: usize, under: Backdrop) -> Result<(), String> {
     use gtk::prelude::*;
     let window = window.clone();
     on_main(app, move || {
         let gtk = window.gtk_window().map_err(|e| e.to_string())?;
+        // Its size from the start too, or the page shows small in a corner until it is laid out again.
+        if let Some(monitor) = gtk.display().monitor(index as i32) {
+            let area = monitor.geometry();
+            gtk.set_resizable(true);
+            gtk.set_default_size(area.width(), area.height());
+        }
         gtk.fullscreen_on_monitor(&gtk.display().default_screen(), index as i32);
+        let Backdrop { width, height, pixels } = under;
+        let picture = gtk::cairo::ImageSurface::create_for_data(pixels, gtk::cairo::Format::Rgb24, width, height, width * 4)
+            .map_err(|e| e.to_string())?;
+        let first = OnceLock::new();
+        gtk.connect_draw(move |window, to| {
+            // By then the page covers it, and painting it again for each move would be a waste.
+            if first.get_or_init(Instant::now).elapsed() < Duration::from_secs(1) {
+                let (w, h) = (window.allocated_width() as f64, window.allocated_height() as f64);
+                to.scale(w / width as f64, h / height as f64);
+                let _ = to.set_source_surface(&picture, 0.0, 0.0).and_then(|_| to.paint());
+                to.identity_matrix();
+            }
+            gtk::glib::Propagation::Proceed
+        });
         Ok(())
     })
     .await?
@@ -461,14 +498,14 @@ pub fn pause() {
     }
 }
 
-/// Waits until something else than `wanted` is wished for. False when the app is ending.
-async fn other(wishes: &mut watch::Receiver<Vec<Wanted>>, wanted: &[Wanted]) -> bool {
-    while wishes.changed().await.is_ok() {
-        if *wishes.borrow_and_update() != wanted {
-            return true;
-        }
-    }
-    false
+/// Waits until something else than `wanted` is wished for.
+async fn other(wishes: &mut watch::Receiver<Vec<Wanted>>, wanted: &[Wanted]) {
+    let _ = wishes.wait_for(|w| w != wanted).await;
+}
+
+/// The same, but a pause is not a new wish.
+async fn replaced(wishes: &mut watch::Receiver<Vec<Wanted>>, wanted: &[Wanted]) {
+    let _ = wishes.wait_for(|w| !w.is_empty() && w != wanted).await;
 }
 
 async fn keep(app: AppHandle, toolbox: Arc<Toolbox>, mut wishes: watch::Receiver<Vec<Wanted>>) {
@@ -478,20 +515,26 @@ async fn keep(app: AppHandle, toolbox: Arc<Toolbox>, mut wishes: watch::Receiver
         while let Ok(Ok(())) = timeout(Duration::from_millis(300), wishes.changed()).await {}
         let wanted = wishes.borrow_and_update().clone();
         if wanted.is_empty() {
-            if !other(&mut wishes, &wanted).await {
-                return;
-            }
+            other(&mut wishes, &wanted).await;
             continue;
         }
-        let binding = bind(&wanted);
-        tokio::pin!(binding);
-        let result = match timeout(Duration::from_secs(1), &mut binding).await {
-            Ok(result) => result,
-            Err(_) => {
-                report(&app, &toolbox, Vec::new(), all(&wanted, "Waiting for your answer in the desktop's dialog"));
-                binding.await
+        let result = {
+            let binding = bind(&wanted);
+            tokio::pin!(binding);
+            match timeout(Duration::from_secs(1), &mut binding).await {
+                Ok(result) => Some(result),
+                Err(_) => {
+                    report(&app, &toolbox, Vec::new(), all(&wanted, "Waiting for your answer in the desktop's dialog"));
+                    // The dialog can end up behind our window, and GNOME doesn't let us close it:
+                    // changed shortcuts bring up a new one.
+                    tokio::select! {
+                        result = &mut binding => Some(result),
+                        _ = replaced(&mut wishes, &wanted) => None,
+                    }
+                }
             }
         };
+        let Some(result) = result else { continue };
         let mut bound = match result {
             Ok(bound) => bound,
             Err(failure) => {

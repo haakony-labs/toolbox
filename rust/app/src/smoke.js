@@ -73,6 +73,14 @@ window.addEventListener('DOMContentLoaded', () => (async () => {
     const png = await api.grabScreen(sources[0].id)
     if (!sources[0].image.startsWith('data:image/png') || png[1] !== 0x50 || png[2] !== 0x4e) throw Error('Screenshot failed')
     await step('screenshot ' + sources.length + ' sources')
+    // A saved screenshot opens in an editor window of its own, shown once its picture is drawn.
+    await api.editCapture(await api.saveImage(png))
+    const editor = () => window.__TAURI__.webviewWindow.WebviewWindow.getByLabel('editor-1')
+    for (let i = 0; !(await (await editor())?.isVisible()); i++) {
+      if (i > 100) throw Error('No editor window')
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+    await step('editor window')
     if ((await api.tools()).ffmpeg) {
       const before = (await api.list()).length
       await api.startRecording({ source: sources[0].id, area: [0, 0, 64, 48], fps: 10, mic: false, computer: false })

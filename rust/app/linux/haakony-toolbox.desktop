@@ -7,7 +7,7 @@ Icon={{icon}}
 Terminal=false
 Categories=Utility;
 StartupWMClass={{exec}}
-Actions=Clipboard;Screenshot;Record;Transcribe;
+Actions=Clipboard;Screenshot;ScreenshotDelay;Record;Transcribe;
 
 [Desktop Action Clipboard]
 Name=Open clipboard
@@ -16,6 +16,10 @@ Exec={{exec}} --clipboard
 [Desktop Action Screenshot]
 Name=Take screenshot
 Exec={{exec}} --screenshot
+
+[Desktop Action ScreenshotDelay]
+Name=Take screenshot in 3 seconds
+Exec={{exec}} --screenshotDelay
 
 [Desktop Action Record]
 Name=Start or stop recording

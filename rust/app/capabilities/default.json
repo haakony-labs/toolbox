@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the app's windows may call: the app's own commands and events. The ipc command limits the picker to pick, dismiss and remove; and the screenshot editors to their own picture; snip_call answers only the screen-capture overlays. dialog:default lets the screens' confirm() prompts show.",
+  "description": "What the app's windows may call: the app's own commands and events. The ipc command limits the picker to pick, dismiss and remove, and the screenshot editors to their own picture; snip_call answers only the screen-capture overlays. dialog:default lets the screens' confirm() prompts show.",
   "windows": [
     "main",
     "picker",

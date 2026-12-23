@@ -63,6 +63,7 @@ function drawLoupe() {
 
 function draw() {
   queued = false
+  if (!innerWidth) return  // Not on the screen yet: a resize comes with it.
   const s = scale(), area = selection || hover
   $('area').hidden = $('size').hidden = !area
   // The shade is four pieces around the area, or one piece over it all.

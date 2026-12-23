@@ -1,6 +1,6 @@
 //! Screenshot editor windows (desktop/app/editor.html): every screenshot opens in a window of its
 //! own, `editor-<n>`, so several can be open at once. The page asks before an unsaved screenshot
-//! is closed, or saves it when "Save PNG on editor close" is on; quitting waits for all of them.
+//! is closed, or saves it when "Save PNG on editor close" is on; quitting asks each of them first.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -102,42 +102,45 @@ pub fn closing(app: &AppHandle, label: &str) -> bool {
 
 /// What the page answered: `close`, or keep the unsaved screenshot open.
 pub fn answer(app: &AppHandle, label: &str, close: bool) {
+    let editors = app.state::<Editors>();
     if !close {
-        app.state::<Editors>().quitting.store(false, Ordering::SeqCst);
-    } else if let Some(window) = app.get_webview_window(label) {
+        editors.quitting.store(false, Ordering::SeqCst);
+        return;
+    }
+    // When quitting, the next one comes to the front while this one can still hand it the focus:
+    // Wayland raises no window otherwise, and the question would stand there without its picture.
+    let next = editors.open.lock().unwrap().keys().find(|l| *l != label).cloned();
+    if let Some(next) = next.filter(|_| editors.quitting.load(Ordering::SeqCst)).and_then(|l| app.get_webview_window(&l)) {
+        let _ = next.set_focus();
+    }
+    if let Some(window) = app.get_webview_window(label) {
         let _ = window.destroy();
     }
 }
 
-/// A window is gone. The last one ends the app when it is quitting.
+/// A window is gone. Goes on with quitting, if it was closed for that.
 pub fn closed(app: &AppHandle, label: &str) {
     let editors = app.state::<Editors>();
-    let left = {
-        let mut open = editors.open.lock().unwrap();
-        open.remove(label);
-        open.len()
-    };
-    if left == 0 && editors.quitting.load(Ordering::SeqCst) {
-        app.exit(0);
+    editors.open.lock().unwrap().remove(label);
+    if editors.quitting.load(Ordering::SeqCst) {
+        quit(app);
     }
 }
 
-/// Quits Toolbox, once every editor window has closed. One that is kept open stops it.
+/// Quits Toolbox, once every editor window has closed. They are asked one at a time, and one that
+/// is kept open stops it.
 pub fn quit(app: &AppHandle) {
     let editors = app.state::<Editors>();
-    let labels: Vec<String> = editors.open.lock().unwrap().keys().cloned().collect();
-    if labels.is_empty() {
+    let Some(label) = editors.open.lock().unwrap().keys().next().cloned() else {
         return app.exit(0);
-    }
+    };
     editors.quitting.store(true, Ordering::SeqCst);
-    for label in labels {
-        let Some(window) = app.get_webview_window(&label) else { continue };
-        if closing(app, &label) {
-            let _ = window.unminimize();
-            let _ = window.set_focus();
-        } else {
-            let _ = window.destroy();
-        }
+    let Some(window) = app.get_webview_window(&label) else { return closed(app, &label) };
+    if closing(app, &label) {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    } else {
+        let _ = window.destroy();
     }
 }
 

@@ -209,7 +209,6 @@ async function checkTools() {
   // The Rust build always lets you drag an area on the frozen screen (except on Wayland).
   // Where Toolbox freezes the screens itself, the overlay chooses the part to record anyway.
   $('regionLabel').hidden = !!(api.native && !data.wayland)
-  renderShotKeys()
   $('windowInfo').textContent = data.wayland ? 'Use your desktop’s switch windows of an application shortcut.' :
     'Enable Next and Previous window above. Repeat within a second to cycle. ' + (data.mac ?
     'Requires Accessibility and Automation access. Cmd + the backtick key also works natively.' : 'Requires xdotool and xprop on X11.')
@@ -233,6 +232,7 @@ function renderSettings() {
   }
   if (lastSound !== settings.saveSound) $('saveAudio').checked = lastSound = settings.saveSound
   if ($('saveAudio').checked) $('saveLive').checked = true
+  renderShotKeys()
   $('login').disabled = !data.packaged
   if (!data.packaged) $('loginHelp').textContent = 'Available in a packaged build.'
   $('waylandRow').hidden = !data.wayland
@@ -248,7 +248,7 @@ function renderSettings() {
     'Requires xdotool. Only when opening the picker from another app.'
   renderKeys()
   $('shortcutHelp').textContent = 'Click a shortcut and press a modifier with a letter, digit or function key.' +
-    (data.wayland ? ' GNOME asks once for approval, and again for a changed shortcut. You can change or remove them in GNOME Settings under Apps, Haakony Toolbox. Another desktop can start haakony-toolbox with --clipboard, --screenshot, --screenshotDelay, --record or --transcribe.' : '')
+    (data.wayland ? ' GNOME asks once for approval, and again for a changed shortcut. If you said no, turn global shortcuts off and on to be asked again. You can change or remove them in GNOME Settings under Apps, Haakony Toolbox. Another desktop can start haakony-toolbox with --clipboard, --screenshot, --screenshotDelay, --record or --transcribe.' : '')
   $('pasteHelp').textContent = 'Copy an entry, then paste with ' + (data.mac ? '⌘V.' : 'Ctrl+V.') +
     (data.portal?.connected ? ' Background clipboard connected.' : data.wayland ? ' Wayland may only share the latest copy when Toolbox has focus.' : '')
   $('root').textContent = data.root
