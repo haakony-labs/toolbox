@@ -134,14 +134,19 @@ pub async fn configure_link(toolbox: &Toolbox) {
     }
 }
 
-/// Samples sent by the screens: an array (imports, practice) or a phrase reference from a live
-/// session ({ ref: { phrase, input } }).
+/// Samples sent by the screens: an array (imports), a phrase reference from a live session
+/// ({ ref: { phrase, input } }) or a part of the sample call that is playing
+/// ({ sample: { channel, from, to } }).
 fn samples_of(toolbox: &Toolbox, value: &Value) -> Result<Vec<f32>, String> {
     if let Some(list) = value.as_array() {
         if list.is_empty() || list.len() > toolbox_speech::MAX_SAMPLES {
             return Err("Invalid audio chunk.".into());
         }
         return list.iter().map(|v| v.as_f64().map(|f| f as f32).ok_or_else(|| "Invalid audio chunk.".to_string())).collect();
+    }
+    let part = &value["sample"];
+    if let (Some(channel), Some(from), Some(to)) = (part["channel"].as_u64(), part["from"].as_u64(), part["to"].as_u64()) {
+        return crate::models::sample_part(&toolbox.practice.lock().unwrap(), channel as usize, from as usize, to as usize);
     }
     let reference = &value["ref"];
     let (Some(phrase), Some(input)) = (reference["phrase"].as_u64(), reference["input"].as_u64()) else {
@@ -361,7 +366,7 @@ async fn speech(app: &AppHandle, toolbox: Arc<Toolbox>, args: &[Value]) -> Resul
     let live = flag(&preview) && !quick;
     // The live model's whole sentence is replaced soon too. With the language on automatic it takes
     // the full pass, which hears the language for the live text that follows.
-    let light = live || (quick && toolbox.setting("language").as_str().is_some_and(|l| l != "auto"));
+    let light = live || (quick && (practice || toolbox.setting("language").as_str().is_some_and(|l| l != "auto")));
     let samples = match samples_of(&toolbox, &input) {
         // A slow pass outlived the audio kept for it; a newer one follows.
         Err(_) if live => return Ok(json!("")),
@@ -372,14 +377,13 @@ async fn speech(app: &AppHandle, toolbox: Arc<Toolbox>, args: &[Value]) -> Resul
         let samples = samples.clone();
         blocking(move || crate::speech::run(&toolbox.speech, &model, &samples, light, &warn))
     };
-    if practice {
-        return run(model, warn).await?.map(Value::String);
-    }
-    if quick && crate::external::is_open(&toolbox) {
+    // A sample call runs like a real one, except that its audio never leaves this PC.
+    if quick && !practice && crate::external::is_open(&toolbox) {
         return Ok(json!(""));
     }
     let end = !flag(&preview);
-    if (end || toolbox.setting("drafts").as_bool().unwrap_or(true))
+    if !practice
+        && (end || toolbox.setting("drafts").as_bool().unwrap_or(true))
         && let Some(text) = crate::external::transcribe(app, &toolbox, &input, &samples, end).await
     {
         return Ok(json!(text));
@@ -1156,7 +1160,9 @@ pub async fn ipc_bytes(
             if !["01-regning", "02-hytte", "03-faktura", "04-nyttaar"].contains(&call) {
                 return Err("Unknown recording.".into());
             }
-            sample(app, &format!("audio/{id}.wav")).map(tauri::ipc::Response::new)
+            let audio = sample(app, &format!("audio/{id}.wav"))?;
+            *toolbox.practice.lock().unwrap() = audio.clone();
+            Ok(tauri::ipc::Response::new(audio))
         }
         "sampleAudio" => sample(app, "call.wav").map(tauri::ipc::Response::new),
         "snipImage" => {

@@ -4,7 +4,7 @@ let practice
 function choosePractice() {
   if (activity) return notify('Finish the active session first.')
   $('practiceModel').textContent = data.settings.model && tools.speech
-    ? 'Uses your live Whisper model in Norwegian. Slower models may finish after playback.'
+    ? 'Uses your speech models in Norwegian, as in a real call. Slower models may finish after playback.'
     : 'Select a multilingual Whisper model in Speech settings to start a sample call.'
   $('practiceDialog').showModal()
 }
@@ -28,7 +28,10 @@ function updatePractice() {
   if (!practice) return
   const { ending, stream } = practice
   const time = practiceAudio.currentTime
-  if (!ending) stream?.advance(time)
+  if (!ending && stream) {
+    stream.advance(time)
+    livePractice(practice)
+  }
   const { pending } = practice
   const total = Number.isFinite(practiceAudio.duration) ? practiceAudio.duration : 0
   $('practiceProgress').value = total ? time / total : 0
@@ -47,22 +50,83 @@ $('practicePause').onclick = async () => {
 practiceAudio.onplay = practiceAudio.onpause = updatePractice
 practiceAudio.onended = () => endPractice()
 
-function enqueuePractice(session, { start, speaker, pcm }) {
+// Rust has the recording that is playing, so a sentence is only a place in it, not its sound.
+const practiceSound = ({ channel, from, to }) => ({ sample: { channel, from, to } })
+const practiceSide = speaker => speaker === 'Customer' ? 'Them' : 'Me'
+// The sentences not finished yet: those waiting for their final line, then the one being spoken.
+function showPractice(session) {
+  const row = ({ speaker, line }, spoken) => ({ name: aliases.get(speaker) || speaker, line, spoken })
+  showLive([...session.waiting.values()].map(said => row(said)).concat(session.live ? row(session.live, session.phrase) : []))
+}
+// Live text for the sentence being spoken, as in a real call: a quick pass over what has played of
+// it, again for every half second more. With one model for both, finished sentences go first.
+function livePractice(session) {
+  if (!session.call || session.failed || !data.settings.drafts) return
+  const turn = session.stream.current()
+  if (!turn) {
+    // A sound too short to be a sentence came and went.
+    if (session.live) {
+      session.live = null
+      showPractice(session)
+    }
+    return
+  }
+  const { speaker, from, to } = turn, length = to - from
+  if (session.live?.speaker !== speaker) {
+    session.live = { speaker, line: '…' }
+    showPractice(session)
+  }
+  // The first second is too little for words.
+  if (session.drafting || (session.pending && !data.accurate) || length < 16000 || length < session.drafted + 8000) return
+  const n = session.phrase
+  session.drafting = true
+  session.drafted = length
+  // Live text is disposable: the finished sentence reports any error.
+  api.speech(practiceSound(turn), true).then(text => {
+    const line = text.trim().replace(/\s+/g,' ')
+    if (!line || session.phrase !== n || session.failed) return
+    session.live = { speaker, line }
+    showPractice(session)
+    helpdeskDraft(practiceSide(speaker), line, n)
+  }).catch(() => {}).finally(() => { session.drafting = false })
+}
+
+function enqueuePractice(session, turn) {
+  const { speaker, from, to } = turn, sound = practiceSound(turn)
+  const n = session.phrase++
+  if (session.live && session.live.line !== '…') session.waiting.set(n, session.live)
+  session.live = null
+  session.drafted = 0
+  showPractice(session)
+  if (session.drafting) api.cancelDraft()
+  // With a model for finished sentences, the live one gives the whole sentence while that corrects it.
+  if (data.accurate) api.speech(sound, 'quick').then(text => {
+    const line = text.trim().replace(/\s+/g,' ')
+    if (!line || n <= session.finished || session.failed) return
+    session.waiting.set(n, { speaker, line })
+    showPractice(session)
+    helpdeskDraft(practiceSide(speaker), line, n)
+  }).catch(() => {})
   session.pending++
   session.queue = session.queue.then(async () => {
     if (session.failed) return
-    const line = (await api.speech(pcm)).trim().replace(/\s+/g,' ')
+    const line = (await api.speech(sound)).trim().replace(/\s+/g,' ')
     if (!line) return
     const name = aliases.get(speaker) || speaker
-    helpdeskFinal(speaker === 'Customer' ? 'Them' : 'Me', name, start, start + pcm.length / 16000, line)
-    $('text').value += '[' + timecode(start) + '] ' + name + ': ' + line + '\n'
+    helpdeskFinal(practiceSide(speaker), name, from / 16000, to / 16000, line, n)
+    $('text').value += '[' + timecode(from / 16000) + '] ' + name + ': ' + line + '\n'
     if (!aliases.size) savedTranscript = $('text').value
     updateCount()
   }).catch(err => {
     session.failed = true
     failure(err)
     endPractice()
-  }).finally(() => { session.pending-- })
+  }).finally(() => {
+    session.pending--
+    session.finished = n
+    session.waiting.delete(n)
+    showPractice(session)
+  })
 }
 
 async function startPractice(id, name, number) {
@@ -71,7 +135,11 @@ async function startPractice(id, name, number) {
     $('setup').click()
     return notify('Choose a multilingual Whisper model first.')
   }
-  const session = practice = { pending: 0, queue: Promise.resolve() }
+  const session = practice = {
+    pending: 0, queue: Promise.resolve(),
+    // Sentence numbers tie live text to its final line; drafted is how much of this one has been read.
+    phrase: 0, finished: -1, live: null, waiting: new Map(), drafting: false, drafted: 0
+  }
   tab('transcripts')
   setActivity('practice')
   $('practiceName').textContent = name
@@ -120,6 +188,7 @@ async function endPractice() {
     helpdeskEnd()
     await api.finishText()
   } finally {
+    showLive([])
     if (session.call) session.call.live = false
     if (session.stream) liveSession = false
     if (session.url) URL.revokeObjectURL(session.url)

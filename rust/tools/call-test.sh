@@ -92,6 +92,8 @@ types = [m['type'] for m in helpdesk]
 assert types[0] == 'hello' and 'call.start' in types and types[-1] == 'call.end', types
 assert re.search(r'^MEETING Meeting · Nothing is sent\.', app, re.M), 'the meeting should show it is not sent'
 assert types.count('call.start') == 1 and types.count('call.end') == 1, "the meeting must not reach HelpDesk"
+start, = [m['meta'] for m in helpdesk if m['type'] == 'call.start']
+assert 'number' not in start and 'sample' not in start, 'only sample calls carry a number'
 finals = [m for m in helpdesk if m['type'] == 'utterance.final']
 assert len(finals) == len(lines), (len(finals), len(lines))
 assert {m['channel'] for m in finals} == {'agent', 'caller'}

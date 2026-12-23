@@ -43,6 +43,7 @@ use crate::toolbox::{Paths, Toolbox, read_json};
 pub const SHIM: &str = include_str!("shim.js");
 const SMOKE_TEST: &str = include_str!("smoke.js");
 const CALL_TEST: &str = include_str!("calltest.js");
+const SAMPLE_TEST: &str = include_str!("sampletest.js");
 
 /// Output from --call-test; `exit` ends the app.
 #[tauri::command]
@@ -159,7 +160,8 @@ fn main() {
     if call_test {
         // The test profile is empty: take the model (or download it), and save the transcript and call audio.
         let model = std::env::var("TOOLBOX_TEST_MODEL").unwrap_or_default();
-        for (key, value) in [("model", json!(model)), ("language", json!("no")), ("saveLive", json!(true)), ("saveSound", json!(true))] {
+        let finished = std::env::var("TOOLBOX_TEST_FINAL_MODEL").unwrap_or_default();
+        for (key, value) in [("model", json!(model)), ("finalModel", json!(finished)), ("language", json!("no")), ("saveLive", json!(true)), ("saveSound", json!(true))] {
             settings.insert(key.into(), value);
         }
     }
@@ -241,7 +243,11 @@ fn main() {
                 // TOOLBOX_TEST_ENGINE has HelpDesk transcribe the call ("server" or "elevenlabs").
                 let engine = serde_json::to_string(&std::env::var("TOOLBOX_TEST_ENGINE").unwrap_or_default()).unwrap_or_default();
                 let values = format!("window.__callTestSeconds = {seconds}; window.__callTestPair = {pair}; window.__callTestEngine = {engine}");
-                builder = builder.initialization_script(values).initialization_script(CALL_TEST);
+                // TOOLBOX_TEST_SAMPLE plays that sample call instead of listening to a live one.
+                let sample = std::env::var("TOOLBOX_TEST_SAMPLE").unwrap_or_default();
+                let script = if sample.is_empty() { CALL_TEST } else { SAMPLE_TEST };
+                let values = format!("{values}; window.__callTestSample = {}", serde_json::to_string(&sample).unwrap_or_default());
+                builder = builder.initialization_script(values).initialization_script(script);
             } else if smoke {
                 builder = builder.initialization_script(SMOKE_TEST);
             }
@@ -305,6 +311,7 @@ fn main() {
                 speech: speech::Speech::default(),
                 route: Default::default(),
                 phrases: Arc::new(Mutex::new(call::Phrases::default())),
+                practice: Mutex::default(),
                 session: Mutex::new(None),
                 pairing: Mutex::new(None),
                 pairing_page: Mutex::new(String::new()),

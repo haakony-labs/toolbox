@@ -163,6 +163,7 @@ liveTurns.setAttribute('aria-live', 'off')
 function showLive(rows) {
   $('draft').textContent = rows.map(({ name, line }) => name + ' · ' + line).join('\n')
   const follow = atEnd(timeline)
+  if (!liveTurns.isConnected) timeline.append(liveTurns)
   const names = [...new Set(Array.from(timeline.querySelectorAll('.speakerName'), node => node.dataset.name))]
   liveTurns.replaceChildren(...rows.map(({ name, line, spoken }) => {
     if (!names.includes(name)) names.push(name)
@@ -186,7 +187,8 @@ function renderConversation() {
   $('editText').lastChild.nodeValue = editing ? 'Done' : 'Edit'
   $('rename').disabled = !/^\[\d+:\d\d:\d\d\] [^:\n]{1,50}: /m.test(value) || (activity === 'transcribe' && !liveSession)
   $('welcome').hidden = !!value || editing || importing || activity === 'practice'
-  timeline.hidden = editing || (!value && !importing)
+  // A sample call shows its first sentence while it is spoken, before there is any text.
+  timeline.hidden = editing || (!value && !importing && activity !== 'practice')
   $('latest').hidden = true
   if (editing) return
   if (value !== renderedText) {

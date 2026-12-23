@@ -143,6 +143,9 @@ jobs:
       - name: Live call test (Linux)
         if: runner.os == 'Linux'
         run: tools/call-test.sh ~/whisper-models/ggml-tiny.bin
+      - name: Sample call from its button (Linux)
+        if: runner.os == 'Linux'
+        run: tools/sample-test.sh ~/whisper-models/ggml-tiny.bin
       - name: Live call transcribed by HelpDesk, then locally (Linux)
         if: runner.os == 'Linux'
         run: |

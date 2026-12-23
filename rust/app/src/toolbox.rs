@@ -39,6 +39,8 @@ pub struct Toolbox {
     /// Where phone calls are transcribed when it isn't here.
     pub route: crate::external::Route,
     pub phrases: std::sync::Arc<Mutex<crate::call::Phrases>>,
+    /// The recording of the sample call that is playing.
+    pub practice: Mutex<Vec<u8>>,
     pub session: Mutex<Option<crate::call::Session>>,
     pub pairing: Mutex<Option<helpdesk_link::Pairing>>,
     /// The browser page where the pairing under way is approved, to open it again.

@@ -235,6 +235,16 @@ fn private_file(path: &Path) -> Result<std::fs::File, String> {
     options.open(path).map_err(|e| format!("Could not save the model: {e}"))
 }
 
+/// One channel of a 16 kHz stereo practice WAV, from one sample to another.
+pub fn sample_part(wav: &[u8], channel: usize, from: usize, to: usize) -> Result<Vec<f32>, String> {
+    let at = wav.windows(4).position(|w| w == b"data").ok_or("No sample call is playing.")? + 8;
+    let frames = wav[at.min(wav.len())..].chunks_exact(4);
+    if channel > 1 || from >= to || to > frames.len() || to - from > toolbox_speech::MAX_SAMPLES {
+        return Err("Invalid audio chunk.".into());
+    }
+    Ok(frames.skip(from).take(to - from).map(|f| i16::from_le_bytes([f[2 * channel], f[2 * channel + 1]]) as f32 / 32768.0).collect())
+}
+
 /// The first 8 seconds of a 16 kHz stereo practice WAV, mixed to mono, as benchmark() reads it.
 pub fn test_sample(wav: &[u8]) -> Result<Vec<f32>, String> {
     let at = wav.windows(4).position(|w| w == b"data").ok_or("The test sample is damaged.")? + 8;
@@ -255,6 +265,22 @@ pub fn test_sample(wav: &[u8]) -> Result<Vec<f32>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_part_of_a_sample_call_is_one_channel_and_never_past_its_end() {
+        let mut wav = b"RIFF....WAVEdata....".to_vec();
+        for i in 0..4i16 {
+            wav.extend((i * 8192).to_le_bytes());
+            wav.extend((i * -8192).to_le_bytes());
+        }
+        assert_eq!(sample_part(&wav, 0, 1, 3).unwrap(), [0.25, 0.5]);
+        assert_eq!(sample_part(&wav, 1, 2, 4).unwrap(), [-0.5, -0.75]);
+        for (channel, from, to) in [(2, 0, 1), (0, 2, 2), (0, 0, 5)] {
+            assert!(sample_part(&wav, channel, from, to).is_err());
+        }
+        assert!(sample_part(&[], 0, 0, 1).is_err());
+    }
+
     use std::sync::Mutex;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 

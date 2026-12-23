@@ -24,7 +24,7 @@ test('four stereo calls, spaced and natural pace, have alternating roles and no 
       sampleRate:16000,
       getChannelData:c=>Float32Array.from({length:raw.length/2},(_,i)=>raw[i*2+c]/32768)
     },turn=>{
-      assert.ok(turn.start + turn.pcm.length/16000 <= elapsed + .001)
+      assert.ok(turn.to/16000 <= elapsed + .001)
       turns.push(turn)
     })
     stream.advance(.25)
@@ -35,10 +35,11 @@ test('four stereo calls, spaced and natural pace, have alternating roles and no 
     assert.equal(turns.length,10,file)
     for (const [i,turn] of turns.entries()) {
       assert.equal(turn.speaker,i%2 ? 'Customer' : 'Wattn support')
-      assert.ok(turn.pcm.length > 16000)
+      assert.equal(turn.channel,i%2)
+      assert.ok(turn.to - turn.from > 16000)
       const prev = turns[i-1]
-      // Trimmed PCM includes .16 s before and .32 s after the speech.
-      const pause = prev && turn.start-prev.start-prev.pcm.length/16000
+      // A turn includes .16 s before and .32 s after the speech.
+      const pause = prev && (turn.from-prev.to)/16000
       if (prev) assert.ok(file.includes('-natural') ? pause < 1 : pause > 1.5, file + ' ' + pause)
     }
   }
@@ -51,8 +52,10 @@ test('ending during a pause or mid-phrase never releases future samples', () => 
   stream.advance(.7)
   stream.advance(.7)
   assert.equal(turns.length,0)
+  assert.equal(stream.current().to,11200)  // Live text reads only what has played.
   stream.flush()
-  assert.equal(turns[0].pcm.length,11200)
+  assert.equal(turns[0].to,11200)
+  assert.equal(stream.current(),undefined)
 })
 
 test('audio import uses shared pause detection, handles the last partial block and skips silence', () => {

@@ -1,6 +1,6 @@
 'use strict'
 // The practice recordings pan the agent left and the caller right. Split by silence or a change
-// of louder channel and pass real PCM to Whisper only as it plays.
+// of louder channel, and give Whisper only what has played: a channel from one sample to another.
 class PracticeStream {
   constructor(buffer, emit) {
     this.left = buffer.getChannelData(0)
@@ -35,15 +35,18 @@ class PracticeStream {
         this.flush()
     }
   }
-  flush(limit = this.offset) {
+  // The phrase being spoken, as far as it has played.
+  current(limit = this.offset) {
     if (!this.talking) return
     const caller = this.rightEnergy > this.leftEnergy
-    const end = Math.min(limit, this.last + Math.round(.32 * this.rate))
-    const pcm = (caller ? this.right : this.left).slice(this.start,end)
+    const to = Math.min(limit, this.last + Math.round(.32 * this.rate))
+    return { speaker:caller ? 'Customer' : 'Wattn support', channel:caller ? 1 : 0, from:this.start, to }
+  }
+  flush(limit = this.offset) {
+    const turn = this.current(limit)
     this.talking = false
     this.leftEnergy = this.rightEnergy = 0
-    if (pcm.length >= .3 * this.rate)
-      this.emit({ start:this.start / this.rate, speaker:caller ? 'Customer' : 'Wattn support', pcm })
+    if (turn && turn.to - turn.from >= .3 * this.rate) this.emit(turn)
   }
 }
 if (typeof module !== 'undefined') module.exports = { PracticeStream }
