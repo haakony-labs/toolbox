@@ -51,7 +51,7 @@ function setActivity(name) {
   api.activity(name)
   clearInterval(clockTimer)
   $('stop').hidden = !name || name === 'starting'
-  $('shot').disabled = !!name
+  $('shot').disabled = !!name && !api.native  // Toolbox takes its own screenshots, also during a call.
   for (const id of ['mic','computer','speechMic','speechComputer','region','fps','saveLive','saveAudio','clearSpeech','splitAfter','saveSound','language','drafts','speakerModel','forgetSpeaker','model','download','forget','phoneDevice','findPhones','speechEngine']) $(id).disabled = !!name
   $('speakers').disabled = !!name || !data.speakerReady
   $('record').disabled = !!name && name !== 'record'
@@ -167,7 +167,7 @@ function action(name) {
   if (name === 'busy') return notify('Stop the active session before quitting.')
   if (name === 'clipboard' || name === 'settings') return tab(name)
   tab(name === 'transcribe' ? 'transcripts' : 'captures')
-  $(name === 'transcribe' ? 'listen' : name === 'record' ? 'record' : 'shot').click()
+  $(name === 'transcribe' ? 'listen' : 'record').click()
 }
 
 for (const node of document.querySelectorAll('nav button')) {
@@ -184,7 +184,7 @@ $('add').onclick = () => edit(null)
 $('clear').onclick = () => api.clear()
 $('cancel').onclick = () => $('snippetDialog').close()
 $('snippetDialog').onclose = () => { $('snippetForm').reset(); editing = null }
-$('delete').onclick = () => { if (confirm('Delete this snippet?')) submit(null) }
+$('delete').onclick = async () => { if (await confirm('Delete this snippet?')) submit(null) }
 $('snippetForm').onsubmit = e => {
   e.preventDefault()
   if ($('name').value.trim()) submit({ name: $('name').value, group: $('group').value, text: $('body').value })

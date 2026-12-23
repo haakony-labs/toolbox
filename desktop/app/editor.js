@@ -247,7 +247,6 @@ const editor = (() => {
     } else await api.saveImage(bytes)
     saved = version
     notify('Screenshot saved')
-    refreshLibrary()
   }
   $('saveImage').onclick = () => save()
   $('saveAs').onclick = () => save(true)
@@ -257,19 +256,13 @@ const editor = (() => {
   }
   async function discard() {
     if (!original || state === saved) return true
-    if (!data.settings.autoSave) return confirm('Discard this unsaved screenshot?')
+    if (!data.settings.autoSave) return await confirm('Discard this unsaved screenshot?')
     await save()
     return saved === state
   }
-  $('closeEditor').onclick = async () => {
-    if (!await discard()) return
-    $('editor').hidden = true
-    original.close()
-    original = null
-    canvas.width = 1
-  }
+  $('closeEditor').onclick = () => closeWindow()
   window.addEventListener('keydown', e => {
-    if (!original || $('captures').hidden || document.querySelector('dialog[open]') || e.target.matches('textarea,input[type=text]')) return
+    if (!original || document.querySelector('dialog[open]') || e.target.matches('textarea,input[type=text]')) return
     const k = e.key.toLowerCase()
     const cmd = e.ctrlKey || e.metaKey
     const action = cmd ? {z:e.shiftKey?'redo':'undo',y:'redo',s:'saveImage',c:'copyImage'}[k] : null
@@ -282,9 +275,8 @@ const editor = (() => {
     e.preventDefault()
   })
   return {
-    dirty: () => Boolean(original && state !== saved), discard,
+    discard,
     open(image) {
-      original?.close()
       original = image
       past = []
       future = []

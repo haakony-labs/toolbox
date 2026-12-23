@@ -16,7 +16,7 @@ $('copyLine').onclick = async () => {
 }
 let stopSpeech, splitSpeech, savedTranscript = '', liveSession = false
 window.addEventListener('beforeunload', event => {
-  if (editor.dirty() || $('folderDialog').open || $('snippetDialog').open || unsavedCalls().length) {
+  if ($('folderDialog').open || $('snippetDialog').open || unsavedCalls().length) {
     event.preventDefault()
     event.returnValue = false
   }

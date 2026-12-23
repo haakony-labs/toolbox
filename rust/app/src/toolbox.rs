@@ -47,9 +47,10 @@ pub struct Toolbox {
     pub pairing_page: Mutex<String>,
     pub clips: crate::clips::Clips,
     pub quick: crate::quick::Quick,
-    /// Registered global shortcuts: shortcut id to action.
+    /// Active global shortcuts: the plugin's shortcut id (on Wayland just a number) to action.
     pub bound: Mutex<std::collections::HashMap<u32, String>>,
-    /// Why an enabled shortcut could not be registered, by action (for the settings page).
+    /// Why an enabled shortcut is not active, by action (for the settings page). For an active one,
+    /// the other keys the desktop gave it.
     pub unavailable: Mutex<Map<String, Value>>,
     /// Smoke and call tests: no global shortcuts.
     pub testing: bool,
@@ -92,6 +93,7 @@ pub fn keys(wayland: bool) -> Map<String, Value> {
     for (name, key) in [
         ("clipboard", "CommandOrControl+Alt+V"),
         ("screenshot", "CommandOrControl+Alt+S"),
+        ("screenshotDelay", "CommandOrControl+Alt+Shift+S"),
         ("record", "CommandOrControl+Alt+R"),
         ("transcribe", "CommandOrControl+Alt+T"),
     ] {
@@ -110,7 +112,7 @@ pub fn load_settings(saved: &Value, wayland: bool, max_threads: usize) -> Map<St
     let mut settings = json!({
         "paths": {}, "cursor": true, "center": false, "minimized": true, "history": false, "keepImages": true,
         "keepFiles": true, "keys": defaults, "fps": 30, "login": false, "paste": false, "computeDevice": "auto",
-        "cpuThreads": 0, "drafts": true, "speakers": false, "accuracy": false, "saveSound": false, "autoSave": false,
+        "cpuThreads": 0, "drafts": true, "speakers": false, "accuracy": false, "saveSound": false, "autoSave": false, "shotDelay": false,
         "finalModel": "", "finalDevice": "auto", "liveAuto": false, "finalAuto": false, "benchmarks": null,
         "autoMp4": false, "saveLive": false, "microphone": "", "output": "", "capacity": 10, "background": false,
         "shortcuts": false, "language": "auto", "model": "", "folder": "", "splitAfter": 60, "phone": null,

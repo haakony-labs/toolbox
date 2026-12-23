@@ -102,6 +102,11 @@ kbd { color:var(--muted); min-width:18px; text-align:center }
 #previewDialog, #regionDialog { width:92vw; text-align:center }
 #preview :is(img,video), #regionCanvas { display:block; max-width:100%; max-height:69vh; margin:12px auto }
 canvas.select { cursor:move }
+.editorWindow { flex-direction:column; padding:12px 14px }
+.editorWindow #editor { display:flex; flex-direction:column; flex:1; min-height:0; margin:0 }
+.editorWindow #editor[hidden] { display:none }
+.editorWindow .stage { display:flex; align-items:center; justify-content:center; flex:1; min-height:0; overflow:hidden }
+.editorWindow canvas { max-height:100% }
 #texts audio { flex:1; min-width:75%; height:38px }
 #draft { font-style:italic; white-space:pre-line; color:var(--muted); padding:4px; overflow-wrap:anywhere }
 #folderStrip { display:flex; gap:6px; overflow:auto; padding:2px 0 10px }

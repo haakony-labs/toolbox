@@ -44,9 +44,9 @@ function showCall(call) {
   renderCalls()
 }
 
-function closeCall(call) {
+async function closeCall(call) {
   if (activity && call === shownCall) return notify('Finish the current session first.')
-  if (unsavedCall(call) && !confirm('Discard the unsaved transcript "' + call.title + '"?')) return
+  if (unsavedCall(call) && !await confirm('Discard the unsaved transcript "' + call.title + '"?')) return
   const index = calls.indexOf(call)
   calls.splice(index, 1)
   if (call.options.file) URL.revokeObjectURL(call.options.url)

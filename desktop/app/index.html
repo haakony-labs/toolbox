@@ -12,7 +12,6 @@
   <script src="helpdesk.js" defer></script>
   <script src="library.js" defer></script>
   <script src="inputs.js" defer></script>
-  <script src="editor.js" defer></script>
   <script src="capture.js" defer></script>
   <script src="speech.js" defer></script>
   <script src="audio-worklet.js" defer></script>
@@ -52,27 +51,14 @@
   <section id="captures" hidden>
     <div class="line"><h1>Captures</h1><button class="primary" id="shot">Take screenshot</button><button id="record">Record screen</button></div>
     <div class="options">
-      <label><input type="checkbox" id="region"> Select region</label>
+      <label title="Gives you time to open a menu before the screen freezes"><input type="checkbox" id="shotDelay"> Screenshot after 3 s</label>
+      <label id="regionLabel"><input type="checkbox" id="region"> Record a region</label>
       <label><input type="checkbox" id="mic"> Microphone</label>
       <label><input type="checkbox" id="computer"> Computer sound</label>
       <span class="spacer"></span><select id="fps" aria-label="Recording frame rate"><option value="15">15 fps</option><option value="30">30 fps</option><option value="60">60 fps</option></select>
     </div>
     <p id="recordHint">Toolbox minimizes during recording. Reopen it to pause or stop.</p>
-    <div id="editor" hidden>
-      <div class="tools">
-        <select id="tool" aria-label="Annotation tool">
-          <option>Select</option><option selected>Arrow</option><option>Box</option><option>Highlight</option><option>Step</option>
-          <option>Text</option><option>Blur</option><option>Redact</option><option>Crop</option>
-        </select>
-        <input id="color" type="color" aria-label="Annotation color" value="#f33d50">
-        <select id="width" aria-label="Stroke size"><option value="0.65">Thin</option><option value="1" selected>Medium</option><option value="1.7">Thick</option></select>
-        <button hidden id="removeMark">Delete</button><button id="undo">Undo</button><button id="redo">Redo</button>
-        <div class="spacer"></div>
-        <button id="copyImage">Copy</button><button id="saveImage" class="primary">Save PNG</button><button id="saveAs">Save as…</button><button id="closeEditor" aria-label="Close editor">×</button>
-      </div>
-      <p id="hint"></p>
-      <div class="stage"><canvas id="canvas"></canvas></div>
-    </div>
+    <p id="shotKeys"></p>
     <div class="line"><h2>Saved captures</h2>
       <select id="kind" aria-label="Filter captures"><option value="">All types</option><option value="png">Screenshots</option><option value="video">Videos</option><option value="gif">GIFs</option></select><button class="quiet folder" data-kind="Screenshot">Pictures ↗</button><button class="quiet folder" data-kind="Recording">Videos ↗</button></div>
     <div id="media" class="gallery"></div>
@@ -221,7 +207,7 @@
     <div id="capturePage" hidden>
       <h2>Screenshots and video</h2>
       <div class="list">
-        <label class="row"><span>Save PNG on editor close<small>Applies when closing or replacing an unsaved screenshot in the editor.</small></span><input id="autoSave" type="checkbox"></label>
+        <label class="row"><span>Save PNG on editor close<small>Applies when you close an editor window with an unsaved screenshot.</small></span><input id="autoSave" type="checkbox"></label>
         <label class="row"><span>Include mouse pointer<small>Some capture sources and desktop portals control this setting.</small></span><input id="cursor" type="checkbox" checked></label>
         <label class="row"><span>Export MP4 after recording<small>Keep the original WebM and create an MP4 with FFmpeg.</small></span><input id="autoMp4" type="checkbox"></label>
         <div class="row"><span>FFmpeg<small id="ffmpegStatus">Checking…</small></span><button id="checkTools">Check again</button></div>
@@ -353,7 +339,6 @@
   </form>
 </dialog>
 <dialog id="picker"><h2>Choose what to capture</h2><div id="choices"></div><button id="cancelPick">Cancel</button></dialog>
-<dialog id="labelDialog"><form id="labelForm"><label>Annotation<textarea id="label" required rows="3"></textarea></label><button class="primary">Add text</button></form></dialog>
 <div role="status" id="toast" hidden></div>
 </body>
 </html>

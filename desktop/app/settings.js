@@ -1,8 +1,9 @@
 'use strict'
 const fields = ['cursor','center','minimized','history', 'capacity', 'background', 'shortcuts', 'language', 'drafts', 'speakers', 'saveSound',
-  'login','keepImages','keepFiles','paste','fps','microphone','output','autoSave','autoMp4','saveLive','splitAfter','speechEngine']
-const keyNames = { nextWindow: 'Next window of this app', previousWindow: 'Previous window of this app', clipboard: 'Quick picker', screenshot: 'Take screenshot', record: 'Record screen', transcribe: 'Transcribe' }
+  'login','keepImages','keepFiles','paste','fps','microphone','output','autoSave','shotDelay','autoMp4','saveLive','splitAfter','speechEngine']
+const keyNames = { nextWindow: 'Next window of this app', previousWindow: 'Previous window of this app', clipboard: 'Quick picker', screenshot: 'Take screenshot', screenshotDelay: 'Screenshot in 3 seconds', record: 'Record screen', transcribe: 'Transcribe' }
 let tools = {}, binding, lastSound
+const keyLabel = value => value.replace('CommandOrControl', data.mac ? 'Cmd' : 'Ctrl').replace('Alt', data.mac ? 'Option' : 'Alt')
 
 function renderFolders() {
   const folders = data.folders.map(f => f.group).sort()
@@ -52,11 +53,19 @@ async function saveSettings(keys = data.settings.keys, choice = {}) {
 }
 for (const id of fields) $(id).onchange = () => saveSettings()
 
+// Why a shortcut that is turned on is not active, or which other keys the desktop gave it.
+function keyIssue(name) {
+  const reason = data.unavailable?.[name] || ''
+  if (data.shortcuts.includes(name)) return reason
+  return 'not active' + (reason ? ': ' + reason[0].toLowerCase() + reason.slice(1) : '')
+}
+
 function renderKeys() {
+  if (binding) return  // The button that listens for new keys would be replaced.
   $('keys').replaceChildren()
   for (const [name, value] of Object.entries(data.settings.keys)) {
     const row = element('div', null, 'row')
-    const display = value.replace('CommandOrControl', data.mac ? 'Cmd' : 'Ctrl').replace('Alt',data.mac ? 'Option' : 'Alt')
+    const display = keyLabel(value)
     const control = button(display, () => {
       binding = name
       control.textContent = 'Press shortcut…'
@@ -89,11 +98,26 @@ function renderKeys() {
       data.settings.enabled[name] = toggle.checked
       saveSettings()
     }
-    row.append(toggle, description(keyNames[name], toggle.checked && data.settings.shortcuts && !data.shortcuts.includes(name) ?
-      (data.unavailable?.[name] ? 'Unavailable: ' + data.unavailable[name].toLowerCase() : 'Unavailable') : ''), control)
+    row.append(toggle, description(keyNames[name], toggle.checked && data.settings.shortcuts ? keyIssue(name).replace(/^n/, 'N') : ''), control)
     $('keys').append(row)
   }
 }
+// The Captures page says which keys take a screenshot, and why they would not.
+function renderShotKeys() {
+  const { enabled, keys, shortcuts } = data.settings
+  if (!shortcuts) {
+    const on = button('Turn on', () => { $('shortcuts').checked = true; saveSettings() })
+    on.className = 'quiet'
+    return $('shotKeys').replaceChildren('Global shortcuts are off. ', on)
+  }
+  const line = (name, what) => {
+    const issue = keyIssue(name), active = data.shortcuts.includes(name)
+    return keyLabel(keys[name]) + (active ? ' ' + what + (issue && ' (' + issue + ')') : ' is ' + issue) + '.'
+  }
+  $('shotKeys').textContent = [enabled.screenshot && line('screenshot', 'takes a screenshot'),
+    enabled.screenshotDelay && line('screenshotDelay', 'takes one after 3 seconds')].filter(Boolean).join(' ')
+}
+
 $('resetKeys').onclick = () => saveSettings(data.defaults)
 $('model').onclick = () => applyState(api.model())
 $('config').onclick = () => api.folder('config')
@@ -108,8 +132,8 @@ async function windowKeys(change) {
     (result.keys.join(' or ').replaceAll('Above_Tab','key above Tab').replaceAll('<','').replaceAll('>',' + ') || 'None')
   $('windowKeys').hidden = result.mixed
   $('windowKeys').textContent = result.enabled ? 'Remove Alt+F6' : 'Add Alt+F6'
-  $('windowKeys').onclick = () => {
-    if (confirm((result.enabled ? 'Remove' : 'Add') + ' Alt+F6 and Shift+Alt+F6 in GNOME keyboard settings? This applies even when Toolbox is closed.'))
+  $('windowKeys').onclick = async () => {
+    if (await confirm((result.enabled ? 'Remove' : 'Add') + ' Alt+F6 and Shift+Alt+F6 in GNOME keyboard settings? This applies even when Toolbox is closed.'))
       windowKeys(!result.enabled)
   }
 }
@@ -183,7 +207,9 @@ async function checkTools() {
   refreshDevices()
   $('minimizedRow').hidden = data.wayland
   // The Rust build always lets you drag an area on the frozen screen (except on Wayland).
-  $('region').parentElement.hidden = !!(api.native && !data.wayland)
+  // Where Toolbox freezes the screens itself, the overlay chooses the part to record anyway.
+  $('regionLabel').hidden = !!(api.native && !data.wayland)
+  renderShotKeys()
   $('windowInfo').textContent = data.wayland ? 'Use your desktop’s switch windows of an application shortcut.' :
     'Enable Next and Previous window above. Repeat within a second to cycle. ' + (data.mac ?
     'Requires Accessibility and Automation access. Cmd + the backtick key also works natively.' : 'Requires xdotool and xprop on X11.')
@@ -222,7 +248,7 @@ function renderSettings() {
     'Requires xdotool. Only when opening the picker from another app.'
   renderKeys()
   $('shortcutHelp').textContent = 'Click a shortcut and press a modifier with a letter, digit or function key.' +
-    (data.wayland ? ' Wayland may ask for approval. You can also bind --clipboard, --screenshot, --record or --transcribe in desktop settings.' : '')
+    (data.wayland ? ' GNOME asks once for approval, and again for a changed shortcut. You can change or remove them in GNOME Settings under Apps, Haakony Toolbox. Another desktop can start haakony-toolbox with --clipboard, --screenshot, --screenshotDelay, --record or --transcribe.' : '')
   $('pasteHelp').textContent = 'Copy an entry, then paste with ' + (data.mac ? '⌘V.' : 'Ctrl+V.') +
     (data.portal?.connected ? ' Background clipboard connected.' : data.wayland ? ' Wayland may only share the latest copy when Toolbox has focus.' : '')
   $('root').textContent = data.root
@@ -257,18 +283,18 @@ $('models').onchange = () => {
   $('download').hidden = !!cached
   $('forget').hidden = !cached
 }
-$('forget').onclick = () => {
-  if (confirm('Move this downloaded model to the trash?')) return applyState(api.forgetModel($('models').value))
+$('forget').onclick = async () => {
+  if (await confirm('Move this downloaded model to the trash?')) return applyState(api.forgetModel($('models').value))
 }
 $('resetPaths').onclick = () => applyState(api.chooseFolder('resetPaths'))
-$('clearSpeech').onclick = () => {
-  if (confirm('Move all downloaded Whisper and speaker models to the trash? Your transcripts and imported models are kept.'))
+$('clearSpeech').onclick = async () => {
+  if (await confirm('Move all downloaded Whisper and speaker models to the trash? Your transcripts and imported models are kept.'))
     return applyState(api.clearSpeech())
 }
 $('cancelDownload').onclick = () => api.cancelDownload()
 api.progressEvent(value => { $('progress').value = value })
-$('forgetSpeaker').onclick = () => {
-  if (confirm('Move the speaker model to the trash?')) return applyState(api.forgetModel('speaker'))
+$('forgetSpeaker').onclick = async () => {
+  if (await confirm('Move the speaker model to the trash?')) return applyState(api.forgetModel('speaker'))
 }
 $('download').onclick = () => downloadModel($('models').value)
 $('speakerModel').onclick = () => downloadModel('speaker')

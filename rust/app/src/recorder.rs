@@ -30,6 +30,8 @@ pub struct Options {
     pub source: String,
     /// The part to keep, in the source's pixels: x, y, width, height.
     pub area: Option<[u32; 4]>,
+    /// The size of the picture the area was chosen in, where it can differ from the frames'.
+    pub size: Option<[u32; 2]>,
     pub fps: u32,
     /// Only macOS can leave the pointer out of a screen recording.
     #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
@@ -55,12 +57,21 @@ fn open_frames(options: &Options) -> Result<Frames, String> {
             Ok(Some(Picture { width: image.width(), height: image.height(), rgba: image.into_raw() }))
         }));
     }
-    let monitor = crate::capture::monitor(&options.source)?;
+    #[cfg(target_os = "linux")]
+    let cast = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    #[cfg(not(target_os = "linux"))]
+    let cast = false;
+    // For a screen cast the desktop asks which screen, whichever is given here.
+    let monitor = if cast {
+        xcap::Monitor::all().map_err(|e| e.to_string())?.into_iter().next().ok_or("No screen was found.")?
+    } else {
+        crate::capture::monitor(&options.source)?
+    };
     #[cfg(target_os = "linux")]
     {
         // X11: xcap's own recorder grabs as fast as it can into an unbounded queue, so grab per
         // tick instead. Wayland only allows a screen cast, which xcap runs over PipeWire.
-        if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        if !cast {
             return Ok(Box::new(move || {
                 let image = monitor.capture_image().map_err(|_| String::new())?;
                 Ok(Some(Picture { width: image.width(), height: image.height(), rgba: image.into_raw() }))
@@ -122,6 +133,12 @@ fn compose(picture: &Picture, area: [u32; 4], width: u32, height: u32, out: &mut
     }
 }
 
+/// An area chosen in a picture of `size`, in a frame of another size.
+fn in_frame(area: [u32; 4], size: [u32; 2], frame: [u32; 2]) -> [u32; 4] {
+    let to = |n: u32, side: usize| (u64::from(n) * u64::from(frame[side]) / u64::from(size[side].max(1))) as u32;
+    [to(area[0], 0), to(area[1], 1), to(area[2], 0), to(area[3], 1)]
+}
+
 /// Even sizes, as VP8 in 4:2:0 needs.
 fn even(n: u32) -> u32 {
     (n & !1).max(2)
@@ -180,7 +197,8 @@ fn video(options: Options, flags: Arc<Flags>, output: PathBuf, ready: mpsc::Sync
                 Err(e) => return Err(e),
             }
         };
-        let area = options.area.unwrap_or([0, 0, first.width, first.height]);
+        let frame = [first.width, first.height];
+        let area = options.area.map_or([0, 0, first.width, first.height], |a| in_frame(a, options.size.unwrap_or(frame), frame));
         let (width, height) = (even(area[2].min(first.width.saturating_sub(area[0]))), even(area[3].min(first.height.saturating_sub(area[1]))));
         let (child, stdin) = encoder(width, height, fps, &output)?;
         Ok((frames, first, area, width, height, child, stdin))
@@ -444,6 +462,12 @@ mod tests {
         compose(&small, [1, 0, 2, 2], 2, 2, &mut out);
         assert_eq!(&out[..8], &[4, 5, 6, 7, 0, 0, 0, 0]);
         assert!(out[8..].iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn an_area_follows_the_frame_size() {
+        assert_eq!(in_frame([100, 50, 640, 480], [1920, 1080], [1920, 1080]), [100, 50, 640, 480]);
+        assert_eq!(in_frame([100, 50, 640, 480], [1920, 1080], [3840, 2160]), [200, 100, 1280, 960]);
     }
 
     #[test]

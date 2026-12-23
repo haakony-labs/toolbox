@@ -107,7 +107,7 @@ fn settings_changes(toolbox: &Toolbox, s: &Value) -> Result<Map<String, Value>, 
         "accuracy": accuracy, "saveSound": flag(&s["saveSound"]),
         "model": model, "finalModel": final_model, "finalDevice": final_device,
         "liveAuto": flag(&source["liveAuto"]), "finalAuto": flag(&source["finalAuto"]),
-        "autoSave": flag(&s["autoSave"]), "autoMp4": flag(&s["autoMp4"]), "saveLive": flag(&s["saveLive"]),
+        "autoSave": flag(&s["autoSave"]), "shotDelay": flag(&s["shotDelay"]), "autoMp4": flag(&s["autoMp4"]), "saveLive": flag(&s["saveLive"]),
         "splitAfter": split, "history": flag(&s["history"]), "capacity": capacity,
         "shortcuts": flag(&s["shortcuts"]), "background": flag(&s["background"]), "language": language, "speechEngine": engine
     });
@@ -199,11 +199,20 @@ async fn pick(app: &AppHandle, what: Pick) -> Option<PathBuf> {
     rx.await.ok().flatten()
 }
 
-async fn save_dialog(app: &AppHandle) -> Option<PathBuf> {
+/// A PNG in the library, by name.
+fn capture_file(toolbox: &Toolbox, name: &Value) -> Result<PathBuf, String> {
+    let name = text(name, 200);
+    if !name.ends_with(".png") {
+        return Err("Select a PNG image.".into());
+    }
+    toolbox.library().resolve(&name)
+}
+
+async fn save_dialog(app: &AppHandle, parent: &str) -> Option<PathBuf> {
     use tauri_plugin_dialog::DialogExt;
     let (tx, rx) = tokio::sync::oneshot::channel();
     let mut dialog = app.dialog().file().set_file_name("Screenshot.png").add_filter("PNG", &["png"]).add_filter("JPEG", &["jpg", "jpeg"]);
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_webview_window(parent) {
         dialog = dialog.set_parent(&window);
     }
     dialog.save_file(move |path| {
@@ -500,13 +509,21 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
     if !crate::channels::CALLS.contains(&channel.as_str()) && !crate::channels::NATIVE_CALLS.contains(&channel.as_str()) {
         return Err("Unknown call.".into());
     }
-    // The picker may only choose, close and remove entries, as handle() in main.cjs allows.
-    let from_picker = webview.label() == "picker";
-    if (from_picker && !["pick", "dismiss", "remove"].contains(&channel.as_str())) || (!from_picker && webview.label() != "main") {
+    // The picker may only choose, close and remove entries, as handle() in main.cjs allows. A
+    // screenshot editor may save and copy its picture, and says when it is shown and closed.
+    let from = webview.label().to_string();
+    let from_editor = from.starts_with("editor-");
+    let allowed = match from.as_str() {
+        "main" => !["editorReady", "editorClose"].contains(&channel.as_str()),
+        "picker" => ["pick", "dismiss", "remove"].contains(&channel.as_str()),
+        _ => from_editor && ["state", "saveImage", "saveAs", "copyImage", "editorReady", "editorClose"].contains(&channel.as_str()),
+    };
+    if !allowed {
         return Err("Unexpected sender".into());
     }
     let window = app.get_webview_window("main");
     match channel.as_str() {
+        "state" if from_editor => Ok(crate::editors::state(&toolbox)),
         "state" => Ok(toolbox.state()),
         "settings" => {
             let changes = settings_changes(&toolbox, &arg(&args, 0))?;
@@ -611,7 +628,7 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
             Ok(Value::Null)
         }
         "quit" => {
-            app.exit(0);
+            crate::editors::quit(&app);
             Ok(Value::Null)
         }
         "copyText" => {
@@ -805,7 +822,7 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
         "saveAs" => {
             let bytes: Vec<u8> = serde_json::from_value(arg(&args, 0)).map_err(|_| "Invalid image.")?;
             let image = image::load_from_memory(&bytes).map_err(|_| "Invalid image.")?;
-            let Some(path) = save_dialog(&app).await else { return Ok(json!(false)) };
+            let Some(path) = save_dialog(&app, &from).await else { return Ok(json!(false)) };
             let jpeg = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg"));
             blocking(move || -> Result<(), String> {
                 let mut out = Vec::new();
@@ -966,7 +983,22 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
         }
         "saveImage" => {
             let bytes: Vec<u8> = serde_json::from_value(arg(&args, 0)).map_err(|_| "Invalid image.")?;
-            toolbox.library().save_image(&bytes).map(Value::String)
+            let name = toolbox.library().save_image(&bytes)?;
+            let _ = app.emit_to("main", "library", ());
+            Ok(json!(name))
+        }
+        "editCapture" => {
+            let file = capture_file(&toolbox, &arg(&args, 0))?;
+            let png = blocking(move || std::fs::read(file)).await?.map_err(|e| e.to_string())?;
+            crate::editors::open(&app, png, None).map(|_| Value::Null)
+        }
+        "editorReady" => {
+            crate::editors::ready(&app, &from);
+            Ok(Value::Null)
+        }
+        "editorClose" => {
+            crate::editors::answer(&app, &from, flag(&arg(&args, 0)));
+            Ok(Value::Null)
         }
         "reveal" | "open" => {
             let file = toolbox.library().resolve(&text(&arg(&args, 0), 200))?;
@@ -1037,14 +1069,14 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
         // While the settings page records a new shortcut, so the current ones reach it as keys.
         "pauseShortcuts" => {
             if flag(&arg(&args, 0)) {
-                use tauri_plugin_global_shortcut::GlobalShortcutExt;
-                let _ = app.global_shortcut().unregister_all();
+                crate::quick::pause(&app, &toolbox);
             } else {
                 crate::quick::register(&app, &toolbox);
             }
             Ok(Value::Null)
         }
-        "snip" => crate::snip::choose(&app, &text(&arg(&args, 0), 20)).await,
+        "shot" => crate::snip::shot(&app, flag(&arg(&args, 0)), None).await.map(|_| Value::Null),
+        "snip" => crate::snip::choose(&app).await,
         "startRecording" => {
             if toolbox.recording.lock().unwrap().is_some() {
                 return Err("Already recording.".into());
@@ -1065,6 +1097,7 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
             let options = crate::recorder::Options {
                 source: options["source"].as_str().unwrap_or_default().to_string(),
                 area,
+                size: serde_json::from_value(options["size"].clone()).ok(),
                 fps: options["fps"].as_u64().unwrap_or(30) as u32,
                 cursor: flag(&options["cursor"]),
                 sound,
@@ -1147,7 +1180,8 @@ pub async fn ipc_bytes(
     channel: String,
     args: Vec<Value>,
 ) -> Result<tauri::ipc::Response, String> {
-    if webview.label() != "main" {
+    let from_editor = webview.label().starts_with("editor-");
+    if from_editor != (channel == "editorImage") || !(from_editor || webview.label() == "main") {
         return Err("Unexpected sender".into());
     }
     let toolbox = toolbox.inner().clone();
@@ -1165,21 +1199,16 @@ pub async fn ipc_bytes(
             Ok(tauri::ipc::Response::new(audio))
         }
         "sampleAudio" => sample(app, "call.wav").map(tauri::ipc::Response::new),
-        "snipImage" => {
-            let app = app.clone();
-            blocking(move || crate::snip::image(&app)).await?.map(tauri::ipc::Response::new)
-        }
+        "editorImage" => app
+            .state::<crate::editors::Editors>()
+            .image(webview.label())
+            .map(tauri::ipc::Response::new)
+            .ok_or_else(|| "This screenshot is gone.".to_string()),
         "grabScreen" => {
             let id = text(&arg(&args, 0), 100);
             blocking(move || crate::capture::grab(&id)).await?.map(tauri::ipc::Response::new)
         }
-        "readImage" => {
-            let name = text(&arg(&args, 0), 200);
-            if !name.ends_with(".png") {
-                return Err("Select a PNG image.".into());
-            }
-            read(toolbox.library().resolve(&name)?)
-        }
+        "readImage" => read(capture_file(&toolbox, &arg(&args, 0))?),
         _ => Err("Unknown call.".into()),
     };
     if let Err(error) = &result {

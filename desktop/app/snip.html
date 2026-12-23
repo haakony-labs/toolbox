@@ -5,12 +5,23 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Screen capture</title>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; cursor: crosshair; user-select: none; }
-  canvas { display: block; width: 100vw; height: 100vh; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; cursor: crosshair; user-select: none; -webkit-user-select: none; }
+  body > * { position: absolute; left: 0; top: 0; pointer-events: none; box-sizing: border-box; }
+  #screen { width: 100vw; height: 100vh; pointer-events: auto; }
+  .shade { background: rgba(0, 0, 0, .45); }
+  #area, #loupe { border: 2px solid #0078d7; }
+  .label { font: 13px/22px "Segoe UI", system-ui, sans-serif; padding: 0 6px; white-space: nowrap; color: #fff; background: rgba(20, 20, 20, .85); }
+  [hidden] { display: none; }
 </style>
 </head>
 <body>
 <canvas id="screen"></canvas>
+<div class="shade"></div><div class="shade"></div><div class="shade"></div><div class="shade"></div>
+<div id="area" hidden></div>
+<div id="size" class="label" hidden></div>
+<div id="hint" class="label" hidden></div>
+<canvas id="loupe" hidden></canvas>
+<div id="at" class="label" hidden></div>
 <script src="snip.js"></script>
 </body>
 </html>

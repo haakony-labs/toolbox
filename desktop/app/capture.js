@@ -158,8 +158,8 @@ async function record(stream, preview, area, fps) {
     catch (err) { await api.end().catch(() => {}); throw err }
     recorder = recording
     $('discardVideo').hidden = $('pause').hidden = false
-    $('discardVideo').onclick = () => {
-      if (recording.state === 'inactive' || !confirm('Stop and move this recording to the trash?')) return
+    $('discardVideo').onclick = async () => {
+      if (recording.state === 'inactive' || !await confirm('Stop and move this recording to the trash?')) return
       discard = true
       recording.stop()
     }
@@ -168,64 +168,24 @@ async function record(stream, preview, area, fps) {
   } catch (err) { await cleanup(); throw err }
 }
 
-// The Rust build grabs screenshots natively: WebKitGTK has no usable getDisplayMedia.
-async function nativeShot(region) {
-  setActivity('starting')
-  try {
-    if (!data.wayland) {
-      // Like the Snipping Tool: the screens freeze, then an area, a window or a whole screen.
-      const chosen = await api.snip('shot')
-      if (!chosen) return
-      const image = await createImageBitmap(new Blob([await api.snipImage()], { type: 'image/png' }))
-      return editor.open(image)
-    }
-    const id = await showChoices(await api.screenSources())
-    if (!id) return
-    await api.minimize()
-    await new Promise(resolve => setTimeout(resolve, 400))
-    const bytes = await api.grabScreen(id)
-    await api.show()
-    const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }))
-    const area = region && await chooseRegion(image, null)
-    if (region && !area) return image.close()
-    if (area) image.close()
-    editor.open(area?.cropped || image)
-  } catch (err) { failure(err) } finally {
-    if (activity === 'starting') setActivity('')
-    await api.show()
-  }
-}
-
-// And records natively too: Rust grabs the frames and sound, FFmpeg writes the WebM. `recorder`
-// gets the parts of a MediaRecorder the buttons use.
+// The Rust build records natively, as WebKitGTK has no usable getDisplayMedia: Rust grabs the
+// frames and sound, FFmpeg writes the WebM. `recorder` gets the parts of a MediaRecorder the
+// buttons use.
 async function nativeRecord(region, fps) {
   setActivity('starting')
   try {
-    let source, area
-    if (!data.wayland) {
-      const chosen = await api.snip('record')
-      if (!chosen) return
-      source = chosen.source
-      if (!chosen.full) area = chosen.area
-    } else {
-      source = await showChoices(await api.screenSources())
-      if (!source) return
-    }
-    if (region && data.wayland) {
-      await api.minimize()
-      await new Promise(resolve => setTimeout(resolve, 400))
-      const image = await createImageBitmap(new Blob([await api.grabScreen(source)], { type: 'image/png' }))
-      const chosen = await chooseRegion(image, null)
-      image.close()
-      if (!chosen) return
-      chosen.cropped.close()
-      area = chosen.selection
-    }
+    // The overlay picks the screen and the part of it. On Wayland the desktop asks for the screen
+    // itself, so the overlay only comes up for a part of one.
+    let chosen = { source: 'screen:0' }
+    if (!data.wayland || region) chosen = await api.snip()
+    if (!chosen) return
+    const { source, size } = chosen
+    const area = chosen.full ? null : chosen.area
     // Out of the picture, but in the taskbar to stop it (the overlay hid the window).
-    if (!data.wayland) await api.show()
+    await api.show()
     await api.minimize()
     await new Promise(resolve => setTimeout(resolve, 400))
-    await api.startRecording({ source, area, fps, cursor: !!data.settings.cursor, mic: $('mic').checked, computer: $('computer').checked })
+    await api.startRecording({ source, area, size, fps, cursor: !!data.settings.cursor, mic: $('mic').checked, computer: $('computer').checked })
     let discard = false
     const recording = {
       state: 'recording',
@@ -259,8 +219,8 @@ async function nativeRecord(region, fps) {
     }
     recorder = recording
     $('discardVideo').hidden = $('pause').hidden = false
-    $('discardVideo').onclick = () => {
-      if (recording.state === 'inactive' || !confirm('Stop and move this recording to the trash?')) return
+    $('discardVideo').onclick = async () => {
+      if (recording.state === 'inactive' || !await confirm('Stop and move this recording to the trash?')) return
       discard = true
       recording.stop()
     }
@@ -275,35 +235,29 @@ async function nativeRecord(region, fps) {
 // The screen or window went away, as a shared screen's track ends.
 if (api.native) api.recordingEndedEvent(() => recorder?.stop())
 
-async function capture(video) {
-  if (activity || (!video && !await editor.discard())) return
-  if (api.native && !video) return nativeShot($('region').checked)
+async function capture() {
+  if (activity) return
   if (api.native) return nativeRecord($('region').checked, Number($('fps').value))
   const region = $('region').checked
   const fps = Number($('fps').value)
   setActivity('starting')
   let stream
   try {
-    stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: fps, cursor: video && data.settings.cursor ? 'always' : 'never' },
-      audio: !!(video && data.mac && $('computer').checked && !data.settings.output) })
+    stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: fps, cursor: data.settings.cursor ? 'always' : 'never' },
+      audio: !!(data.mac && $('computer').checked && !data.settings.output) })
     const preview = element('video')
     preview.srcObject = stream
     preview.muted = true
     await preview.play()
     const area = region && await chooseRegion(preview, stream.getVideoTracks()[0])
     if (region && !area) return
-    if (video) {
-      area?.cropped?.close()
-      if (area) {
-        await api.minimize()
-        await new Promise(resolve => setTimeout(resolve, 400))
-      }
-      await record(stream, preview, area?.selection, fps)
-      stream = null
-    } else {
-      editor.open(area?.cropped || await createImageBitmap(preview))
-      preview.srcObject = null
+    area?.cropped.close()
+    if (area) {
+      await api.minimize()
+      await new Promise(resolve => setTimeout(resolve, 400))
     }
+    await record(stream, preview, area?.selection, fps)
+    stream = null
   } catch (err) {
     if (err.name === 'NotAllowedError') notify('Capture cancelled or permission denied.')
     else failure(err)
@@ -314,9 +268,10 @@ async function capture(video) {
     else await api.show()
   }
 }
-$('shot').onclick = () => capture(false)
+// Toolbox freezes the screens itself and opens the chosen area in an editor window (snip.rs).
+$('shot').onclick = () => api.shot(data.settings.shotDelay)
 $('record').onclick = () => {
-  if (!recorder) return capture(true)
+  if (!recorder) return capture()
   if (recorder.state !== 'inactive') recorder.stop()
 }
 $('pause').onclick = () => {

@@ -85,6 +85,13 @@ pub async fn check(app: &AppHandle, manual: bool) {
         "Haakony Toolbox {} is available. You have {}.\n\nInstall it and restart Toolbox now?",
         update.version, update.current_version
     );
+    if app.state::<crate::editors::Editors>().count() > 0 {
+        // Restarting would drop unsaved screenshots.
+        if manual {
+            tell(app, TITLE, format!("Haakony Toolbox {} is available. Close the open screenshots first.", update.version), MessageDialogKind::Info);
+        }
+        return;
+    }
     if !ask(app, TITLE, text, "Install and restart", "Later").await {
         *LATER.lock().unwrap() = Some(update.version.clone());
         return;

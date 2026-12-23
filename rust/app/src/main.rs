@@ -1,6 +1,8 @@
 //! Haakony Toolbox in Tauri: the screens from desktop/app in the system web view, with the work
 //! that Electron's main process did (settings, snippets, the HelpDesk link, speech) in Rust.
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
+// json! takes a step for every setting (toolbox::load_settings).
+#![recursion_limit = "256"]
 
 mod applog;
 mod call;
@@ -9,6 +11,7 @@ mod channels;
 mod clip_types;
 mod clips;
 mod compute;
+mod editors;
 mod external;
 mod ipc;
 mod library;
@@ -28,6 +31,8 @@ mod speech;
 mod toolbox;
 mod tuning;
 mod update;
+#[cfg(target_os = "linux")]
+mod wayland;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -103,13 +108,10 @@ pub fn sync_login_item(app: &tauri::AppHandle) {
 }
 
 pub fn show(window: &WebviewWindow, action: Option<&str>) {
-    // Screenshots and recordings start on the frozen screen, as the Snipping Tool does: the
-    // window comes up afterwards, with the result. Wayland keeps the chooser in the window.
-    let wayland = window.try_state::<Arc<Toolbox>>().is_some_and(|t| t.wayland);
-    if let Some(action @ ("screenshot" | "record")) = action
-        && !wayland
-    {
-        let _ = window.emit_to("main", "action", action);
+    // Recordings start on the frozen screen, as the Snipping Tool does: the window comes up
+    // afterwards.
+    if action == Some("record") {
+        let _ = window.emit_to("main", "action", "record");
         return;
     }
     let _ = window.unminimize();
@@ -194,16 +196,9 @@ fn main() {
     if !smoke && !call_test {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
-                let action = ["clipboard", "screenshot", "record", "transcribe"].into_iter().find(|k| args.iter().any(|a| a == &format!("--{k}")));
-                if action == Some("clipboard") {
-                    let (app, toolbox) = (app.clone(), app.state::<Arc<Toolbox>>().inner().clone());
-                    tauri::async_runtime::spawn(async move {
-                        if let Err(error) = quick::open(&app, &toolbox).await {
-                            eprintln!("Quick picker: {error}");
-                        }
-                    });
-                } else {
-                    show(&window, action);
+                match quick::asked(&args) {
+                    Some(action) => quick::act(app, action, None),
+                    None => show(&window, None),
                 }
             }
         }));
@@ -328,6 +323,7 @@ fn main() {
             });
             app.manage(toolbox.clone());
             app.manage(snip::Snip::default());
+            app.manage(editors::Editors::default());
             tauri::async_runtime::spawn({
                 let toolbox = toolbox.clone();
                 async move { ipc::configure_link(&toolbox).await }
@@ -348,6 +344,8 @@ fn main() {
                 });
             }
             let open = MenuItem::with_id(app, "open", "Open Haakony Toolbox", true, None::<&str>)?;
+            let shot_item = MenuItem::with_id(app, "screenshot", "Take screenshot", true, None::<&str>)?;
+            let later_item = MenuItem::with_id(app, "screenshotDelay", "Take screenshot in 3 seconds", true, None::<&str>)?;
             let settings_item = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
             let log_item = MenuItem::with_id(app, "log", "Open error log", true, None::<&str>)?;
             let update_item = MenuItem::with_id(app, "update", "Check for updates", login::PACKAGED, None::<&str>)?;
@@ -355,7 +353,7 @@ fn main() {
             let login_on = toolbox.setting("login").as_bool().unwrap_or(false);
             let login_item = CheckMenuItem::with_id(app, "login", "Start at login", login::PACKAGED, login_on, None::<&str>)?;
             let separator = PredefinedMenuItem::separator(app)?;
-            let menu = Menu::with_items(app, &[&open, &settings_item, &separator, &login_item, &update_item, &log_item, &separator, &quit])?;
+            let menu = Menu::with_items(app, &[&open, &shot_item, &later_item, &settings_item, &separator, &login_item, &update_item, &log_item, &separator, &quit])?;
             app.manage(LoginItem(login_item));
             if !smoke {
                 update::start(app.handle());
@@ -370,6 +368,7 @@ fn main() {
                     match event.id.as_ref() {
                         "open" => show(&window, None),
                         "settings" => show(&window, Some("settings")),
+                        action @ ("screenshot" | "screenshotDelay") => quick::act(app, action, None),
                         "login" => {
                             let toolbox = app.state::<Arc<Toolbox>>();
                             let wanted = !toolbox.setting("login").as_bool().unwrap_or(false);
@@ -398,7 +397,7 @@ fn main() {
                                 let _ = open::that_detached(&file);
                             }
                         }
-                        "quit" => app.exit(0),
+                        "quit" => editors::quit(app),
                         _ => {}
                     }
                 })
@@ -429,10 +428,15 @@ fn main() {
                     }
                 });
             }
-            let launch = ["clipboard", "screenshot", "record", "transcribe"].into_iter().find(|k| args.iter().any(|a| a == &format!("--{k}")));
             let background = toolbox.setting("background").as_bool().unwrap_or(false);
-            if !(args.iter().any(|a| a == "--login") && background) {
-                show(&window, launch);
+            let launch = quick::asked(&args);
+            // Started for a screenshot, Toolbox's own window would only be in it.
+            let shot = launch.is_some_and(|a| a.starts_with("screenshot"));
+            if !shot && !(args.iter().any(|a| a == "--login") && background) {
+                show(&window, None);
+            }
+            if let Some(action) = launch {
+                quick::act(app.handle(), action, None);
             }
             Ok(())
         })
@@ -448,6 +452,21 @@ fn main() {
                 }
                 return;
             }
+            let app = window.app_handle();
+            if window.label().starts_with("editor-") {
+                match event {
+                    WindowEvent::CloseRequested { api, .. } if editors::closing(app, window.label()) => api.prevent_close(),
+                    WindowEvent::Destroyed => editors::closed(app, window.label()),
+                    _ => {}
+                }
+                return;
+            }
+            if window.label().starts_with("snip-") {
+                if let WindowEvent::CloseRequested { .. } = event {
+                    app.state::<snip::Snip>().cancel();
+                }
+                return;
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let Some(toolbox) = window.try_state::<Arc<Toolbox>>() else { return };
                 let busy = !toolbox.active.lock().unwrap().is_empty();
@@ -457,6 +476,9 @@ fn main() {
                 } else if toolbox.setting("background").as_bool().unwrap_or(false) {
                     api.prevent_close();
                     let _ = window.hide();
+                } else if app.state::<editors::Editors>().count() > 0 {
+                    api.prevent_close();
+                    editors::quit(app);
                 }
             }
         })

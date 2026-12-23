@@ -248,8 +248,25 @@ fn keys(_target: &str, back: usize) -> Result<(), String> {
     Ok(())
 }
 
-/// Registers the enabled global shortcuts; returns the actions that got their keys.
-pub fn register(app: &AppHandle, toolbox: &Toolbox) -> Vec<String> {
+/// Registers the enabled global shortcuts. Which got their keys is in `toolbox.bound`, why the
+/// others did not in `toolbox.unavailable`.
+pub fn register(app: &AppHandle, toolbox: &Arc<Toolbox>) {
+    let settings = toolbox.settings();
+    let on = settings.get("shortcuts").and_then(Value::as_bool).unwrap_or(false) && !toolbox.testing;
+    let keys = settings.get("keys").and_then(Value::as_object).cloned().unwrap_or_default();
+    let enabled = settings.get("enabled").cloned().unwrap_or_default();
+    let wanted: Vec<(String, String)> = keys
+        .into_iter()
+        .filter(|(action, _)| on && enabled[action].as_bool().unwrap_or(false))
+        .filter_map(|(action, key)| Some((action, key.as_str()?.to_string())))
+        .collect();
+    // On Wayland only the desktop itself sees keys pressed in other apps. The plugin below would
+    // register them through XWayland without an error and then never hear them.
+    #[cfg(target_os = "linux")]
+    if toolbox.wayland {
+        let wanted = wanted.into_iter().map(|(action, keys)| crate::wayland::Wanted { action, keys }).collect();
+        return crate::wayland::shortcuts(app, toolbox, wanted);
+    }
     use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
     let shortcuts = app.global_shortcut();
     let _ = shortcuts.unregister_all();
@@ -257,18 +274,7 @@ pub fn register(app: &AppHandle, toolbox: &Toolbox) -> Vec<String> {
     bound.clear();
     let mut unavailable = toolbox.unavailable.lock().unwrap();
     unavailable.clear();
-    let settings = toolbox.settings();
-    if !settings.get("shortcuts").and_then(Value::as_bool).unwrap_or(false) || toolbox.testing {
-        return Vec::new();
-    }
-    let keys = settings.get("keys").and_then(Value::as_object).cloned().unwrap_or_default();
-    let enabled = settings.get("enabled").cloned().unwrap_or_default();
-    let mut actions = Vec::new();
-    for (action, key) in keys {
-        let Some(key) = key.as_str() else { continue };
-        if !enabled[&action].as_bool().unwrap_or(false) {
-            continue;
-        }
+    for (action, key) in wanted {
         let Ok(shortcut) = key.parse::<Shortcut>() else {
             crate::applog::write(&format!("Shortcut {key} for {action} is not supported here."));
             unavailable.insert(action, json!("Not supported here"));
@@ -276,8 +282,7 @@ pub fn register(app: &AppHandle, toolbox: &Toolbox) -> Vec<String> {
         };
         match shortcuts.register(shortcut) {
             Ok(()) => {
-                bound.insert(shortcut.id(), action.clone());
-                actions.push(action);
+                bound.insert(shortcut.id(), action);
             }
             Err(error) => {
                 // Usually another app (or another copy of Toolbox) holds the same keys.
@@ -286,16 +291,55 @@ pub fn register(app: &AppHandle, toolbox: &Toolbox) -> Vec<String> {
             }
         }
     }
-    actions
 }
 
-/// What a pressed shortcut does: the picker for the clipboard, otherwise the main window.
+/// Lets go of the shortcuts while the settings page records one; `register` takes them back.
+pub fn pause(app: &AppHandle, toolbox: &Toolbox) {
+    #[cfg(target_os = "linux")]
+    if toolbox.wayland {
+        return crate::wayland::pause();
+    }
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+    let _ = toolbox;
+    let _ = app.global_shortcut().unregister_all();
+}
+
+/// A shortcut from the global-shortcut plugin was pressed.
 pub fn pressed(app: &AppHandle, id: u32) {
     let Some(toolbox) = app.try_state::<Arc<Toolbox>>() else { return };
-    let Some(action) = toolbox.bound.lock().unwrap().get(&id).cloned() else { return };
-    let toolbox = toolbox.inner().clone();
-    let app = app.clone();
+    let action = toolbox.bound.lock().unwrap().get(&id).cloned();
+    if let Some(action) = action {
+        act(app, &action, None);
+    }
+}
+
+/// The actions the desktop file and a second start can ask for, as `--clipboard` and so on.
+pub const ACTIONS: [&str; 5] = ["clipboard", "screenshot", "screenshotDelay", "record", "transcribe"];
+
+/// The action among a command line's arguments.
+pub fn asked(args: &[String]) -> Option<&'static str> {
+    ACTIONS.into_iter().find(|action| args.iter().any(|a| a.strip_prefix("--") == Some(*action)))
+}
+
+/// Does what a shortcut, the tray or a desktop action asks for: the picker for the clipboard, the
+/// capture overlay for a screenshot, otherwise the main window. `token` is the desktop's leave to
+/// take the keyboard (Wayland).
+pub fn act(app: &AppHandle, action: &str, token: Option<String>) {
+    let Some(toolbox) = app.try_state::<Arc<Toolbox>>() else { return };
+    let (app, toolbox, action) = (app.clone(), toolbox.inner().clone(), action.to_string());
     tauri::async_runtime::spawn(async move {
+        if let "screenshot" | "screenshotDelay" = action.as_str() {
+            if let Err(error) = crate::snip::shot(&app, action == "screenshotDelay", token).await {
+                use tauri_plugin_dialog::DialogExt;
+                crate::applog::write(&format!("screenshot failed: {error}"));
+                app.dialog().message(error).title("Screenshot").kind(tauri_plugin_dialog::MessageDialogKind::Error).show(|_| {});
+            }
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        crate::wayland::activate(&app, token).await;
+        #[cfg(not(target_os = "linux"))]
+        let _ = token;
         if action == "clipboard" {
             if let Err(error) = open(&app, &toolbox).await {
                 eprintln!("Quick picker: {error}");

@@ -6,6 +6,7 @@ const audioFile = name => /\.(weba|wav)$/.test(name)
 const videoFile = name => /\.(webm|mp4)$/.test(name)
 const fileSize = size => size < 1048576 ? Math.ceil(size / 1024) + ' KB' : (size / 1048576).toFixed(1) + ' MB'
 
+api.libraryEvent?.(() => refreshLibrary())
 async function refreshLibrary() {
   const version = ++request
   items = await api.list()
@@ -17,7 +18,7 @@ async function refreshLibrary() {
 function fileActions(name, node) {
   node.append(button('Open ↗', () => api.open(name)), button('Reveal', () => api.reveal(name)),
     button('Trash', async () => {
-      if (!confirm('Move ' + name + ' to the trash?')) return
+      if (!await confirm('Move ' + name + ' to the trash?')) return
       await api.trash(name)
       refreshLibrary()
     }))
@@ -59,12 +60,7 @@ function renderMedia() {
     card.append(preview, description(type + ' ' + date, details.join(' · ')), controls)
     if (name.endsWith('.png')) {
       const image = async () => new Blob([await api.readImage(name)], { type: 'image/png' })
-      controls.append(button('Edit', async () => {
-        if (await editor.discard()) {
-          editor.open(await createImageBitmap(await image()))
-          $('editor').scrollIntoView({ block: 'nearest' })
-        }
-      }), button('Copy', async () => {
+      controls.append(button('Edit', () => api.editCapture(name)), button('Copy', async () => {
         await api.copyImage(new Uint8Array(await (await image()).arrayBuffer()))
         notify('Image copied')
       }))
@@ -92,7 +88,7 @@ function renderMedia() {
 }
 
 async function trashAudio(name) {
-  if (!confirm('Move the audio recording to the trash?')) return
+  if (!await confirm('Move the audio recording to the trash?')) return
   await api.trash(name)
   refreshLibrary()
 }
