@@ -206,7 +206,6 @@ function renderTools() {
 async function checkTools() {
   refreshDevices()
   $('minimizedRow').hidden = data.wayland
-  // The Rust build always lets you drag an area on the frozen screen (except on Wayland).
   // Where Toolbox freezes the screens itself, the overlay chooses the part to record anyway.
   $('regionLabel').hidden = !!(api.native && !data.wayland)
   $('windowInfo').textContent = data.wayland ? 'Use your desktop’s switch windows of an application shortcut.' :
