@@ -13,7 +13,7 @@ use ort::value::Tensor;
 use crate::model::environment;
 
 const MODEL: &[u8] = include_bytes!("../silero/silero_vad.onnx");
-/// Silero gives a step this much of its last samples again.
+/// Each step starts with the end of the one before it: one part in `OVERLAP` of a step.
 const OVERLAP: usize = 8;
 /// How sure Silero must be that a step of 32 ms is speech.
 const SURE: f32 = 0.5;
