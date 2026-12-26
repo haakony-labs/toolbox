@@ -7,6 +7,11 @@ and passes /ws/speech on to the fake-speech example on port 8800. Standard libra
 import asyncio, base64, hashlib, json, struct, sys
 
 KEY = 'hd_' + 'test' * 8
+GLOSSARY = [
+    'Strømselskap AS', 'Norgespris', 'spotpris', 'påslag', 'månedsbeløp', 'nettleie', 'strømstøtte', 'Elhub', 'KID-nummer',
+    'stipulert', 'AvtaleGiro', 'eFaktura', 'målepunkt', 'målernummer', 'gjennomfakturering', 'leveringspliktig', 'plusskunde',
+    'WattMeter', 'HAN-port', 'Elklagenemnda',
+]
 log = open(sys.argv[1], 'w')
 speech = {'speech': {'key': sys.argv[2], 'engines': ['server']}} if len(sys.argv) > 2 else {}
 polls = 0
@@ -80,11 +85,11 @@ async def link(headers, reader, writer):
                 await send(writer, json.dumps({'type': 'error', 'code': 'auth', 'message': 'Unknown key.'}))
                 continue
             await send(writer, json.dumps({'type': 'welcome', 'agent': 'jonas', **speech}))
-            await send(writer, json.dumps({'type': 'glossary', 'terms': ['Norgespris', 'nettleie', 'Strømselskap']}))
-        elif 'seq' in m:
-            await send(writer, json.dumps({'type': 'ack', 'call': m['call'], 'seq': m['seq']}))
         if m.get('type') == 'call.start':
             await send(writer, json.dumps({'type': 'screen', 'call': m['call'], 'url': 'http://127.0.0.1:8799/screen/' + m['call']}))
+            await send(writer, json.dumps({'type': 'glossary', 'terms': GLOSSARY}))
+        if 'seq' in m:
+            await send(writer, json.dumps({'type': 'ack', 'call': m['call'], 'seq': m['seq']}))
 
 
 async def relay(reader, writer):

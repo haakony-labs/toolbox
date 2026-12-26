@@ -54,7 +54,11 @@ window.addEventListener('DOMContentLoaded', () => (async () => {
   $('listen').click()
   await until('its end', () => !activity)
   await step('ordinary done')
-  await until('the last demo', () => demoStage === 'running')
+  // HelpDesk restarts during a demo: it ends that one when Toolbox is back, and may start the next.
+  await until('a demo', () => demoStage === 'running')
+  const cut = shownCall
+  await step('before the restart')
+  await until('the demo after it', () => demoStage === 'running' && shownCall !== cut)
   await step('alone')
   const since = Date.now()
   await until('the end without HelpDesk', () => !demoStage && !activity, 40)

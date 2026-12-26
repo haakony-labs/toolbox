@@ -4,14 +4,20 @@ from pathlib import Path
 
 work = Path(sys.argv[1])
 pictures = Path(sys.argv[2]) if len(sys.argv) > 2 else None
-helpdesk = subprocess.Popen([sys.executable, 'tools/fake-helpdesk.py', work / 'helpdesk.log'])
+def start_helpdesk(log):
+    (work / log).touch()
+    return subprocess.Popen([sys.executable, 'tools/fake-helpdesk.py', work / log])
+
+
+helpdesk_log = 'helpdesk.log'
+helpdesk = start_helpdesk(helpdesk_log)
 app = subprocess.Popen(['./target/debug/haakony-toolbox', '--call-test'], stdout=open(work / 'app.log', 'w'), stderr=subprocess.STDOUT)
 NOISE = Path('crates/speakers/tests/fixtures/noise')
 
 
 def frames():
     """What ToolBox has sent, without the pairing."""
-    lines = (work / 'helpdesk.log').read_text().splitlines()
+    lines = (work / helpdesk_log).read_text().splitlines()
     return [m for m in map(json.loads, lines) if m['type'] != 'http']
 
 
@@ -120,8 +126,22 @@ try:
     step('ordinary done')
     assert count('call.start') == 2, 'a meeting is not sent'
 
+    # HelpDesk restarts during a demo. The call it finds when ToolBox is back is over for HelpDesk.
+    send('demo.start')
+    step('before the restart')
+    cut = [m for m in frames() if m['type'] == 'call.start'][-1]['call']
+    helpdesk.kill()
+    helpdesk.wait()
+    time.sleep(1)
+    helpdesk_log = 'helpdesk-restarted.log'
+    helpdesk = start_helpdesk(helpdesk_log)
+    hello = wait('ToolBox to come back', frames, 11)[0]
+    assert hello['type'] == 'hello' and hello['resume']['call'] == cut, hello
+    send('demo.stop')
     send('demo.start')
     step('alone')
+    kinds = [(m['type'], m.get('call') == cut) for m in frames() if m['type'].startswith('call.')]
+    assert kinds == [('call.end', True), ('call.start', False)], kinds
     helpdesk.kill()
     line = step('stopped after')
     assert 11 <= int(line.split()[3]) <= 16, line
