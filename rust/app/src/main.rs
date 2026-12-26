@@ -49,6 +49,7 @@ pub const SHIM: &str = include_str!("shim.js");
 const SMOKE_TEST: &str = include_str!("smoke.js");
 const CALL_TEST: &str = include_str!("calltest.js");
 const SAMPLE_TEST: &str = include_str!("sampletest.js");
+const DEMO_TEST: &str = include_str!("demotest.js");
 
 /// Output from --call-test; `exit` ends the app.
 #[tauri::command]
@@ -240,7 +241,14 @@ fn main() {
                 let values = format!("window.__callTestSeconds = {seconds}; window.__callTestPair = {pair}; window.__callTestEngine = {engine}");
                 // TOOLBOX_TEST_SAMPLE plays that sample call instead of listening to a live one.
                 let sample = std::env::var("TOOLBOX_TEST_SAMPLE").unwrap_or_default();
-                let script = if sample.is_empty() { CALL_TEST } else { SAMPLE_TEST };
+                // TOOLBOX_TEST_DEMO waits for HelpDesk to start demo conversations.
+                let script = if std::env::var_os("TOOLBOX_TEST_DEMO").is_some() {
+                    DEMO_TEST
+                } else if sample.is_empty() {
+                    CALL_TEST
+                } else {
+                    SAMPLE_TEST
+                };
                 let values = format!("{values}; window.__callTestSample = {}", serde_json::to_string(&sample).unwrap_or_default());
                 builder = builder.initialization_script(values).initialization_script(script);
             } else if smoke {
@@ -286,6 +294,10 @@ fn main() {
                                 processor.set_prompt(&prompt);
                             }
                         }
+                        // The screens decide: they know what is running and ask before the first one.
+                        Event::Demo(start) => {
+                            let _ = handle.emit("helpdeskDemo", start);
+                        }
                     }
                 }
             };
@@ -308,6 +320,7 @@ fn main() {
                 phrases: Arc::new(Mutex::new(call::Phrases::default())),
                 practice: Mutex::default(),
                 session: Mutex::new(None),
+                demo: Default::default(),
                 pairing: Mutex::new(None),
                 pairing_page: Mutex::new(String::new()),
                 clips: Default::default(),

@@ -108,7 +108,10 @@ async function nativeInputs(labels, phone, onEnded) {
   if (!phone && labels.length === 2 && data.settings.output && data.settings.output === data.settings.microphone)
     throw Error('Select different inputs for microphone and computer sound.')
   monitorError = onEnded
-  try { await api.listenStart(labels, !!phone) } catch (err) { monitorError = null; throw err }
+  // Phrases from before the screens are ready for them.
+  let early = []
+  nativeFeed = packet => early.push(packet)
+  try { await api.listenStart(labels, !!phone) } catch (err) { monitorError = nativeFeed = null; throw err }
   let closed = false
   return {
     native: true,
@@ -118,6 +121,7 @@ async function nativeInputs(labels, phone, onEnded) {
         start: packet.start, draft: packet.draft,
         samples: packet.inputs.map(({ length, peak }, input) => ({ ref: { phrase: packet.id, input }, length, peak }))
       })
+      early.splice(0).forEach(nativeFeed)
     },
     flush: () => api.listenFlush(),
     async close() {

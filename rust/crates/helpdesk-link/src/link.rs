@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, SystemTime};
 
-use helpdesk_protocol::{CallMeta, Channel, Outgoing, Resume, SpeechOffer};
+use helpdesk_protocol::{CallMeta, Channel, DemoRefusal, Outgoing, Resume, SpeechOffer};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -81,6 +81,9 @@ pub enum Effect {
     Changed(Status),
     /// New glossary terms for Whisper's prompt.
     Glossary(Vec<String>),
+    /// HelpDesk asks for a demo conversation (true) or ends it (false). It may ask again while one
+    /// is starting.
+    Demo(bool),
 }
 
 #[derive(Debug, Default)]
@@ -127,6 +130,8 @@ pub struct CallStart {
     /// The caller's number of a sample call, empty for every other call.
     pub number: String,
     pub sample: bool,
+    /// The demo conversation HelpDesk asked for: the microphone is the customer.
+    pub demo: bool,
 }
 
 impl Default for CallStart {
@@ -137,6 +142,7 @@ impl Default for CallStart {
             device: String::new(),
             number: String::new(),
             sample: false,
+            demo: false,
         }
     }
 }
@@ -453,6 +459,10 @@ impl Link {
                 terms.truncate(200);
                 self.effects.push(Effect::Glossary(terms));
             }
+            Some(kind @ ("demo.start" | "demo.stop")) => {
+                self.effects.push(Effect::Demo(kind == "demo.start"));
+                return;
+            }
             Some("error") => {
                 let detail = text("message").filter(|m| !m.is_empty()).or(text("code")).unwrap_or("");
                 self.error = clip(detail, 300);
@@ -513,6 +523,7 @@ impl Link {
             device: (!start.device.is_empty()).then(|| clip(&start.device, 200)),
             number: (!start.number.is_empty()).then(|| clip(&start.number, 32)),
             sample: start.sample,
+            demo: start.demo,
         };
         let at = iso_time(now);
         self.emit(|call, seq| Outgoing::CallStart { call, seq, at, meta });
@@ -585,6 +596,12 @@ impl Link {
         self.emit(|call, seq| Outgoing::CallPauseAi { call, seq, on });
         self.changed();
         self.status()
+    }
+
+    /// Answers a demo.start that doesn't lead to a call. Not kept: HelpDesk asks again on a new
+    /// connection if it still waits.
+    pub fn refuse_demo(&mut self, reason: DemoRefusal) {
+        self.transmit(&Outgoing::DemoRefused { reason });
     }
 
     pub fn end_call(&mut self, now: u64) {

@@ -4,12 +4,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 use toolbox_speakers::model::Recognizer;
+use toolbox_speakers::voice::Detector;
 use toolbox_speech::{Worker, WorkerOptions};
 
 use crate::compute::{self, Inventory};
@@ -222,6 +223,10 @@ impl Processor {
 pub struct Speech {
     pub processor: Mutex<Option<Processor>>,
     pub voices: Mutex<Option<Recognizer>>,
+    /// Tells speech from other sound; None without ONNX Runtime, and then everything is transcribed.
+    pub detector: Mutex<Option<Detector>>,
+    /// Finished phrases of this session that nobody spoke in, for the log.
+    pub unspoken: AtomicU32,
     /// Set by cancelDraft: the draft running now returns nothing.
     pub cancel_draft: AtomicBool,
     pub drafting: AtomicBool,
@@ -255,7 +260,8 @@ impl Passes {
 /// One line for the log when a session ends: models, devices and speeds, never any text.
 pub fn session_summary(speech: &Speech, model: &Path) -> Option<String> {
     let [live, whole] = std::mem::take(&mut *speech.passes.lock().unwrap());
-    if live.count + whole.count == 0 {
+    let unspoken = speech.unspoken.swap(0, Ordering::SeqCst);
+    if live.count + whole.count + unspoken == 0 {
         return None;
     }
     let processor = speech.processor.lock().unwrap();
@@ -265,7 +271,23 @@ pub fn session_summary(speech: &Speech, model: &Path) -> Option<String> {
         format!("{} on {device}", crate::tuning::model_name(model))
     };
     let finished = processor.final_model.as_deref().map(|m| format!(", finished sentences {}", place(m))).unwrap_or_default();
-    Some(format!("transcribed with {}{finished}, language {}; live passes: {}; whole phrases: {}", place(model), processor.language, live.summary(), whole.summary()))
+    Some(format!("transcribed with {}{finished}, language {}; live passes: {}; whole phrases: {}; without speech: {unspoken}", place(model), processor.language, live.summary(), whole.summary()))
+}
+
+/// Opens the speech detector, once.
+pub fn open_detector(speech: &Speech) -> Result<(), String> {
+    let mut detector = speech.detector.lock().unwrap();
+    if detector.is_none() {
+        *detector = Some(Detector::open(&onnx_runtime().ok_or("ONNX Runtime is missing from this build.")?)?);
+    }
+    Ok(())
+}
+
+/// Whether somebody speaks in a phrase. Whisper writes words for a cough or a quiet room too, so a
+/// phrase without speech never reaches it. True when that can't be told.
+pub fn spoken(speech: &Speech, samples: &[f32], telephone: bool) -> bool {
+    let mut detector = speech.detector.lock().unwrap();
+    detector.as_mut().is_none_or(|detector| detector.speech(samples, telephone).unwrap_or(true))
 }
 
 /// Runs one phrase, retrying once on the CPU if an accelerated worker breaks.
@@ -299,7 +321,7 @@ pub fn run(speech: &Speech, model: &Path, samples: &[f32], live: bool, warn: &Wa
     Err("Speech recognition failed.".into())
 }
 
-/// The ONNX Runtime library for the speaker model: TOOLBOX_ORT_LIB, or the one beside the app.
+/// The ONNX Runtime library for the speaker model and the speech detector: TOOLBOX_ORT_LIB, or the one beside the app.
 pub fn onnx_runtime() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("TOOLBOX_ORT_LIB") {
         return Some(PathBuf::from(path));

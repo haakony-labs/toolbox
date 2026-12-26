@@ -9,6 +9,7 @@
   <script src="ui.js" defer></script>
   <script src="settings.js" defer></script>
   <script src="models.js" defer></script>
+  <script src="demo.js" defer></script>
   <script src="helpdesk.js" defer></script>
   <script src="library.js" defer></script>
   <script src="inputs.js" defer></script>
@@ -291,6 +292,12 @@
             <p id="engineProblem" class="warning" hidden></p>
           </div>
         </div>
+        <div id="demoRow" hidden>
+          <h2>Demo conversation</h2>
+          <div class="list">
+            <label class="row"><span>Start without asking<small>When you turn on Demosamtale in HelpDesk, Toolbox starts listening to your microphone at once. While this is off, it asks you first.</small></span><input id="helpdeskDemo" type="checkbox"></label>
+          </div>
+        </div>
         <h2>What HelpDesk gets</h2>
         <div class="list">
           <div class="row"><span>Sent<small id="sentInfo"></small></span></div>
@@ -336,6 +343,14 @@
     <label>Text<textarea id="body" required rows="6"></textarea></label>
     <p>Use {date}, {time}, {date:yyyy-MM-dd}, {time:HH:mm} or {clipboard}. Automatic paste also supports {cursor}.</p>
     <div class="line"><button type="button" id="delete">Delete</button><span class="spacer"></span><button type="button" id="cancel">Cancel</button><button class="primary">Save snippet</button></div>
+  </form>
+</dialog>
+<dialog id="demoDialog" aria-labelledby="demoHeading">
+  <form method="dialog">
+    <h2 id="demoHeading">Start the demo conversation?</h2>
+    <p>You turned on Demosamtale in HelpDesk. Toolbox will listen to your microphone and send what you say as text, and HelpDesk answers aloud.</p>
+    <label class="check"><input type="checkbox" id="demoAlways">Start without asking next time</label>
+    <div class="line"><span class="spacer"></span><button value="">Not now</button><button class="primary" value="yes" autofocus>Yes, start</button></div>
   </form>
 </dialog>
 <dialog id="picker"><h2>Choose what to capture</h2><div id="choices"></div><button id="cancelPick">Cancel</button></dialog>

@@ -60,6 +60,8 @@ dialog { width:480px; max-height:90vh; color:inherit; background:var(--panel); p
 dialog::backdrop { background:#07151670 }
 dialog label { display:block; margin:14px 0 }
 dialog input, dialog textarea { display:block; width:100%; margin-top:4px }
+dialog label.check { display:flex; align-items:center; gap:9px; cursor:pointer }
+dialog label.check input { width:17px; margin:0 }
 #picker { width:740px }
 #choices { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin:18px 0 }
 #choices button { overflow:hidden; text-overflow:ellipsis }

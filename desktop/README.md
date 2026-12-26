@@ -205,11 +205,15 @@ Toolbox only captures and transcribes.
    it opens HelpDesk or the call in the browser and has **Pause AI**. Offline, it says why and has the button that
    helps: **Connect** when this PC isn't signed in (or HelpDesk revoked its key), **Try again now** when HelpDesk
    doesn't answer. Transcription keeps working locally meanwhile.
+6. **Demosamtale** in HelpDesk is a demo conversation with its assistant. Turned on there, HelpDesk asks Toolbox to
+   listen to the microphone, and answers what you say aloud. Toolbox asks before the first one; **Start without
+   asking** in **Settings → HelpDesk** changes that. A demo is in Norwegian, is not saved, and ends when either side
+   stops it or when the link has been gone for 12 seconds. It never starts or ends another transcription.
 
 What is sent, only while the switch is on: call start and end with language, channels and device name;
 drafts (at most one a second per channel); final lines with speaker, times and text; speaker renames;
-and Pause AI. A sample call also sends a made-up phone number, which brings up a demo customer in HelpDesk.
-Audio is sent only for phone calls, and only when **Transcribe phone calls on** is not this PC. Never sent:
+and Pause AI. A demo conversation is sent the same way, and so is the reason when one doesn't start. A sample call also sends a made-up phone number, which brings up a demo customer in HelpDesk.
+Audio is sent only for phone calls and demo conversations, and only when **Transcribe phone calls on** is not this PC. Never sent:
 meetings, the number of a real caller, API keys, or files. Each message has a per-call
 sequence number. Unacknowledged messages, up to 5000 per call, are held in memory and resent after a
 reconnect (1, 2, 5, 10, then every 30 seconds). An `auth` error stops reconnecting. The server may send
@@ -241,7 +245,8 @@ instead. It creates the user `kari` there.
 - The library defaults to **Documents/Haakony Toolbox**. Changing folders changes which files appear and
   where new files go. Existing files stay in place. Your OS may sync the chosen folder. Video and saved
   meeting audio include the selected inputs. Let others know before recording.
-- Audio goes to local recognition. Speaker vectors stay in memory and are discarded on stop. Audio is kept
+- Audio goes to local recognition. A detector (Silero VAD) first drops phrases nobody speaks in, because Whisper
+  writes words for coughs and silence too. Speaker vectors stay in memory and are discarded on stop. Audio is kept
   only if you enable saving. Each finalized phrase appears in the transcript as
   `[HH:MM:SS] Speaker: text`. With **Save text** enabled the app appends those lines
   to a local UTF-8 file during the session. Renaming a speaker rewrites the file.

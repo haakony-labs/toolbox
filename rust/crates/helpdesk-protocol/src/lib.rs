@@ -50,9 +50,27 @@ pub struct CallMeta {
     /// A sample call: its number belongs to a demo customer, never to a real one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sample: bool,
+    /// The demo conversation that `demo.start` asked for: channel `agent`, the microphone, is the
+    /// customer, and HelpDesk answers aloud.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub demo: bool,
 }
 
-/// ToolBox to container. Every frame but `hello` carries the call id and a per-call sequence number.
+/// Why a demo conversation doesn't start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DemoRefusal {
+    /// Not a no: ToolBox shows its question, and the answer follows.
+    Asking,
+    NotAllowed,
+    /// Something else is being transcribed or recorded.
+    Busy,
+    NoModel,
+    NoMicrophone,
+    Failed,
+}
+
+/// ToolBox to container. Every frame but `hello` and `demo.refused` carries the call id and a per-call sequence number.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", deny_unknown_fields)]
 pub enum Outgoing {
@@ -85,13 +103,16 @@ pub enum Outgoing {
     CallPauseAi { call: String, seq: u64, on: bool },
     #[serde(rename = "call.end")]
     CallEnd { call: String, seq: u64, at: String },
+    /// The answer to `demo.start` when no call follows, or not yet.
+    #[serde(rename = "demo.refused")]
+    DemoRefused { reason: DemoRefusal },
 }
 
 impl Outgoing {
-    /// The per-call sequence number; `None` for `hello`.
+    /// The per-call sequence number; `None` for `hello` and `demo.refused`.
     pub fn seq(&self) -> Option<u64> {
         match self {
-            Self::Hello { .. } => None,
+            Self::Hello { .. } | Self::DemoRefused { .. } => None,
             Self::CallStart { seq, .. }
             | Self::UtteranceDraft { seq, .. }
             | Self::UtteranceFinal { seq, .. }
@@ -133,6 +154,13 @@ pub enum Incoming {
     /// Terms added to Whisper's prompt for the rest of the session.
     #[serde(rename = "glossary")]
     Glossary { terms: Vec<String> },
+    /// The person turned on the demo conversation in HelpDesk: listen to the microphone and start a
+    /// call with `demo` set. Sent again on a new connection while HelpDesk waits.
+    #[serde(rename = "demo.start")]
+    DemoStart {},
+    /// End the demo conversation, or don't start it. Never ends any other call.
+    #[serde(rename = "demo.stop")]
+    DemoStop {},
     /// Code `auth` stops reconnecting.
     #[serde(rename = "error")]
     Error { code: String, message: String },
@@ -180,7 +208,14 @@ mod tests {
                     device: Some("Jabra".into()),
                     number: None,
                     sample: false,
+                    demo: false,
                 },
+            },
+            Outgoing::CallStart {
+                call: call.clone(),
+                seq: 1,
+                at: "2026-12-26T14:00:00.000Z".into(),
+                meta: CallMeta { lang: "no".into(), channels: vec![Channel::Agent], device: None, number: None, sample: false, demo: true },
             },
             Outgoing::CallStart {
                 call: call.clone(),
@@ -192,6 +227,7 @@ mod tests {
                     device: Some("Sample call".into()),
                     number: Some("+47 68 05 00 01".into()),
                     sample: true,
+                    demo: false,
                 },
             },
             Outgoing::UtteranceDraft { call: call.clone(), seq: 2, id: "u1".into(), channel: Channel::Caller, text: "men".into() },
@@ -208,6 +244,8 @@ mod tests {
             Outgoing::SpeakerRename { call: call.clone(), seq: 4, from: "Person 1".into(), to: "Kari".into() },
             Outgoing::CallPauseAi { call: call.clone(), seq: 5, on: true },
             Outgoing::CallEnd { call, seq: 6, at: "2026-12-21T07:40:00.000Z".into() },
+            Outgoing::DemoRefused { reason: DemoRefusal::Asking },
+            Outgoing::DemoRefused { reason: DemoRefusal::NoMicrophone },
         ];
         for frame in frames {
             let value: Value = serde_json::from_str(&frame.to_json()).unwrap();
@@ -228,6 +266,8 @@ mod tests {
             Incoming::Ack { call: "c_0123".into(), seq: 0 },
             Incoming::Screen { call: "c_0123".into(), url: "https://helpdesk.lan/call/c_0123".into() },
             Incoming::Glossary { terms: vec!["Norgespris".into(), "Elhub".into()] },
+            Incoming::DemoStart {},
+            Incoming::DemoStop {},
             Incoming::Error { code: "auth".into(), message: "Nei".into() },
         ];
         for frame in frames {

@@ -20,7 +20,7 @@ const engineNames = { server: 'HelpDesk server', elevenlabs: 'ElevenLabs' }
 const engineText = { server: 'the HelpDesk server', elevenlabs: 'ElevenLabs' }
 const engineOf = () => data?.settings.speechEngine in engineNames ? data.settings.speechEngine : ''
 // A meeting is never sent, and neither are practice calls and files, which don't ask for a route.
-const wantsRoute = () => !!(api.native && engineOf() && callMode === 'call' && signedIn())
+const wantsRoute = () => !!(api.native && engineOf() && (callMode === 'call' || inDemo()) && signedIn())
 async function openRoute() {
   route = wantsRoute() ? await api.speechRoute(true) : null
   if (route?.error) notify('Transcribing on this PC: ' + route.error, 8000)
@@ -46,10 +46,11 @@ function routeText() {
 function helpdeskSend(kind, payload) {
   return api.helpdesk(kind, payload).then(renderLink).catch(() => {})
 }
-// `caller` is only for sample calls: { sample: true, number }, the made-up number of a demo customer.
+// `caller` is only for sample calls, { sample: true, number }, the made-up number of a demo customer,
+// and for the demo conversation, { demo: true, lang }, which goes to HelpDesk in either mode.
 function helpdeskStart(labels, device, caller) {
   lastStart = { labels, device, caller }
-  linkCall = signedIn() && linkStatus.state !== 'off' && callMode === 'call'
+  linkCall = signedIn() && linkStatus.state !== 'off' && (callMode === 'call' || !!caller?.demo)
   if (callMode === 'call' && !toldOffline && ['new', 'refused', 'offline'].includes(linkStage())) {
     toldOffline = true
     notify('HelpDesk is offline. This call is transcribed here' + (linkCall ? ' and sent when HelpDesk is back.' : ' only.'), 8000)
@@ -66,6 +67,7 @@ function setCallMode(mode) {
     // At once and always, so a session that is just starting can't open it either.
     closeRoute().catch(failure)
     helpdeskEnd()
+    stopDemo()
   } else joinCall()
   renderTools()
   renderLink()
@@ -120,6 +122,7 @@ function renderLink(status = linkStatus) {
   if (status.state === 'disconnected') linkDown = true
   else if (status.state !== 'connecting') linkDown = false
   const stage = linkStage()
+  watchDemoLink(status.state === 'connected')
   document.body.classList.toggle('helpdeskOff', stage === 'off')
   if (status.refused && !wasRefused && stage === 'refused') notify('HelpDesk signed this PC out. Press Connect to sign in again.', 8000)
   if (stage === 'connected') {
@@ -139,7 +142,7 @@ function renderLink(status = linkStatus) {
 }
 // The panel beside the transcript: what to do next, never more than the stage needs.
 function renderPanel(stage) {
-  const { call, screen, paused, pending } = linkStatus, meeting = callMode === 'meeting'
+  const { call, screen, paused, pending } = linkStatus, demo = inDemo(), meeting = callMode === 'meeting' && !demo
   const later = 'Calls are transcribed here' + (meeting ? '.' : ' and sent when HelpDesk is back.')
   const [title, text] = {
     new: ['This PC is not connected', 'Connect it to get answers in HelpDesk while you talk. Until then, calls are only transcribed here.'],
@@ -147,7 +150,8 @@ function renderPanel(stage) {
     pairing: ['Approve this PC in your browser', 'Sign in if HelpDesk asks, check that the page shows this code, and approve.'],
     connecting: ['Connecting to HelpDesk…', ''],
     offline: ['HelpDesk is not answering', 'Toolbox keeps trying. ' + later],
-    connected: call ? ['This call is in HelpDesk', 'Answers, solutions and chat are there.']
+    connected: demo ? ['Demo conversation', 'Toolbox is listening to your microphone. HelpDesk gets the words and answers aloud. Press Stop to end it.']
+      : call ? ['This call is in HelpDesk', 'Answers, solutions and chat are there.']
       : meeting ? ['Meeting', 'Nothing is sent. Choose Phone call above to use HelpDesk.']
       : ['Ready for a call', 'Start transcription when you take a call. It shows up in HelpDesk as you talk.']
   }[stage]
@@ -165,7 +169,7 @@ function renderPanel(stage) {
   $('panelRetry').hidden = stage !== 'offline' || !api.native
   $('helpdeskOpen').hidden = stage !== 'connected'
   $('helpdeskOpen').textContent = call ? 'Open this call' : screen ? 'Open the last call' : 'Open HelpDesk'
-  $('pauseRow').hidden = stage !== 'connected' || !call
+  $('pauseRow').hidden = stage !== 'connected' || !call || demo
   $('pauseAI').checked = !!paused
   $('helpdeskPaused').hidden = !paused || stage !== 'connected'
   $('panelPrivacy').hidden = !['connected', 'offline'].includes(stage) || meeting
@@ -206,14 +210,14 @@ $('panelSettings').onclick = () => { tab('settings'); page('helpdesk') }
 const stays = ' Meetings, sample calls and files stay on this PC.'
 const engineHelp = {
   '': 'Audio never leaves this PC.',
-  server: 'During phone calls, audio is sent encrypted to your HelpDesk server, which doesn’t store it.' + stays,
-  elevenlabs: 'During phone calls, audio is sent encrypted to HelpDesk and on to ElevenLabs, an outside company. ElevenLabs hears the call and may store it in the USA, depending on your company’s agreement.' + stays
+  server: 'During phone calls and demo conversations, audio is sent encrypted to your HelpDesk server, which doesn’t store it.' + stays,
+  elevenlabs: 'During phone calls and demo conversations, audio is sent encrypted to HelpDesk and on to ElevenLabs, an outside company. ElevenLabs hears the call and may store it in the USA, depending on your company’s agreement.' + stays
 }
 // Every place that says where sound and text go, kept true for the chosen engine and mode.
 function renderPrivacy() {
   const chosen = engineText[engineOf()]
   $('panelPrivacy').textContent = wantsRoute() ? 'Text is sent, and phone-call audio goes to ' + chosen + ' to be transcribed.' : 'Only text is sent, never audio.'
-  $('introPrivacy').textContent = callMode === 'meeting' || !signedIn() ? 'Audio and text stay on this device.'
+  $('introPrivacy').textContent = (callMode === 'meeting' && !inDemo()) || !signedIn() ? 'Audio and text stay on this device.'
     : wantsRoute() ? 'In a phone call, audio goes to ' + chosen + ' and text to HelpDesk.' : 'Audio stays on this device and text goes to HelpDesk.'
 }
 // Try again, or after an admin changed what HelpDesk allows: connect again and read its answer.
@@ -225,7 +229,7 @@ async function reconnect(event) {
 }
 $('engineRefresh').onclick = $('panelRetry').onclick = $('linkRetry').onclick = reconnect
 function renderEngines() {
-  $('engineRow').hidden = !api.native || !signedIn()
+  $('engineRow').hidden = $('demoRow').hidden = !api.native || !signedIn()
   const chosen = engineOf(), offered = linkStatus.engines || [], refused = linkStatus.audioRefused
   const connected = linkStatus.state === 'connected'
   for (const option of $('speechEngine').options) {
@@ -244,7 +248,7 @@ function renderEngines() {
   const outside = signedIn() && chosen
   $('engineNote').textContent = 'Phone calls are transcribed ' + (chosen === 'server' ? 'on the HelpDesk server' : 'by ElevenLabs') + ', as chosen in HelpDesk settings. The models here do everything else, and take over when HelpDesk doesn’t answer.'
   $('engineNote').hidden = !outside
-  $('sentInfo').textContent = 'The text of phone calls and sample calls while they run, with who speaks and when, and this PC’s name and sound device. Sample calls also send a made-up number that brings up a demo customer.' +
+  $('sentInfo').textContent = 'The text of phone calls, sample calls and demo conversations while they run, with who speaks and when, and this PC’s name and sound device. Sample calls also send a made-up number that brings up a demo customer.' +
     (outside ? ' Phone-call audio too, encrypted so only HelpDesk can open it' + (chosen === 'server' ? '.' : ', and HelpDesk passes it on to ElevenLabs.') : '')
   $('keptInfo').textContent = (outside ? 'Meetings' : 'Audio, meetings') + ', files, screenshots, the clipboard and the number of a real caller.'
 }
@@ -257,6 +261,7 @@ function renderHelpdeskSettings() {
     $('helpdeskTarget').value = hd.base || suggestedAddress
   }
   $('helpdeskEnabled').checked = hd.enabled
+  $('helpdeskDemo').checked = !!hd.demo
   $('phoneRow').hidden = data.mac
   const phone = data.settings.phone
   if (phone && !Array.from($('phoneDevice').options).some(o => o.value === phone.id))
@@ -274,6 +279,7 @@ function renderHelpdeskSettings() {
 
 // The call under way ends in HelpDesk before the link goes, and no more audio leaves this PC.
 async function leaveCall() {
+  stopDemo()
   closeRoute().catch(failure)
   await helpdeskEnd()
 }

@@ -1,7 +1,8 @@
 """A stand-in HelpDesk container for the call test: python3 fake-helpdesk.py <log> [speech key] (port 8799).
 
 Answers pairing (POST /api/pair/start and /api/pair/poll, approved on the second poll) and the
-ToolBox link (/ws/toolbox) on one port, as HelpDesk does. With a speech key it offers to transcribe
+ToolBox link (/ws/toolbox) on one port, as HelpDesk does. POST /test/send passes its body on to the
+connected ToolBox, for demo-test.py. With a speech key it offers to transcribe
 and passes /ws/speech on to the fake-speech example on port 8800. Standard library only."""
 import asyncio, base64, hashlib, json, struct, sys
 
@@ -9,6 +10,7 @@ KEY = 'hd_' + 'test' * 8
 log = open(sys.argv[1], 'w')
 speech = {'speech': {'key': sys.argv[2], 'engines': ['server']}} if len(sys.argv) > 2 else {}
 polls = 0
+connected = None
 
 
 def write(entry):
@@ -25,6 +27,9 @@ async def answer(writer, status, body):
 
 async def pairing(path, body, writer):
     global polls
+    if path == '/test/send':
+        await send(connected, json.dumps(body))
+        return await answer(writer, 200, {})
     write({'type': 'http', 'path': path, 'body': body})
     if path == '/api/pair/start':
         return await answer(writer, 200, {'code': 'TEST-0001', 'device_code': 'hd_dc', 'interval': 1, 'expires_in': 60})
@@ -58,6 +63,8 @@ async def send(writer, text):
 
 
 async def link(headers, reader, writer):
+    global connected
+    connected = writer
     accept = base64.b64encode(hashlib.sha1((headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest())
     writer.write(b'HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: ' + accept + b'\r\n\r\n')
     await writer.drain()

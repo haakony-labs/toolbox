@@ -10,6 +10,7 @@
     ],
     "resources": {
       "package/lib/onnxruntime.dll": "onnxruntime.dll",
+      "../crates/speakers/silero/LICENSE": "silero-vad-LICENSE",
       "../../desktop/onnxruntime-LICENSE": "onnxruntime-LICENSE",
       "package/lib/openvino/openvino.dll": "openvino.dll",
       "package/lib/openvino/openvino_c.dll": "openvino_c.dll",

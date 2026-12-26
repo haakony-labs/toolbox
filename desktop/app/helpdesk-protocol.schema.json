@@ -13,7 +13,7 @@
     "name": { "type": "string", "minLength": 1, "maxLength": 50 }
   },
   "toolbox_to_container": {
-    "description": "Messages from ToolBox to the container. Every message but hello carries call and seq.",
+    "description": "Messages from ToolBox to the container. Every message but hello and demo.refused carries call and seq.",
     "oneOf": [
       {
         "title": "hello",
@@ -51,7 +51,8 @@
               "channels": { "type": "array", "items": { "$ref": "#/$defs/channel" }, "minItems": 1, "uniqueItems": true },
               "device": { "type": "string", "maxLength": 200 },
               "number": { "description": "The caller's phone number. Only sample calls have one, and it is made up.", "type": "string", "minLength": 1, "maxLength": 32 },
-              "sample": { "description": "A sample call: look the number up among the demo customers only.", "type": "boolean" }
+              "sample": { "description": "A sample call: look the number up among the demo customers only.", "type": "boolean" },
+              "demo": { "description": "The demo conversation that demo.start asked for: channel agent, the microphone, is the customer.", "type": "boolean" }
             },
             "required": ["lang", "channels"],
             "additionalProperties": false
@@ -127,6 +128,17 @@
         },
         "required": ["type", "call", "seq", "at"],
         "additionalProperties": false
+      },
+      {
+        "title": "demo.refused",
+        "description": "The answer to demo.start when no call follows. asking means not yet: ToolBox is showing its question.",
+        "type": "object",
+        "properties": {
+          "type": { "const": "demo.refused" },
+          "reason": { "enum": ["asking", "not_allowed", "busy", "no_model", "no_microphone", "failed"] }
+        },
+        "required": ["type", "reason"],
+        "additionalProperties": false
       }
     ]
   },
@@ -180,6 +192,20 @@
           "terms": { "type": "array", "items": { "type": "string", "maxLength": 60 }, "maxItems": 200 }
         },
         "required": ["type", "terms"]
+      },
+      {
+        "title": "demo.start",
+        "description": "The person turned on the demo conversation: listen to the microphone and start a call with demo set. Sent again on a new connection while HelpDesk waits.",
+        "type": "object",
+        "properties": { "type": { "const": "demo.start" } },
+        "required": ["type"]
+      },
+      {
+        "title": "demo.stop",
+        "description": "End the demo conversation, or don't start it. Never ends any other call.",
+        "type": "object",
+        "properties": { "type": { "const": "demo.stop" } },
+        "required": ["type"]
       },
       {
         "title": "error",

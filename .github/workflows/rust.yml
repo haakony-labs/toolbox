@@ -146,6 +146,12 @@ jobs:
       - name: Sample call from its button (Linux)
         if: runner.os == 'Linux'
         run: tools/sample-test.sh ~/whisper-models/ggml-tiny.bin
+      - name: Demo conversation started from HelpDesk (Linux)
+        if: runner.os == 'Linux'
+        # With the ONNX Runtime that tools/package.sh ships.
+        run: |
+          curl -fsSL https://registry.npmjs.org/onnxruntime-node/-/onnxruntime-node-1.21.1.tgz | tar xz -C /tmp package/bin/napi-v3/linux/x64
+          TOOLBOX_ORT_LIB=/tmp/package/bin/napi-v3/linux/x64/libonnxruntime.so.1 tools/demo-test.sh ~/whisper-models/ggml-tiny.bin
       - name: Live call transcribed by HelpDesk, then locally (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -166,7 +172,7 @@ jobs:
         run: TOOLBOX_TRACE=1 perl -e 'alarm 180; exec @ARGV' ./target/debug/haakony-toolbox --smoke-test
 
   speaker-model:
-    name: Speaker model matches the JS
+    name: Speaker model and speech detector
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -198,4 +204,4 @@ jobs:
           echo "ONNX Runtime: $library"
           cd rust
           TOOLBOX_ORT_LIB="$PWD/../$library" TOOLBOX_SPEAKER_MODEL="$model" TOOLBOX_SPEAKER_GOLDEN=/tmp/speaker-golden.json \
-            cargo test -p toolbox-speakers --features onnx --test model -- --nocapture
+            cargo test -p toolbox-speakers --features onnx -- --nocapture

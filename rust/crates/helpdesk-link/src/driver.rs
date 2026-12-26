@@ -9,6 +9,8 @@ use tokio::time::{Instant, sleep_until};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
+use helpdesk_protocol::DemoRefusal;
+
 use crate::address::check_url;
 use crate::link::{CallStart, Config, Effect, FinalLine, Link, Status};
 
@@ -22,6 +24,8 @@ const CONNECT_WITHIN: Duration = Duration::from_secs(10);
 pub enum Event {
     Status(Status),
     Glossary(Vec<String>),
+    /// HelpDesk asks for a demo conversation (true) or ends it (false).
+    Demo(bool),
 }
 
 enum Command {
@@ -31,6 +35,7 @@ enum Command {
     Final(FinalLine),
     Rename(String, String),
     PauseAi(bool),
+    RefuseDemo(DemoRefusal),
     EndCall,
     Status(tokio::sync::oneshot::Sender<Status>),
     Reconnect(tokio::sync::oneshot::Sender<Status>),
@@ -82,6 +87,11 @@ impl LinkHandle {
         let _ = self.commands.send(Command::PauseAi(on));
     }
 
+    /// Why the demo HelpDesk asked for doesn't start (yet).
+    pub fn refuse_demo(&self, reason: DemoRefusal) {
+        let _ = self.commands.send(Command::RefuseDemo(reason));
+    }
+
     pub fn end_call(&self) {
         let _ = self.commands.send(Command::EndCall);
     }
@@ -120,6 +130,7 @@ async fn run(mut link: Link, mut commands: mpsc::UnboundedReceiver<Command>, eve
                     Command::Final(line) => { link.final_line(line); }
                     Command::Rename(from, to) => link.rename(&from, &to),
                     Command::PauseAi(on) => { link.pause_ai(on); }
+                    Command::RefuseDemo(reason) => link.refuse_demo(reason),
                     Command::EndCall => link.end_call(now),
                     Command::Status(reply) => { let _ = reply.send(link.status()); }
                     Command::Reconnect(reply) => { let _ = reply.send(link.reconnect()); }
@@ -179,6 +190,7 @@ async fn run(mut link: Link, mut commands: mpsc::UnboundedReceiver<Command>, eve
                 }
                 Effect::Changed(status) => events(Event::Status(status)),
                 Effect::Glossary(terms) => events(Event::Glossary(terms)),
+                Effect::Demo(start) => events(Event::Demo(start)),
             }
         }
     }

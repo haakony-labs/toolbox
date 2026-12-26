@@ -2,7 +2,7 @@
 //! clock; one test at the end runs the real driver over a local WebSocket.
 
 use helpdesk_link::{BACKOFF, CAP, CallStart, Config, Effect, FinalLine, Link, State, Status};
-use helpdesk_protocol::SCHEMA;
+use helpdesk_protocol::{DemoRefusal, SCHEMA};
 use serde_json::{Value, json};
 
 const TOKEN: &str = "hd_secret_token_value";
@@ -23,6 +23,7 @@ struct Sim {
     open: Option<u64>,
     statuses: Vec<Status>,
     glossary: Vec<Vec<String>>,
+    demo: Vec<bool>,
     outgoing: jsonschema::Validator,
 }
 
@@ -38,6 +39,7 @@ impl Sim {
             open: None,
             statuses: Vec::new(),
             glossary: Vec::new(),
+            demo: Vec::new(),
             outgoing: validator("toolbox_to_container"),
         }
     }
@@ -98,6 +100,7 @@ impl Sim {
                     }
                     Effect::Changed(status) => self.statuses.push(status),
                     Effect::Glossary(terms) => self.glossary.push(terms),
+                    Effect::Demo(start) => self.demo.push(start),
                 }
             }
         }
@@ -365,6 +368,34 @@ fn screen_and_glossary_from_the_container() {
     sim.pump();
     assert_eq!(sim.link.status().screen, format!("https://helpdesk.lan/call/{call}"));
     assert_eq!(sim.glossary, [vec!["Norgespris", "spotpris", "Elhub", "KID-nummer"]]);
+}
+
+#[test]
+fn a_demo_is_asked_for_refused_or_started_as_a_call() {
+    let mut sim = Sim::connected();
+    let conn = sim.open.unwrap();
+    let revision = sim.link.status().revision;
+    sim.reply(conn, json!({ "type": "demo.start" }));
+    sim.reply(conn, json!({ "type": "demo.stop", "later": "fields are ignored" }));
+    sim.reply(conn, json!({ "type": "demo.start" }));
+    sim.pump();
+    assert_eq!(sim.demo, [true, false, true]);
+    assert_eq!(sim.link.status().revision, revision, "the status is as it was");
+    sim.link.refuse_demo(DemoRefusal::Asking);
+    sim.pump();
+    assert_eq!(sim.frames.last().unwrap(), &json!({ "type": "demo.refused", "reason": "asking" }));
+    let start = CallStart { lang: "no".into(), channels: vec!["agent".into()], demo: true, ..CallStart::default() };
+    sim.link.start_call(start, sim.now).unwrap();
+    sim.pump();
+    assert_eq!(sim.of("call.start")[0]["meta"], json!({ "lang": "no", "channels": ["agent"], "demo": true }));
+    // Not kept for later: HelpDesk asks again when the link is back.
+    sim.refuse = true;
+    sim.drop_socket();
+    sim.link.refuse_demo(DemoRefusal::Failed);
+    sim.refuse = false;
+    sim.advance(BACKOFF[0]);
+    assert_eq!(sim.link.status().state, State::Connected);
+    assert_eq!(sim.of("demo.refused").len(), 1);
 }
 
 #[test]

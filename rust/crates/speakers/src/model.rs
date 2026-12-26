@@ -18,7 +18,7 @@ pub const MODEL_SHA256: &str = "1068e4ac3a76bb9c769e6816ef30bf89363f6e966f1d9382
 static ENVIRONMENT: OnceLock<Result<Environment, String>> = OnceLock::new();
 
 /// Loads ONNX Runtime from `library` once per process.
-fn environment(library: &Path) -> Result<&'static Environment, String> {
+pub(crate) fn environment(library: &Path) -> Result<&'static Environment, String> {
     ENVIRONMENT
         .get_or_init(|| {
             ort::init_from(library)

@@ -39,7 +39,7 @@ function openTranscript(text, options = {}) {
   return true
 }
 // During a live session New starts the next call without stopping transcription.
-$('newText').onclick = () => activity === 'transcribe' ? splitSpeech?.() : openTranscript('')
+$('newText').onclick = () => inDemo() ? notify('Stop the demo conversation first.') : activity === 'transcribe' ? splitSpeech?.() : openTranscript('')
 $('text').oninput = updateCount
 $('rename').onclick = () => {
   const names = [...new Set(Array.from($('text').value.matchAll(/^\[\d+:\d\d:\d\d\] ([^:\n]{1,50}): /gm), m => m[1]))]
@@ -119,52 +119,62 @@ $('saveLive').addEventListener('change', () => {
   if (!$('saveLive').checked) $('saveAudio').checked = false
 })
 
-async function listen() {
+// `demo` is HelpDesk's demo conversation (demo.js): only the microphone, always in HelpDesk, never
+// split into several calls and never saved by itself.
+async function listen(demo = false) {
   if (activity === 'practice') return endPractice()
   if (stopSpeech) return stopSpeech()
   if (activity) return
   // A phone call transcribed by HelpDesk or ElevenLabs needs no model here.
-  if ((!data.settings.model || !tools.speech) && !wantsRoute()) {
+  if (!demo && (!data.settings.model || !tools.speech) && !wantsRoute()) {
     $('setup').click()
     return notify('Check the speech runtime and choose a model first.')
   }
   const phone = !data.mac && data.settings.phone
-  if (!phone && !$('speechMic').checked && !$('speechComputer').checked) return notify('Choose at least one audio source.')
-  if (!phone && !api.native && data.mac && $('speechComputer').checked && !data.settings.output &&
+  if (!demo && !phone && !$('speechMic').checked && !$('speechComputer').checked) return notify('Choose at least one audio source.')
+  if (!demo && !phone && !api.native && data.mac && $('speechComputer').checked && !data.settings.output &&
       !confirm('Choose a screen to share system audio. Toolbox will immediately stop the video track and transcribe audio only.')) return
   $('playback').pause()
   setActivity('starting')
-  const saveAudio = $('saveAudio').checked
-  const live = $('saveLive').checked || saveAudio
-  let sound, finishAudio, call
+  const saveAudio = !demo && $('saveAudio').checked
+  const live = !demo && ($('saveLive').checked || saveAudio)
+  let sound, finishAudio, call, problem = 'failed'
   function fail(err) {
     failure(err)
     stopSpeech?.()
   }
   try {
+    if (demo) await api.helpdeskDemo(true)
     await openRoute()
+    problem = 'no_model'
     if (route?.error && (!data.settings.model || !tools.speech))
       throw Error(route.error + ' There is no speech model on this PC to use instead.')
-    await api.speech()
-    const labels = phone ? ['Me', 'Them'] : [$('speechMic').checked && 'Me', $('speechComputer').checked && 'Them'].filter(Boolean)
+    if (!demo) await api.speech()
+    const labels = demo ? ['Me'] : phone ? ['Me', 'Them'] : [$('speechMic').checked && 'Me', $('speechComputer').checked && 'Them'].filter(Boolean)
+    problem = 'no_microphone'
     sound = api.native ? await nativeInputs(labels, phone, fail)
       : phone ? await inputs(true, true, fail, 16000, undefined, phone)
       : await inputs($('speechMic').checked, $('speechComputer').checked, fail, 16000)
+    problem = 'failed'
     const {context, sources} = sound
     if (!sound.native) await context.audioWorklet.addModule('audio-worklet.js')
     const heading = () => 'Transcript ' + new Date().toLocaleString() + '\n\n'
     let header = heading()
     if (live) await api.startText(header)
     if (saveAudio) finishAudio = await keepAudio(sound, fail)
-    const title = phone ? 'Call' : 'Live transcript'
+    const title = demo ? 'Demo conversation' : phone ? 'Call' : 'Live transcript'
     call = beginConversation(title)
     call.live = true
     $('text').value = header
-    savedTranscript = live ? header : ''
+    // Nothing to lose in a demo: it doesn't count as unsaved, but Save still works.
+    if (demo) practiceExportable = true
+    savedTranscript = live || demo ? header : ''
     liveSession = true
     updateCount()
     const device = phone ? phone.label : sources.map(s => s.label === 'Me' ? 'Microphone' : 'Computer sound').join(' + ')
-    helpdeskStart(sources.map(s => s.label), device)
+    helpdeskStart(sources.map(s => s.label), device, demo ? { demo: true, lang: 'no' } : undefined)
+    // HelpDesk presents itself while the model loads. What is said meanwhile waits in nativeInputs.
+    if (demo) await api.speech()
     if (!route && wantsRoute()) openRoute().catch(failure)  // Switched to Phone call while starting.
     let queue = Promise.resolve(), stopping = false, pending = 0, drafting = false, revision = 0
     // Sentence numbers tie live text to its final line. Finished sentences stay shown until their line lands.
@@ -228,7 +238,7 @@ async function listen() {
         const loud = audio.peak !== undefined ? audio.peak > 0.01 : audio.some(v => Math.abs(v) > 0.01)
         if (audio.length < 4000 || !loud) continue
         const line = (await api.speech(audio, mode === 'draft' || mode)).trim().replace(/\s+/g, ' ')
-        if (line && !/^(thanks? for watching|thank you|takk for at du så på|please subscribe|\[silence\])[.! ]*$/i.test(line))
+        if (line && !/^(thanks? for watching|thank you|takk for at du så på|please subscribe|\[silence\]|(undertekst(er)?|teksting|tekstet) av .*)[.! ]*$/i.test(line))
           lines[sources[index].label] = { line, audio }
       }
       if (lines.Me && lines.Them && echo(lines.Me.line, lines.Them.line)) delete lines.Me
@@ -262,7 +272,7 @@ async function listen() {
     }
     async function processPair(start, samples, n) {
       const lines = await recognize(samples, false)
-      const pause = data.settings.splitAfter
+      const pause = !demo && data.settings.splitAfter
       if (pause && lastLineEnd !== null && Object.keys(lines).length && (start - lastLineEnd) / 16000 >= pause)
         await nextCall(start)
       const text = $('text')
@@ -276,6 +286,7 @@ async function listen() {
         helpdeskFinal(side, aliases.get(id) || id, (start - callStart) / 16000, (start + audio.length - callStart) / 16000, line, n)
         lastLineEnd = start + audio.length
         if (live) { const saved = text.value; await api.addLine(entry); savedTranscript = saved }
+        if (demo) savedTranscript = text.value
         updateCount()
       }
       finalized = n
@@ -322,6 +333,10 @@ async function listen() {
     stopSpeech = async () => {
       if (stopping) return
       stopping = true
+      if (demo) {
+        setDemoStage('stopping')
+        demoWanted = false
+      }
       $('rename').disabled = true
       $('listen').disabled = $('stop').disabled = true
       $('listen').textContent = 'Finishing…'
@@ -347,16 +362,20 @@ async function listen() {
         splitSpeech = null
         renderCalls()
         liveSession = false
-        $('saveAudio').checked = data.settings.saveSound
-        $('saveLive').checked = data.settings.saveLive || data.settings.saveSound
+        if (!demo) {
+          $('saveAudio').checked = data.settings.saveSound
+          $('saveLive').checked = data.settings.saveLive || data.settings.saveSound
+        }
         stopSpeech = null
         $('stop').disabled = false
         setActivity('')
+        if (demo) demoEnded()
         renderConversation()
         refreshLibrary()
       }
     }
     setActivity('transcribe')
+    if (demo) demoStarted()
   } catch (err) {
     helpdeskEnd()
     await closeRoute().catch(() => {})
@@ -368,9 +387,10 @@ async function listen() {
     liveSession = false
     setActivity('')
     failure(err)
+    if (demo) demoEnded(problem)
   }
 }
-$('listen').onclick = listen
+$('listen').onclick = () => listen()
 $('copyText').onclick = async () => {
   if (!$('text').value) return notify('The transcript is empty.')
   await api.copyText(displayedText())

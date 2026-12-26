@@ -10,7 +10,8 @@ use std::sync::OnceLock;
 
 #[cfg(feature = "onnx")]
 pub mod model;
-
+#[cfg(feature = "onnx")]
+pub mod voice;
 
 const FRAME: usize = 400;
 const HOP: usize = 160;

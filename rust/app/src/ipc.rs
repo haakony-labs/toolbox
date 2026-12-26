@@ -341,16 +341,29 @@ async fn speech(app: &AppHandle, toolbox: Arc<Toolbox>, args: &[Value]) -> Resul
         if inventory_missing {
             scan_devices(&toolbox).await?;
         }
-        let language = if practice { "no".to_string() } else { settings.get("language").and_then(Value::as_str).unwrap_or("auto").to_string() };
+        let language = if practice { "no".to_string() } else { toolbox.language() };
         let mut processor = {
             let inventory = toolbox.inventory.lock().unwrap();
             crate::speech::Processor::new(&settings, inventory.as_ref().expect("discovered"), &language, &toolbox.paths.encoder_cache, toolbox.final_model())
         };
-        processor.set_prompt(&toolbox.prompt_text());
+        let prompt = toolbox.prompt_text();
+        processor.set_prompt(&prompt);
         // A call transcribed outside needs no model here; one that is here starts if it has to.
         let outside = !practice && crate::external::is_open(&toolbox);
         let processor = if outside { processor } else { blocking(move || processor.worker(&model, &warn).map(|_| processor)).await?? };
-        *toolbox.speech.processor.lock().unwrap() = Some(processor);
+        {
+            let mut slot = toolbox.speech.processor.lock().unwrap();
+            let processor = slot.insert(processor);
+            // HelpDesk's words may have come while the model loaded.
+            let latest = toolbox.prompt_text();
+            if latest != prompt {
+                processor.set_prompt(&latest);
+            }
+        }
+        let speech = toolbox.clone();
+        if let Err(error) = blocking(move || crate::speech::open_detector(&speech.speech)).await? {
+            crate::applog::write(&format!("sound without speech is transcribed too: {error}"));
+        }
         toolbox.speech.voices.lock().unwrap().take();
         if !practice && settings.get("speakers").and_then(Value::as_bool).unwrap_or(false) {
             let file = toolbox.paths.models.join("campplus.onnx");
@@ -375,12 +388,21 @@ async fn speech(app: &AppHandle, toolbox: Arc<Toolbox>, args: &[Value]) -> Resul
     let live = flag(&preview) && !quick;
     // The live model's whole sentence is replaced soon too. With the language on automatic it takes
     // the full pass, which hears the language for the live text that follows.
-    let light = live || (quick && (practice || toolbox.setting("language").as_str().is_some_and(|l| l != "auto")));
+    let light = live || (quick && (practice || toolbox.language() != "auto"));
     let samples = match samples_of(&toolbox, &input) {
         // A slow pass outlived the audio kept for it; a newer one follows.
         Err(_) if live => return Ok(json!("")),
         samples => samples?,
     };
+    // Only the microphone is never a phone line.
+    let telephone = input["ref"]["input"].as_u64().and_then(|i| toolbox.phrases.lock().unwrap().side(i as usize)) != Some(helpdesk_speech::Side::Agent);
+    let (heard, sound) = (toolbox.clone(), samples.clone());
+    if !blocking(move || crate::speech::spoken(&heard.speech, &sound, telephone)).await? {
+        if !flag(&preview) {
+            toolbox.speech.unspoken.fetch_add(1, Ordering::SeqCst);
+        }
+        return Ok(json!(""));
+    }
     let run = |model: PathBuf, warn: crate::speech::Warn| {
         let toolbox = toolbox.clone();
         let samples = samples.clone();
@@ -659,6 +681,10 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
             let s = arg(&args, 0);
             let mut helpdesk = toolbox.helpdesk();
             helpdesk.insert("enabled".into(), json!(flag(&s["enabled"])));
+            // Kept with the address, so another HelpDesk has to ask again.
+            if let Some(demo) = s["demo"].as_bool() {
+                helpdesk.insert("demo".into(), json!(demo));
+            }
             if !flag(&s["enabled"])
                 && let Some(pairing) = toolbox.pairing.lock().unwrap().as_ref()
             {
@@ -773,6 +799,7 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
                         device: text(&p["device"], 200),
                         number: text(&p["number"], 32),
                         sample: flag(&p["sample"]),
+                        demo: flag(&p["demo"]),
                     };
                     link.start_call(start).await;
                 }
@@ -1034,6 +1061,18 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
             toolbox.library().append_recording(&bytes).map(|_| Value::Null)
         }
         "end" => toolbox.library().end_recording().map(|name| json!(name)),
+        // HelpDesk's demo conversation: true while one runs here, false when it is over, or why it
+        // can't start.
+        "helpdeskDemo" => {
+            let answer = arg(&args, 0);
+            if let Some(on) = answer.as_bool() {
+                toolbox.demo.store(on, Ordering::SeqCst);
+            } else {
+                let reason = serde_json::from_value(answer).map_err(|_| "Unknown reason.")?;
+                toolbox.link.refuse_demo(reason);
+            }
+            Ok(Value::Null)
+        }
         "speech" => speech(&app, toolbox.clone(), &args).await,
         "cancelDraft" => {
             toolbox.speech.cancel_draft.store(true, Ordering::SeqCst);

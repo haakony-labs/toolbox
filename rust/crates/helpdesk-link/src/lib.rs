@@ -8,7 +8,7 @@ pub mod driver;
 pub mod link;
 pub mod pair;
 
-pub use helpdesk_protocol::SpeechOffer;
+pub use helpdesk_protocol::{DemoRefusal, SpeechOffer};
 
 pub use address::{check_url, private_host};
 pub use driver::{Event, LinkHandle, test_connection};

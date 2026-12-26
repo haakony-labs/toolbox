@@ -65,14 +65,13 @@ fn config(toolbox: &Toolbox, engine: Engine) -> Result<Config, String> {
         return Err("HelpDesk is turned off.".into());
     }
     let url = helpdesk_speech::speech_url(helpdesk.get("url").and_then(Value::as_str).unwrap_or_default())?;
-    let language = toolbox.setting("language");
     Ok(Config {
         url,
         key: key(toolbox)?,
         token: toolbox.secrets.get("helpdesk"),
         client: format!("toolbox/{}", crate::toolbox::VERSION),
         engine,
-        lang: language.as_str().unwrap_or("auto").into(),
+        lang: toolbox.language(),
         answer_within: helpdesk_speech::ANSWER_WITHIN,
     })
 }

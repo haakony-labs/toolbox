@@ -13,6 +13,7 @@
     "resources": {
       "package/lib/libonnxruntime.so": "libonnxruntime.so",
       "../../desktop/portal.py": "portal.py",
+      "../crates/speakers/silero/LICENSE": "silero-vad-LICENSE",
       "../../desktop/onnxruntime-LICENSE": "onnxruntime-LICENSE",
       "package/lib/openvino/libopenvino.so.2651": "libopenvino.so.2651",
       "package/lib/openvino/libopenvino_c.so.2651": "libopenvino_c.so.2651",

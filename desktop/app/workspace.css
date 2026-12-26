@@ -239,6 +239,8 @@ main:has(#transcripts:not([hidden])) { padding:24px clamp(18px,2.4vw,40px) }
 .linkChip:is([data-state=new],[data-state=refused],[data-state=offline]) { color:light-dark(#9c2336,#ffa5b4) }
 /* Activate HelpDesk features is off: nothing about HelpDesk shows outside its settings page. */
 body.helpdeskOff [data-helpdesk] { display:none !important }
+/* A demo conversation always hears the microphone alone, goes to HelpDesk and saves nothing. */
+body.inDemo .callTools .inputs, body.inDemo #callMode { display:none }
 #helpdeskOptions h2 { margin:24px 0 11px 2px }
 #settings .row > .linkChip { flex:none }
 #helpdeskPairRow > output { flex:1 }

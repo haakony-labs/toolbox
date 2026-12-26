@@ -80,6 +80,11 @@ impl Phrases {
         self.kept.iter().find(|k| k.id == id).and_then(|k| k.samples.get(input).cloned())
     }
 
+    /// Whose sound an input is.
+    pub fn side(&self, input: usize) -> Option<Side> {
+        self.sides.get(input).copied().flatten()
+    }
+
     /// Whose phrase it is and its number in the call, if it may leave the PC. A phrase's drafts
     /// and its end share a number.
     pub fn place(&self, id: u64, input: usize) -> Option<(Side, u32)> {

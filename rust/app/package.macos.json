@@ -4,6 +4,7 @@
     "externalBin": ["package/bin/toolbox-whisper"],
     "resources": {
       "package/lib/libonnxruntime.dylib": "libonnxruntime.dylib",
+      "../crates/speakers/silero/LICENSE": "silero-vad-LICENSE",
       "../../desktop/onnxruntime-LICENSE": "onnxruntime-LICENSE"
     },
     "macOS": {

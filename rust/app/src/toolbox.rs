@@ -42,6 +42,8 @@ pub struct Toolbox {
     /// The recording of the sample call that is playing.
     pub practice: Mutex<Vec<u8>>,
     pub session: Mutex<Option<crate::call::Session>>,
+    /// A demo conversation started from HelpDesk is running.
+    pub demo: std::sync::atomic::AtomicBool,
     pub pairing: Mutex<Option<helpdesk_link::Pairing>>,
     /// The browser page where the pairing under way is approved, to open it again.
     pub pairing_page: Mutex<String>,
@@ -198,6 +200,14 @@ impl Toolbox {
 
     pub fn setting(&self, key: &str) -> Value {
         self.settings.lock().unwrap().get(key).cloned().unwrap_or(Value::Null)
+    }
+
+    /// The language to transcribe. HelpDesk's demo conversation is in Norwegian whatever is chosen.
+    pub fn language(&self) -> String {
+        if self.demo.load(std::sync::atomic::Ordering::SeqCst) {
+            return "no".into();
+        }
+        self.setting("language").as_str().unwrap_or("auto").into()
     }
 
     pub fn helpdesk(&self) -> Map<String, Value> {

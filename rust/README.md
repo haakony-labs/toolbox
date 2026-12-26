@@ -14,7 +14,8 @@ everything behind it is Rust.
   clipboard session, `wayland.rs` shortcuts and screenshots on Wayland.
 - `crates/audio`: capture with cpal, resampling, putting inputs on one clock, phrase chunking.
 - `crates/speech`: the `toolbox-whisper` worker (whisper.cpp) and the client that drives it.
-- `crates/speakers`: the speaker model (ONNX Runtime, loaded at run time).
+- `crates/speakers`: the speaker model, and the detector that keeps sound without speech away from
+  Whisper (Silero VAD). Both run on ONNX Runtime, loaded at run time.
 - `crates/helpdesk-protocol`, `crates/helpdesk-link`: the HelpDesk link and pairing.
 - `crates/helpdesk-speech`: phone-call audio to HelpDesk for transcription there or by ElevenLabs,
   when the agent picks it (`app/src/external.rs` decides what may leave the PC).
@@ -34,11 +35,14 @@ system, as the Electron app did.
 
 ## Tests
 
-- `cargo test --workspace`
+- `cargo test --workspace`. With `TOOLBOX_ORT_LIB` set to an ONNX Runtime 1.21 library,
+  `cargo test -p toolbox-speakers --features onnx` also checks the speech detector
 - `./target/debug/haakony-toolbox --smoke-test` (under `xvfb-run -a dbus-run-session` on Linux)
 - `tools/call-test.sh <model>`: a live call through PulseAudio null sinks to a fake HelpDesk
 - `tools/call-test.sh <model> 72 external`: the same with the fake HelpDesk transcribing, until it
   goes away and the local model takes over (build `-p helpdesk-speech --example fake-speech` first)
+- `tools/demo-test.sh <model> [folder for pictures]`: HelpDesk starts and stops demo conversations,
+  noise stays out of them, and a lost link ends one
 - `tools/picker-test.sh`: quick picker, paste and Alt+F6 on X11
 - `tools/portal-test.sh`: the Wayland clipboard session, shortcuts and a screenshot against a fake
   portal
