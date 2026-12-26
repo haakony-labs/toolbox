@@ -41,8 +41,6 @@ sleep 1
 # The app downloads the model from a local copy, checking its size and SHA-256.
 mkdir -p "$work/models" && ln -s "$(realpath "$model")" "$work/models/ggml-tiny.bin"
 (cd "$work/models" && exec python3 -m http.server 8798 --bind 127.0.0.1 >/dev/null 2>&1) &
-# The trace shows, at the end of the log, which call a hanging app is waiting for.
-export TOOLBOX_TRACE=1
 export TOOLBOX_MODEL_BASE=http://127.0.0.1:8798/ TOOLBOX_TEST_SECONDS=$seconds TOOLBOX_TEST_PAIR=127.0.0.1:8799
 xvfb-run -a dbus-run-session -- ./target/debug/haakony-toolbox --call-test > "$work/app.log" 2>&1 &
 app=$!
@@ -54,7 +52,7 @@ for _ in $(seq 1 240); do
 done
 [ -z "$profile" ] || cp "$profile" "$(dirname "$profile")/ggml-base.bin"
 for _ in $(seq 1 240); do grep -q "LISTENING\|FAILED" "$work/app.log" && break; sleep 0.5; done
-grep -q LISTENING "$work/app.log" || { tail -60 "$work/app.log"; exit 1; }
+grep -q LISTENING "$work/app.log" || { tail -30 "$work/app.log"; exit 1; }
 paplay --device=micsink "$work/agent.wav" &
 paplay --device=speakers "$work/caller.wav" &
 if [ -n "$external" ]; then
