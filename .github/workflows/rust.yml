@@ -1,207 +1,59 @@
-name: Rust port
+name: Rust port hang
 
 on:
   push:
-    paths: ["rust/**", "desktop/app/**", ".github/workflows/rust.yml"]
-  pull_request:
-    paths: ["rust/**", "desktop/app/**", ".github/workflows/rust.yml"]
-  workflow_dispatch:
+    branches: [claude/demo-diagnose]
 
 permissions:
   contents: read
 
-env:
-  CARGO_TERM_COLOR: always
-  # Same revision and hash as desktop/app/models.cjs.
-  WHISPER_TINY_URL: https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.bin
-  WHISPER_TINY_SHA256: be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21
-
 jobs:
-  build:
-    name: ${{ matrix.name }}
+  call:
+    name: ${{ matrix.ref }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: Linux, os: ubuntu-24.04, worker: whisper, gpu: vulkan }
-          - { name: Windows, os: windows-2025, worker: whisper, gpu: vulkan }
-          # macOS is off until Håkon turns it back on (Dec 22 2026): GitHub's Mac runners kept timing out.
-          # - { name: macOS, os: macos-15, worker: metal, gpu: metal }
-    runs-on: ${{ matrix.os }}
+        ref: [f15c131e, claude/demo-conversation]
     defaults:
       run:
         shell: bash
         working-directory: rust
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - run: git checkout ${{ matrix.ref == 'f15c131e' && 'f15c131' || 'origin/claude/demo-conversation' }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
-          key: x86-clangcl
-      - name: CPU flags for whisper.cpp
-        if: runner.os != 'macOS'
-        # Shipped workers must run on any x86-64 PC from the last decade, not only the build
-        # machine: no -march=native, but AVX2 and FMA, which whisper.cpp needs to be fast.
-        run: printf 'GGML_NATIVE=OFF\nGGML_AVX=ON\nGGML_AVX2=ON\nGGML_FMA=ON\nGGML_F16C=ON\n' >> "$GITHUB_ENV"
-      - name: MSVC tools
-        if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
-      - name: clang-cl for whisper.cpp
-        if: runner.os == 'Windows'
-        # MSVC's cl builds ggml several times slower than clang (15 s against 0.8 s a phrase on
-        # the tiny model), so whisper.cpp is built with clang-cl and Ninja.
-        # The clang that comes with Visual Studio matches its C++ library (the separate LLVM
-        # install can be too old for it). With the MSVC environment set, Git Bash's own link.exe
-        # would shadow MSVC's, so Rust links with lld-link. The cmake crate replaces CMake's
-        # default C++ flags, which drops /EHsc, so it is passed back in (as -EHsc: Git Bash
-        # would turn /EHsc into a path).
-        run: |
-          llvm="$(cygpath -m "$VCINSTALLDIR")Tools/Llvm/x64/bin"
-          [ -x "$llvm/clang-cl.exe" ] || { echo "Visual Studio's clang-cl is missing"; exit 1; }
-          "$llvm/clang-cl.exe" --version
-          printf 'CMAKE_GENERATOR=Ninja\nCMAKE_C_COMPILER=%s\nCMAKE_CXX_COMPILER=%s\n' "$llvm/clang-cl.exe" "$llvm/clang-cl.exe" >> "$GITHUB_ENV"
-          printf 'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=%s\n' "$llvm/lld-link.exe" >> "$GITHUB_ENV"
-          printf 'CXXFLAGS_x86_64_pc_windows_msvc=-EHsc\n' >> "$GITHUB_ENV"
-      - name: Linux packages
-        if: runner.os == 'Linux'
-        run: |
+          key: hang
+      - run: printf 'GGML_NATIVE=OFF\nGGML_AVX=ON\nGGML_AVX2=ON\nGGML_FMA=ON\nGGML_F16C=ON\n' >> "$GITHUB_ENV"
+      - run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
             libasound2-dev libpulse-dev libpipewire-0.3-dev libclang-dev libxdo-dev libssl-dev xvfb \
-            libvulkan-dev glslc pulseaudio pulseaudio-utils python3-websockets \
-            openbox xdotool x11-utils xclip ffmpeg python3-gi gir1.2-gtk-3.0 libgbm-dev libegl-dev
-      - name: Vulkan SDK
-        if: runner.os == 'Windows'
-        uses: jakoch/install-vulkan-sdk-action@v1
-        with:
-          # Pinned: newer glslc (1.4.370) rejects whisper.cpp 1.8.3's RTE shader variants
-          # ("RoundingModeRTE execution mode must not be specified multiple times").
-          vulkan_version: 1.4.313.0
-          install_runtime: false
-          cache: true
-      - name: Generate the app icon
-        working-directory: desktop
+            pulseaudio pulseaudio-utils python3-websockets gdb
+      - working-directory: desktop
         run: node prepare.mjs
-      - name: Test
-        run: cargo test --workspace
-      - name: Build the Whisper worker
-        run: cargo build --release -p toolbox-speech --features ${{ matrix.worker }} --bin toolbox-whisper --example transcribe
-      - name: Whisper tiny model
-        uses: actions/cache@v4
-        with:
-          path: ~/whisper-models
-          key: whisper-tiny-${{ env.WHISPER_TINY_SHA256 }}
-      - name: Base model and NPU encoder (Linux)
-        if: runner.os == 'Linux'
-        uses: actions/cache@v4
-        with:
-          path: ~/openvino-models
-          key: openvino-base-661454e
-      - name: Transcribe a practice call
-        run: |
+      - run: cargo build -p haakony-toolbox && cargo build -p toolbox-speech --features whisper --bin toolbox-whisper
+      - run: |
           mkdir -p ~/whisper-models
-          model=~/whisper-models/ggml-tiny.bin
-          [ -f "$model" ] || curl -fsSL -o "$model" "$WHISPER_TINY_URL"
-          if command -v sha256sum >/dev/null; then sum=$(sha256sum "$model"); else sum=$(shasum -a 256 "$model"); fi
-          [ "${sum%% *}" = "$WHISPER_TINY_SHA256" ] || { echo "model hash mismatch"; exit 1; }
-          ./target/release/examples/transcribe ./target/release/toolbox-whisper "$model" \
-            ../desktop/app/samples/wattn/audio/01-regning.wav no cpu | tee transcript.txt
-          grep -qi "velkommen" transcript.txt
-      - name: NPU worker on OpenVINO's CPU plugin (Linux)
-        if: runner.os == 'Linux'
-        # No NPU on CI: the same OpenVINO encoder path runs on the CPU plugin instead.
+          curl -fsSL -o ~/whisper-models/ggml-tiny.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.bin
+      - name: Three calls
         run: |
-          ov=$(tools/openvino.sh)/openvino
-          TOOLBOX_OPENVINO=$ov CMAKE_PREFIX_PATH=$ov WHISPER_OPENVINO=ON \
-            cargo build --release -p toolbox-speech --features openvino --bin toolbox-whisper --target-dir target/npu
-          cp "$ov"/libs/{libopenvino.so.2651,libopenvino_c.so.2651,libopenvino_intel_cpu_plugin.so,libopenvino_intel_npu_plugin.so,libopenvino_ir_frontend.so.2651,libtbb.so.12} target/npu/release/
-          target/npu/release/toolbox-whisper --list
-          mkdir -p ~/openvino-models && cd ~/openvino-models
-          get() { [ -f "$1" ] || curl -fsSL -o "$1" "$2"; }
-          get ggml-base.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin
-          encoders=https://huggingface.co/twdragon/whisper.cpp-openvino/resolve/661454e2c8545bdffca61b4c99caf76da4480229/base
-          get ggml-base-encoder-openvino.xml $encoders/ggml-base-encoder-openvino.xml
-          get ggml-base-encoder-openvino.bin $encoders/ggml-base-encoder-openvino.bin
-          sha256sum --check - <<'SUMS'
-          60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe  ggml-base.bin
-          832617d9985a27ed2394fe087ade33068d5b78fa29e61ea60522497a4ff6bcde  ggml-base-encoder-openvino.bin
-          SUMS
-          [ "$(git hash-object ggml-base-encoder-openvino.xml)" = c2e2982dfc2c37eebce58397dbdfcb07c139a824 ]
-          cd "$GITHUB_WORKSPACE/rust"
-          TOOLBOX_ENCODER=~/openvino-models/ggml-base-encoder-openvino.xml ./target/release/examples/transcribe \
-            target/npu/release/toolbox-whisper ~/openvino-models/ggml-base.bin ../desktop/app/samples/wattn/audio/01-regning.wav no CPU | tee npu.txt
-          grep -qi "velkommen" npu.txt
-      - name: Build the GPU worker (${{ matrix.gpu }})
-        # A short folder on Windows: the Vulkan shader tool's build paths pass 260 characters.
-        run: cargo build --release -p toolbox-speech --features ${{ matrix.gpu }} --bin toolbox-whisper --target-dir ${{ runner.os == 'Windows' && 'C:/g' || 'target/gpu' }}
-      - name: Build the app
-        run: cargo build -p haakony-toolbox && cargo build -p toolbox-speech --features ${{ matrix.worker }} --bin toolbox-whisper
-      - name: Smoke test (Linux)
-        if: runner.os == 'Linux'
-        run: timeout 180 xvfb-run -a dbus-run-session -- ./target/debug/haakony-toolbox --smoke-test
-      - name: Live call test (Linux)
-        if: runner.os == 'Linux'
-        run: tools/call-test.sh ~/whisper-models/ggml-tiny.bin
-      - name: Sample call from its button (Linux)
-        if: runner.os == 'Linux'
-        run: tools/sample-test.sh ~/whisper-models/ggml-tiny.bin
-      - name: Demo conversation started from HelpDesk (Linux)
-        if: runner.os == 'Linux'
-        # With the ONNX Runtime that tools/package.sh ships.
-        run: |
-          curl -fsSL https://registry.npmjs.org/onnxruntime-node/-/onnxruntime-node-1.21.1.tgz | tar xz -C /tmp package/bin/napi-v3/linux/x64
-          TOOLBOX_ORT_LIB=/tmp/package/bin/napi-v3/linux/x64/libonnxruntime.so.1 tools/demo-test.sh ~/whisper-models/ggml-tiny.bin
-      - name: Live call transcribed by HelpDesk, then locally (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          cargo build -p helpdesk-speech --example fake-speech
-          tools/call-test.sh ~/whisper-models/ggml-tiny.bin 72 external
-      - name: Quick picker and paste (Linux)
-        if: runner.os == 'Linux'
-        run: PYTHON=/usr/bin/python3 tools/picker-test.sh
-      - name: Wayland clipboard portal (Linux)
-        if: runner.os == 'Linux'
-        run: PYTHON=/usr/bin/python3 tools/portal-test.sh
-      - name: Worker device list
-        if: runner.os != 'Linux'
-        # The macOS smoke test has stopped at the device list: show what the worker does alone.
-        run: perl -e 'alarm 30; exec @ARGV' ./target/debug/toolbox-whisper --list; echo "exit $?"
-      - name: Smoke test
-        if: runner.os != 'Linux'
-        run: TOOLBOX_TRACE=1 perl -e 'alarm 180; exec @ARGV' ./target/debug/haakony-toolbox --smoke-test
-
-  speaker-model:
-    name: Speaker model and speech detector
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-      - name: Install onnxruntime-node
-        working-directory: desktop
-        env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
-        run: npm ci
-      - name: Speaker model
-        uses: actions/cache@v4
-        with:
-          path: ~/speaker-model
-          key: campplus-1068e4ac3a76bb9c
-      - name: Compare with onnxruntime-node
-        run: |
-          mkdir -p ~/speaker-model
-          model=~/speaker-model/campplus.onnx
-          [ -f "$model" ] || curl -fsSL -o "$model" \
-            "https://huggingface.co/Wespeaker/wespeaker-voxceleb-campplus-LM/resolve/c5e01c6fcffcce160861e7e79782828320192b5c/voxceleb_CAM%2B%2B_LM.onnx"
-          node rust/tools/speaker-golden.cjs "$model" /tmp/speaker-golden.json
-          library=$(find desktop/node_modules/onnxruntime-node/bin -name 'libonnxruntime.so*' -path '*linux/x64*' | sort | tail -1)
-          echo "ONNX Runtime: $library"
-          cd rust
-          TOOLBOX_ORT_LIB="$PWD/../$library" TOOLBOX_SPEAKER_MODEL="$model" TOOLBOX_SPEAKER_GOLDEN=/tmp/speaker-golden.json \
-            cargo test -p toolbox-speakers --features onnx -- --nocapture
+          export TOOLBOX_TRACE=1
+          for n in 1 2 3; do
+            rm -rf /tmp/toolbox-test-* /tmp/tmp.*
+            (sleep 60; log=$(ls /tmp/tmp.*/app.log); grep -q LISTENING "$log" || {
+              echo "STACKS of run $n"; for p in $(pgrep -x haakony-toolbox); do sudo gdb -p $p -batch -ex 'set pagination off' -ex 'thread apply all bt 25' 2>/dev/null; done; } > /tmp/stacks-$n.txt) &
+            timeout 100 tools/call-test.sh ~/whisper-models/ggml-tiny.bin 3 > /tmp/run-$n.txt 2>&1 || true
+            wait
+            cp /tmp/tmp.*/app.log /tmp/app-$n.log
+            echo "RUN $n meeting: $(grep -c ^MEETING /tmp/app-$n.log) listening: $(grep -c ^LISTENING /tmp/app-$n.log)"
+            tail -8 /tmp/app-$n.log
+            cat /tmp/stacks-$n.txt
+            pkill -f haakony-toolbox || true; pkill Xvfb || true; pkill -f fake-helpdesk || true; pkill -f 'http.server 8798' || true; sleep 2
+          done
