@@ -11,3 +11,8 @@ publish = false
 [profile.release]
 # Smaller installers; panics still name the place.
 strip = "debuginfo"
+
+# It clears a megabyte before every read of the sound. Unoptimized that takes longer than the sound
+# lasts on a slow machine, and then closing a microphone waits forever.
+[profile.dev.package.pulseaudio]
+opt-level = 3
