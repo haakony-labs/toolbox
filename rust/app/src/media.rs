@@ -1,11 +1,15 @@
 //! The toolbox:// protocol that serves library files to the screens (images, recordings, call
 //! audio), as the protocol handler in main.cjs does. Only library names resolve; transcripts
 //! and files still being written are refused. Byte ranges are served so audio can seek.
+//!
+//! Linux plays sound and video over HTTP instead (`player`).
 
+use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 
 use tauri::http::{Request, Response, StatusCode, header};
 
+use crate::library::Library;
 use crate::toolbox::Toolbox;
 
 fn content_type(name: &str) -> &'static str {
@@ -66,14 +70,17 @@ fn range(value: &str, size: u64) -> Option<(u64, u64)> {
     (start <= end && end < size).then_some((start, end))
 }
 
+/// A library file the screens may show or play.
+fn open(library: &Library, name: &str) -> Option<File> {
+    if name.ends_with(".txt") || library.active(name) {
+        return None;
+    }
+    File::open(library.resolve(name).ok()?).ok()
+}
+
 pub fn serve(toolbox: &Toolbox, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let Some(name) = name_of(request) else { return status(StatusCode::NOT_FOUND) };
-    let library = toolbox.library();
-    if name.ends_with(".txt") || library.active(&name) {
-        return status(StatusCode::NOT_FOUND);
-    }
-    let Ok(path) = library.resolve(&name) else { return status(StatusCode::NOT_FOUND) };
-    let Ok(mut file) = std::fs::File::open(&path) else { return status(StatusCode::NOT_FOUND) };
+    let Some(mut file) = open(&toolbox.library(), &name) else { return status(StatusCode::NOT_FOUND) };
     let size = file.metadata().map(|m| m.len()).unwrap_or(0);
     let builder = Response::builder().header(header::CONTENT_TYPE, content_type(&name)).header(header::ACCEPT_RANGES, "bytes");
     let wanted = request.headers().get(header::RANGE).and_then(|v| v.to_str().ok());
@@ -100,6 +107,131 @@ pub fn serve(toolbox: &Toolbox, request: &Request<Vec<u8>>) -> Response<Vec<u8>>
                 return status(StatusCode::INTERNAL_SERVER_ERROR);
             }
             builder.status(StatusCode::OK).body(body).expect("response")
+        }
+    }
+}
+
+/// WebKitGTK hands sound and video to GStreamer, which loads them only from http, file and blob
+/// addresses (webkit.org/b/146351): from toolbox:// nothing ever played. So on Linux they come from
+/// a small HTTP server that only this computer reaches, at an address with a secret of its own for
+/// each start. Files are read as they are played, however long they are.
+#[cfg(target_os = "linux")]
+pub mod player {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::{Ipv4Addr, TcpListener, TcpStream};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use super::*;
+
+    /// Starts the server and gives the address that library names are added to.
+    pub fn start(library: impl Fn() -> Option<Arc<Library>> + Send + Sync + 'static) -> std::io::Result<String> {
+        let mut secret = [0u8; 16];
+        File::open("/dev/urandom")?.read_exact(&mut secret)?;
+        let secret: String = secret.iter().map(|b| format!("{b:02x}")).collect();
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let base = format!("http://127.0.0.1:{}/{secret}/", listener.local_addr()?.port());
+        let library = Arc::new(library);
+        std::thread::Builder::new().name("player".into()).spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let (library, secret) = (library.clone(), secret.clone());
+                let _ = std::thread::Builder::new().name("player".into()).spawn(move || {
+                    // An error here is the player that closed the connection, as it does to seek.
+                    let _ = answer(stream, &secret, || library());
+                });
+            }
+        })?;
+        Ok(base)
+    }
+
+    /// One request, and then the connection is closed.
+    fn answer(mut stream: TcpStream, secret: &str, library: impl Fn() -> Option<Arc<Library>>) -> std::io::Result<()> {
+        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+        let mut head = BufReader::new((&stream).take(16 * 1024)).lines();
+        let first = head.next().transpose()?.unwrap_or_default();
+        let mut wanted = None;
+        for line in head {
+            let line = line?;
+            if line.is_empty() {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':')
+                && name.eq_ignore_ascii_case("range")
+            {
+                wanted = Some(value.trim().to_string());
+            }
+        }
+        let mut words = first.split(' ');
+        let (method, path) = (words.next().unwrap_or_default(), words.next().unwrap_or_default());
+        let name = path.split('?').next().and_then(|p| p.strip_prefix('/')?.strip_prefix(secret)?.strip_prefix('/')).and_then(percent_decode);
+        let refuse = |mut stream: TcpStream, status: &str, more: &str| {
+            write!(stream, "HTTP/1.1 {status}\r\n{more}Content-Length: 0\r\nConnection: close\r\n\r\n")
+        };
+        if !matches!(method, "GET" | "HEAD") {
+            return refuse(stream, "405 Method Not Allowed", "");
+        }
+        let Some((name, mut file)) = name.and_then(|name| open(&*library()?, &name).map(|file| (name, file))) else {
+            return refuse(stream, "404 Not Found", "");
+        };
+        let size = file.metadata()?.len();
+        let (status, start, length, more) = match wanted.map(|v| range(&v, size)) {
+            Some(Some((start, end))) => ("206 Partial Content", start, end - start + 1, format!("Content-Range: bytes {start}-{end}/{size}\r\n")),
+            Some(None) => return refuse(stream, "416 Range Not Satisfiable", &format!("Content-Range: bytes */{size}\r\n")),
+            None => ("200 OK", 0, size, String::new()),
+        };
+        write!(
+            stream,
+            "HTTP/1.1 {status}\r\nContent-Type: {}\r\nContent-Length: {length}\r\n{more}Accept-Ranges: bytes\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+            content_type(&name)
+        )?;
+        if method == "GET" {
+            file.seek(SeekFrom::Start(start))?;
+            std::io::copy(&mut file.take(length), &mut stream)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn ask(base: &str, path: &str, more: &str) -> (String, Vec<u8>) {
+            let address = base.strip_prefix("http://").unwrap().split('/').next().unwrap();
+            let mut stream = TcpStream::connect(address).unwrap();
+            write!(stream, "GET {path} HTTP/1.1\r\nHost: {address}\r\n{more}\r\n").unwrap();
+            let mut all = Vec::new();
+            stream.read_to_end(&mut all).unwrap();
+            let end = all.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+            (String::from_utf8(all[..end].to_vec()).unwrap(), all[end + 4..].to_vec())
+        }
+
+        #[test]
+        fn sound_is_played_only_with_the_secret() {
+            let dir = tempfile::tempdir().unwrap();
+            let library = Arc::new(Library::new(dir.path().to_path_buf(), serde_json::json!({})));
+            library.begin_recording().unwrap();
+            let name = library.recording_name().unwrap();
+            library.append_recording(b"0123456789").unwrap();
+            let base = start({
+                let library = library.clone();
+                move || Some(library.clone())
+            })
+            .unwrap();
+            let secret = base.trim_end_matches('/').rsplit('/').next().unwrap();
+            let url = |secret: &str, name: &str| format!("/{secret}/{}?17", name.replace(' ', "%20"));
+            // Not while it is being written.
+            assert!(ask(&base, &url(secret, &name), "").0.starts_with("HTTP/1.1 404"));
+            library.end_recording().unwrap();
+            let (head, body) = ask(&base, &url(secret, &name), "");
+            assert!(head.starts_with("HTTP/1.1 200") && head.contains("Content-Type: video/webm"), "{head}");
+            assert_eq!(body, b"0123456789");
+            let (head, body) = ask(&base, &url(secret, &name), "range: bytes=4-6\r\n");
+            assert!(head.starts_with("HTTP/1.1 206") && head.contains("Content-Range: bytes 4-6/10"), "{head}");
+            assert_eq!(body, b"456");
+            assert!(ask(&base, &url(secret, &name), "Range: bytes=10-\r\n").0.starts_with("HTTP/1.1 416"));
+            assert!(ask(&base, &url("0123", &name), "").0.starts_with("HTTP/1.1 404"));
+            assert!(ask(&base, &url("", &name), "").0.starts_with("HTTP/1.1 404"));
+            assert!(ask(&base, &url(secret, "..%2F..%2Fetc%2Fpasswd"), "").0.starts_with("HTTP/1.1 404"));
         }
     }
 }

@@ -1,7 +1,9 @@
 'use strict'
 let items = [], request = 0
 // With the time it was changed, so a picture that is saved again is not shown as it was before.
-const mediaUrl = name => (api.mediaBase || 'toolbox://media/') + encodeURIComponent(name) + '?' + Math.round(items.find(i => i.name === name)?.modified || 0)
+// Linux plays sound and video from an address of its own.
+const mediaUrl = name => ((audioFile(name) || videoFile(name)) && data?.player || api.mediaBase || 'toolbox://media/') +
+  encodeURIComponent(name) + '?' + Math.round(items.find(i => i.name === name)?.modified || 0)
 // Call audio: webm from the Electron build, WAV from the Rust build.
 const audioFile = name => /\.(weba|wav)$/.test(name)
 const videoFile = name => /\.(webm|mp4)$/.test(name)
@@ -44,9 +46,20 @@ function player(name, preview) {
     node.alt = name
     node.loading = 'lazy'
   }
-  node.src = mediaUrl(name)
+  if (videoFile(name) && !preview) {
+    node.dataset.name = name
+    inView.observe(node)
+  } else node.src = mediaUrl(name)
   return node
 }
+// Images wait to load until they are near the window by themselves, videos don't.
+const inView = new IntersectionObserver(entries => {
+  for (const { target, isIntersecting } of entries) {
+    if (!isIntersecting) continue
+    inView.unobserve(target)
+    target.src = mediaUrl(target.dataset.name)
+  }
+}, { rootMargin: '400px' })
 
 $('closePreview').onclick = () => $('previewDialog').close()
 $('previewDialog').onclose = () => $('preview').replaceChildren()
@@ -54,6 +67,7 @@ $('kind').onchange = renderMedia
 function renderMedia() {
   const list = $('media')
   const filter = $('kind').value
+  inView.disconnect()
   list.replaceChildren()
   for (const { name, size } of items) {
     if (name.endsWith('.txt') || audioFile(name) || (filter === 'video' ? !videoFile(name) : !name.endsWith(filter))) continue

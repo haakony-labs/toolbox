@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use helpdesk_link::{LinkHandle, Status};
 use serde_json::{Map, Value, json};
@@ -30,6 +30,8 @@ pub struct Toolbox {
     pub tree: Mutex<Folder>,
     /// What `read_own` set aside at start: { "settings": name, "snippets": name }.
     pub damaged: Map<String, Value>,
+    /// Where Linux plays sound and video from (media.rs), not set elsewhere.
+    pub player: OnceLock<String>,
     pub secrets: Secrets,
     pub link: LinkHandle,
     pub link_status: Mutex<Status>,
@@ -316,6 +318,7 @@ impl Toolbox {
             "defaults": keys(self.wayland),
             "version": VERSION,
             "damaged": self.damaged,
+            "player": self.player.get(),
             "models": crate::models::MODELS.iter().map(|(id, size, _)| {
                 let file = self.paths.models.join(format!("ggml-{id}.bin"));
                 // Bytes of NPU files this model still needs, 0 when it has them or none exist.

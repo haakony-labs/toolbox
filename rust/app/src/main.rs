@@ -315,6 +315,7 @@ fn main() {
                 settings: Mutex::new(settings),
                 tree: Mutex::new(tree),
                 damaged,
+                player: Default::default(),
                 secrets,
                 link,
                 link_status: Mutex::new(Default::default()),
@@ -341,6 +342,14 @@ fn main() {
                 switcher: Default::default(),
                 portal: Default::default(),
             });
+            #[cfg(target_os = "linux")]
+            {
+                let source = Arc::downgrade(&toolbox);
+                match media::player::start(move || source.upgrade().map(|toolbox| toolbox.library())) {
+                    Ok(base) => drop(toolbox.player.set(base)),
+                    Err(error) => applog::write(&format!("sound and video can't be played: {error}")),
+                }
+            }
             app.manage(toolbox.clone());
             app.manage(snip::Snip::default());
             app.manage(editors::Editors::default());
