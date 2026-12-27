@@ -175,6 +175,14 @@ async function leaveSnippet() {
   if (snippetText() === snippetBefore || await confirm('Discard what you typed in this snippet?')) $('snippetDialog').close()
 }
 
+// Toolbox neither quits nor restarts for an update while something half written is open here.
+let folderBefore = '', typing = false
+function tellTyping() {
+  const now = ($('snippetDialog').open && snippetText() !== snippetBefore) || ($('folderDialog').open && $('folderPath').value !== folderBefore)
+  if (now !== typing) api.typing?.(typing = now)
+}
+for (const id of ['snippetDialog', 'folderDialog']) for (const event of ['input', 'close']) $(id).addEventListener(event, tellTyping)
+
 async function submit(value) {
   data = await api.edit(editing, value)
   $('folders').value = ''
@@ -194,6 +202,7 @@ const stopFirst = () => notify('Stop ' + (underWay[activity] || 'what is running
 function action(name) {
   if (name === 'leave') return askToLeave()
   if (name === 'busy') return stopFirst()
+  if (name === 'typing') return notify('Save or cancel what you are writing first.')
   if (document.querySelector('dialog[open]')) return notify('Close the open dialog first.')
   if (name === 'clipboard' || name === 'settings') return tab(name)
   tab(name === 'transcribe' ? 'transcripts' : 'captures')
@@ -267,6 +276,7 @@ api.changedEvent(() => { if (data) refreshHistory() })
 api.actionEvent(name => window.ready.then(() => action(name)))
 window.ready = new Promise(resolve => window.addEventListener('DOMContentLoaded', resolve)).then(() => api.state()).then(async state => {
   data = state
+  showDamaged()
   checkTools()
   renderSettings()
   renderFolders()
@@ -274,12 +284,24 @@ window.ready = new Promise(resolve => window.addEventListener('DOMContentLoaded'
   await refreshHistory()
 })
 
+// Settings or snippets that could not be read at the start. The file is kept, so nothing is lost yet.
+function showDamaged() {
+  const { settings, snippets } = data.damaged || {}, kept = [settings, snippets].filter(Boolean)
+  if (!kept.length) return
+  $('damaged').firstElementChild.textContent = (settings && snippets ? 'Your settings and snippets' : settings ? 'Your settings' : 'Your snippets') +
+    ' could not be read, so Toolbox starts with the standard ones. What was there is kept as ' + kept.map(name => '“' + name + '”').join(' and ') + '.'
+  $('damaged').hidden = false
+}
+$('showDamaged').onclick = () => api.folder('config')
+$('hideDamaged').onclick = () => { $('damaged').hidden = true }
+
 let currentFolder
 function showFolder(folder) {
   currentFolder = folder
   $('folderTitle').textContent = folder ? 'Edit folder' : 'New folder'
   $('folderPath').value = folder?.group || ($('folders').value ? $('folders').value + ' / ' : '')
   $('deleteFolder').hidden = !folder
+  folderBefore = $('folderPath').value
   $('folderDialog').showModal()
   $('folderPath').focus()
 }

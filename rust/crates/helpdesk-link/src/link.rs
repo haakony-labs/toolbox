@@ -19,6 +19,14 @@ pub const BACKOFF: [u64; 5] = [1000, 2000, 5000, 10000, 30000];
 pub const CAP: usize = 5000;
 /// At most one draft per channel in this many milliseconds.
 pub const DRAFT_GAP: u64 = 1000;
+/// A network that goes away (Wi-Fi off, the PC asleep, a VPN down) closes nothing: the socket stays
+/// open and takes what is sent, for a quarter of an hour. So HelpDesk is asked to answer this often...
+pub const PING_EVERY: u64 = 10_000;
+/// ...and with nothing heard from it for this long, the connection counts as lost.
+pub const SILENCE: u64 = 25_000;
+/// How long HelpDesk may take to answer hello. It can be reading the call back from its database,
+/// and takes no ping before hello is done.
+pub const WELCOME_WITHIN: u64 = 45_000;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Config {
@@ -75,6 +83,8 @@ pub enum Effect {
     Open { conn: u64, url: String },
     /// Send a text frame on the open socket.
     Send { conn: u64, text: String },
+    /// Ask the server for a sign of life; report any frame it sends with `heard`.
+    Ping { conn: u64 },
     /// Close the socket without reporting it.
     Close { conn: u64 },
     /// The status changed.
@@ -167,6 +177,10 @@ pub struct Link {
     revision: u64,
     attempt: usize,
     retry_at: Option<u64>,
+    /// While the socket is open: when to ping next (before welcome, when to give up), and when
+    /// HelpDesk was last heard from.
+    ping_at: Option<u64>,
+    heard_at: u64,
     error: String,
     warning: String,
     auth_failed: bool,
@@ -208,6 +222,8 @@ impl Link {
             revision: 0,
             attempt: 0,
             retry_at: None,
+            ping_at: None,
+            heard_at: 0,
             error: String::new(),
             warning: String::new(),
             auth_failed: false,
@@ -251,7 +267,7 @@ impl Link {
 
     /// The earliest time [`Link::tick`] has work to do.
     pub fn next_deadline(&self) -> Option<u64> {
-        self.drafts.values().filter_map(|slot| slot.due).chain(self.retry_at).min()
+        self.drafts.values().filter_map(|slot| slot.due).chain(self.retry_at).chain(self.ping_at).min()
     }
 
     fn changed(&mut self) {
@@ -293,6 +309,7 @@ impl Link {
 
     fn disconnect(&mut self) {
         self.retry_at = None;
+        self.ping_at = None;
         if let Some(socket) = self.socket.take() {
             self.effects.push(Effect::Close { conn: socket.conn() });
         }
@@ -372,11 +389,12 @@ impl Link {
     }
 
     /// The socket for `conn` is open: say hello, resuming after the last ack.
-    pub fn opened(&mut self, conn: u64) {
+    pub fn opened(&mut self, conn: u64, now: u64) {
         if self.socket != Some(Socket::Opening(conn)) {
             return;
         }
         self.socket = Some(Socket::Open(conn));
+        self.ping_at = Some(now + WELCOME_WITHIN);
         let hello = Outgoing::Hello {
             agent: self.config.agent.clone(),
             client: format!("toolbox/{}", self.version),
@@ -392,6 +410,7 @@ impl Link {
             return;
         }
         self.socket = None;
+        self.ping_at = None;
         if !self.config.enabled {
             return;
         }
@@ -400,9 +419,16 @@ impl Link {
         self.schedule(now);
     }
 
+    /// Any frame came in on the socket for `conn`, such as the answer to a ping.
+    pub fn heard(&mut self, conn: u64, now: u64) {
+        if self.socket == Some(Socket::Open(conn)) {
+            self.heard_at = now;
+        }
+    }
+
     /// A text frame from the container.
     pub fn received(&mut self, conn: u64, raw: &str, now: u64) {
-        let _ = now;
+        self.heard(conn, now);
         if self.socket != Some(Socket::Open(conn)) {
             return;
         }
@@ -416,6 +442,7 @@ impl Link {
                 }
                 self.speech = message.get("speech").and_then(|offer| SpeechOffer::deserialize(offer).ok());
                 self.state = State::Connected;
+                self.ping_at = Some(now + PING_EVERY);
                 self.attempt = 0;
                 self.error.clear();
                 let queued: Vec<Outgoing> =
@@ -483,6 +510,19 @@ impl Link {
         if self.retry_at.is_some_and(|at| at <= now) {
             self.retry_at = None;
             self.connect();
+        }
+        if self.ping_at.is_some_and(|at| at <= now)
+            && let Some(Socket::Open(conn)) = self.socket
+        {
+            if self.state != State::Connected || now.saturating_sub(self.heard_at) >= SILENCE {
+                // What was not acknowledged goes out again on the next connection.
+                self.effects.push(Effect::Close { conn });
+                self.closed(conn, now);
+            } else {
+                self.effects.push(Effect::Ping { conn });
+                // The last one before the silence is long enough comes in time to notice it.
+                self.ping_at = Some((now + PING_EVERY).min((self.heard_at + SILENCE).max(now + 1)));
+            }
         }
         let due: Vec<Channel> =
             self.drafts.iter().filter(|(_, slot)| slot.due.is_some_and(|at| at <= now)).map(|(c, _)| *c).collect();

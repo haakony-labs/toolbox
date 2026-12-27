@@ -1,7 +1,7 @@
 //! Quitting, or restarting for an update. Transcripts that were never saved exist only in the main
 //! window, so it says how many there are and asks about them before Toolbox goes.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Manager};
@@ -12,6 +12,8 @@ use crate::toolbox::Toolbox;
 #[derive(Default)]
 pub struct Leave {
     unsaved: AtomicUsize,
+    /// A snippet or folder is being written in the main window.
+    typing: AtomicBool,
     /// Whoever waits for the answer to the question on the screen.
     asking: Mutex<Option<oneshot::Sender<bool>>>,
 }
@@ -19,6 +21,14 @@ pub struct Leave {
 impl Leave {
     pub fn set_unsaved(&self, count: usize) {
         self.unsaved.store(count, Ordering::SeqCst);
+    }
+
+    pub fn set_typing(&self, on: bool) {
+        self.typing.store(on, Ordering::SeqCst);
+    }
+
+    pub fn typing(&self) -> bool {
+        self.typing.load(Ordering::SeqCst)
     }
 
     /// The main window's answer: go, or stay open.
@@ -56,9 +66,10 @@ pub async fn agreed(app: &AppHandle) -> bool {
 
 /// Quits Toolbox, from its menu, the tray or by closing the window.
 pub fn quit(app: &AppHandle) {
-    if busy(app) {
+    let typing = app.state::<Leave>().typing();
+    if busy(app) || typing {
         if let Some(window) = app.get_webview_window("main") {
-            crate::show(&window, Some("busy"));
+            crate::show(&window, Some(if typing { "typing" } else { "busy" }));
         }
         return;
     }

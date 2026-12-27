@@ -20,7 +20,8 @@ const unsavedCall = call => {
 }
 async function saveCall(call) {
   const text = call === shownCall ? $('text').value : call.text
-  await api.saveText(text)
+  // Saved again, it stays the one file.
+  call.file = await api.saveText(text, call.file)
   if (call === shownCall) {
     practiceExportable = false
     savedTranscript = text

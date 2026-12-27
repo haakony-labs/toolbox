@@ -13,6 +13,10 @@ struct Entry {
     png: Vec<u8>,
     /// The page has drawn its picture, so it can answer a request to close.
     ready: bool,
+    /// The picture was opened from the library, where it stays as it is.
+    library: bool,
+    /// The file this window saved, which saving again replaces.
+    saved: Option<String>,
 }
 
 #[derive(Default)]
@@ -41,7 +45,8 @@ fn fit(picture: (f64, f64), screen: (f64, f64)) -> (f64, f64) {
 
 /// Opens a PNG in a new editor window. `screen` is the screen it was taken on, as snip.rs counts
 /// them; without it the window goes where the pointer or Toolbox is.
-pub fn open(app: &AppHandle, png: Vec<u8>, screen: Option<usize>) -> Result<(), String> {
+/// `library` is for a picture that is saved there already.
+pub fn open(app: &AppHandle, png: Vec<u8>, screen: Option<usize>, library: bool) -> Result<(), String> {
     let (width, height) = image::ImageReader::new(std::io::Cursor::new(&png))
         .with_guessed_format()
         .map_err(|e| e.to_string())?
@@ -60,7 +65,7 @@ pub fn open(app: &AppHandle, png: Vec<u8>, screen: Option<usize>) -> Result<(), 
     });
     let (w, h) = fit((f64::from(width) / scale, f64::from(height) / scale), room);
     let label = format!("editor-{}", editors.next.fetch_add(1, Ordering::SeqCst) + 1);
-    editors.open.lock().unwrap().insert(label.clone(), Entry { png, ready: false });
+    editors.open.lock().unwrap().insert(label.clone(), Entry { png, ready: false, library, saved: None });
     let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("editor.html".into()))
         .title("Screenshot - Haakony Toolbox")
         .inner_size(w, h)
@@ -88,6 +93,17 @@ pub fn ready(app: &AppHandle, label: &str) {
     if let Some(window) = app.get_webview_window(label) {
         let _ = window.show();
         let _ = window.set_focus();
+    }
+}
+
+/// The file an editor window saved its picture in, if it has.
+pub fn saved(app: &AppHandle, label: &str) -> Option<String> {
+    app.state::<Editors>().open.lock().unwrap().get(label)?.saved.clone()
+}
+
+pub fn set_saved(app: &AppHandle, label: &str, name: &str) {
+    if let Some(entry) = app.state::<Editors>().open.lock().unwrap().get_mut(label) {
+        entry.saved = Some(name.to_string());
     }
 }
 
@@ -145,8 +161,9 @@ pub fn quit(app: &AppHandle) {
 }
 
 /// What an editor page needs of the app's state.
-pub fn state(toolbox: &crate::toolbox::Toolbox) -> Value {
-    json!({ "settings": { "autoSave": toolbox.setting("autoSave").as_bool().unwrap_or(false) } })
+pub fn state(app: &AppHandle, toolbox: &crate::toolbox::Toolbox, label: &str) -> Value {
+    let library = app.state::<Editors>().open.lock().unwrap().get(label).is_some_and(|e| e.library);
+    json!({ "settings": { "autoSave": toolbox.setting("autoSave").as_bool().unwrap_or(false) }, "library": library })
 }
 
 #[cfg(test)]

@@ -13,7 +13,7 @@ pub use helpdesk_protocol::{DemoRefusal, SpeechOffer};
 pub use address::{check_url, private_host};
 pub use driver::{Event, LinkHandle, test_connection};
 pub use pair::{Code, Found, Pairing, Target, base_of, link_url, parse_target};
-pub use link::{BACKOFF, CAP, CallStart, Config, DRAFT_GAP, Effect, FinalLine, Link, State, Status};
+pub use link::{BACKOFF, CAP, CallStart, Config, DRAFT_GAP, Effect, FinalLine, Link, PING_EVERY, SILENCE, State, Status, WELCOME_WITHIN};
 
 /// Picks rustls's crypto provider once, before the first TLS connection (wss:// or https://).
 pub fn tls() {

@@ -44,7 +44,9 @@ use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
-use crate::toolbox::{Paths, Toolbox, read_json};
+#[cfg(windows)]
+use crate::toolbox::read_json;
+use crate::toolbox::{Paths, Toolbox, read_own};
 
 pub const SHIM: &str = include_str!("shim.js");
 const SMOKE_TEST: &str = include_str!("smoke.js");
@@ -159,7 +161,8 @@ fn main() {
         applog::init(&data.join("logs"));
     }
     let config = data.join("settings.json");
-    let saved = read_json(&config).unwrap_or(json!({}));
+    let (saved, lost_settings) = read_own(&config);
+    let saved = saved.unwrap_or(json!({}));
     let mut settings = toolbox::load_settings(&saved, wayland, compute::max_threads());
     if call_test {
         // The test profile is empty: take the model (or download it), and save the transcript and call audio.
@@ -177,7 +180,9 @@ fn main() {
         .or_else(|| dirs::home_dir().map(|h| h.join("Documents")))
         .unwrap_or_else(std::env::temp_dir);
     let snippets_file = data.join("snippets.json");
-    let tree = read_json(&snippets_file).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_else(snippets::examples);
+    let (tree, lost_snippets) = read_own(&snippets_file);
+    let tree = tree.unwrap_or_else(snippets::examples);
+    let damaged = [("settings", lost_settings), ("snippets", lost_snippets)].into_iter().filter_map(|(what, name)| Some((what.to_string(), json!(name?)))).collect();
     let root = folder.unwrap_or_else(|| documents.join("Haakony Toolbox"));
     let paths_setting = settings.get("paths").cloned().unwrap_or_default();
     let paths = Paths {
@@ -217,7 +222,7 @@ fn main() {
                 })
                 .build(),
         )
-        .invoke_handler(tauri::generate_handler![ipc::ipc, ipc::ipc_bytes, snip::snip_call, smoke_result, test_report])
+        .invoke_handler(tauri::generate_handler![ipc::ipc, ipc::ipc_bytes, ipc::ipc_put, snip::snip_call, smoke_result, test_report])
         .register_asynchronous_uri_scheme_protocol("toolbox", |context, request, responder| {
             let app = context.app_handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
@@ -309,6 +314,7 @@ fn main() {
                 wayland,
                 settings: Mutex::new(settings),
                 tree: Mutex::new(tree),
+                damaged,
                 secrets,
                 link,
                 link_status: Mutex::new(Default::default()),

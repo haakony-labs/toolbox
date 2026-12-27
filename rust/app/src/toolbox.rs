@@ -28,6 +28,8 @@ pub struct Toolbox {
     pub wayland: bool,
     pub settings: Mutex<Map<String, Value>>,
     pub tree: Mutex<Folder>,
+    /// What `read_own` set aside at start: { "settings": name, "snippets": name }.
+    pub damaged: Map<String, Value>,
     pub secrets: Secrets,
     pub link: LinkHandle,
     pub link_status: Mutex<Status>,
@@ -67,8 +69,28 @@ pub struct Toolbox {
     pub recording: crate::recorder::Slot,
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn read_json(file: &Path) -> Option<Value> {
     serde_json::from_slice(&fs::read(file).ok()?).ok()
+}
+
+/// Reads one of the user's own files. One that is there but can't be read is set aside under
+/// another name: the next save would otherwise replace what was in it. The second value is that name.
+pub fn read_own<T: serde::de::DeserializeOwned>(file: &Path) -> (Option<T>, Option<String>) {
+    let error = match fs::read(file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (None, None),
+        Err(e) => e.to_string(),
+        // Notepad can put a byte order mark first. The log gets the place of the fault, never the text.
+        Ok(bytes) => match serde_json::from_slice(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes)) {
+            Ok(value) => return (Some(value), None),
+            Err(e) => format!("{:?} error at line {} column {}", e.classify(), e.line(), e.column()),
+        },
+    };
+    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+    let name = format!("{stem} damaged {}.json", crate::library::stamp());
+    crate::applog::write(&format!("could not read {}: {error}; kept as {name}", file.display()));
+    let _ = fs::rename(file, file.with_file_name(&name));
+    (None, Some(name))
 }
 
 /// Writes through a temporary file, readable only by the user, as writeJson in core.cjs does.
@@ -86,6 +108,8 @@ pub fn write_json(file: &Path, value: &impl serde::Serialize) -> Result<(), Stri
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let mut handle = options.open(&temporary).map_err(error)?;
         std::io::Write::write_all(&mut handle, text.as_bytes()).map_err(error)?;
+        // On the disk before it takes the old one's place, or losing power now leaves an empty file.
+        handle.sync_all().map_err(error)?;
     }
     fs::rename(&temporary, file).map_err(error)
 }
@@ -291,6 +315,7 @@ impl Toolbox {
             "helpdesk": hd,
             "defaults": keys(self.wayland),
             "version": VERSION,
+            "damaged": self.damaged,
             "models": crate::models::MODELS.iter().map(|(id, size, _)| {
                 let file = self.paths.models.join(format!("ggml-{id}.bin"));
                 // Bytes of NPU files this model still needs, 0 when it has them or none exist.
@@ -372,6 +397,26 @@ mod tests {
         let wayland = load_settings(&json!({ "paste": true }), true, 8);
         assert!(!wayland["keys"].as_object().unwrap().contains_key("nextWindow"));
         assert_eq!(wayland["paste"], false);
+    }
+
+    #[test]
+    fn a_damaged_file_is_set_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("snippets.json");
+        assert_eq!(read_own::<Value>(&file), (None, None));
+        write_json(&file, &json!({ "a": 1 })).unwrap();
+        assert_eq!(read_own(&file), (Some(json!({ "a": 1 })), None));
+        for text in ["", "{\"name\": \"My snip"] {
+            fs::write(&file, text).unwrap();
+            let (value, kept) = read_own::<Value>(&file);
+            assert!(value.is_none() && !file.exists());
+            assert_eq!(fs::read_to_string(dir.path().join(kept.unwrap())).unwrap(), text);
+        }
+        fs::write(&file, b"\xEF\xBB\xBF{}").unwrap();
+        assert_eq!(read_own(&file), (Some(json!({})), None));
+        // Readable JSON of another shape is no snippet tree either.
+        fs::write(&file, "[1]").unwrap();
+        assert!(read_own::<Folder>(&file).1.is_some());
     }
 
     #[test]

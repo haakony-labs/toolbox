@@ -19,6 +19,15 @@ type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 /// A server that hasn't answered by now counts as gone; the system's own limit is minutes.
 const CONNECT_WITHIN: Duration = Duration::from_secs(10);
 
+/// Sending only hands text to the system, so this long means that the network takes no more.
+const SEND_WITHIN: Duration = Duration::from_secs(5);
+const CLOSE_WITHIN: Duration = Duration::from_secs(1);
+
+/// Whether the frame could be handed over.
+async fn sent(ws: &mut Socket, message: Message) -> bool {
+    tokio::time::timeout(SEND_WITHIN, ws.send(message)).await.is_ok_and(|result| result.is_ok())
+}
+
 /// What the link reports to the app.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
@@ -139,7 +148,7 @@ async fn run(mut link: Link, mut commands: mpsc::UnboundedReceiver<Command>, eve
             result = async { (&mut opening.as_mut().unwrap().1).await }, if opening.is_some() => {
                 let (conn, _) = opening.take().unwrap();
                 match result {
-                    Ok(Ok(ws)) => { socket = Some((conn, ws)); link.opened(conn); }
+                    Ok(Ok(ws)) => { socket = Some((conn, ws)); link.opened(conn, now_ms()); }
                     _ => link.closed(conn, now_ms()),
                 }
             }
@@ -148,12 +157,14 @@ async fn run(mut link: Link, mut commands: mpsc::UnboundedReceiver<Command>, eve
                 match frame {
                     Some(Ok(Message::Text(text))) => link.received(conn, text.as_str(), now_ms()),
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => { socket = None; link.closed(conn, now_ms()); }
-                    Some(Ok(_)) => {}
+                    Some(Ok(_)) => link.heard(conn, now_ms()),
                 }
             }
             _ = async { sleep_until(deadline.unwrap()).await }, if deadline.is_some() => link.tick(now_ms()),
         }
-        for effect in link.take_effects() {
+        // Carrying one out can ask for more, such as the news that sending failed.
+        let mut effects = std::collections::VecDeque::from(link.take_effects());
+        while let Some(effect) = effects.pop_front() {
             match effect {
                 Effect::Open { conn, url } => {
                     if let Some((_, task)) = opening.take() {
@@ -170,7 +181,16 @@ async fn run(mut link: Link, mut commands: mpsc::UnboundedReceiver<Command>, eve
                 Effect::Send { conn, text } => {
                     if let Some((open, ws)) = socket.as_mut()
                         && *open == conn
-                        && ws.send(Message::text(text)).await.is_err()
+                        && !sent(ws, Message::text(text)).await
+                    {
+                        socket = None;
+                        link.closed(conn, now_ms());
+                    }
+                }
+                Effect::Ping { conn } => {
+                    if let Some((open, ws)) = socket.as_mut()
+                        && *open == conn
+                        && !sent(ws, Message::Ping(Default::default())).await
                     {
                         socket = None;
                         link.closed(conn, now_ms());
@@ -179,7 +199,7 @@ async fn run(mut link: Link, mut commands: mpsc::UnboundedReceiver<Command>, eve
                 Effect::Close { conn } => {
                     if let Some((open, mut ws)) = socket.take() {
                         if open == conn {
-                            let _ = ws.close(None).await;
+                            let _ = tokio::time::timeout(CLOSE_WITHIN, ws.close(None)).await;
                         } else {
                             socket = Some((open, ws));
                         }
@@ -192,10 +212,11 @@ async fn run(mut link: Link, mut commands: mpsc::UnboundedReceiver<Command>, eve
                 Effect::Glossary(terms) => events(Event::Glossary(terms)),
                 Effect::Demo(start) => events(Event::Demo(start)),
             }
+            effects.extend(link.take_effects());
         }
     }
     if let Some((_, mut ws)) = socket {
-        let _ = ws.close(None).await;
+        let _ = tokio::time::timeout(CLOSE_WITHIN, ws.close(None)).await;
     }
 }
 

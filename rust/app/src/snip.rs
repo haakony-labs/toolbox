@@ -314,7 +314,7 @@ pub async fn shot(app: &AppHandle, delay: bool, mut token: Option<String>) -> Re
         cropped.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).map(|_| out).map_err(|e| e.to_string())
     };
     let png = tauri::async_runtime::spawn_blocking(png).await.map_err(|e| e.to_string())??;
-    crate::editors::open(app, png, Some(index))
+    crate::editors::open(app, png, Some(index), false)
 }
 
 /// Chooses what to record. Returns `{ source, area, full, size }`, with the size of the picture

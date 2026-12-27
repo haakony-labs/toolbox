@@ -16,8 +16,12 @@ pub const CALLS: &[&str] = &[
 pub const NATIVE_CALLS: &[&str] = &[
     "audioDevices", "listenStart", "listenFlush", "listenRecord", "screenSources", "shot", "snip", "editCapture", "editorReady", "editorClose", "pauseShortcuts", "helpdeskRefresh", "helpdeskPairPage", "benchmark",
     "startRecording", "pauseRecording", "stopRecording", "speechRoute", "helpdeskDemo",
-    "unsaved", "leave", "checkUpdate",
+    "unsaved", "typing", "leave", "checkUpdate", "answerUpdate",
 ];
+
+/// Calls that send a picture, as bytes through `ipc_put`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub const PICTURE_CALLS: &[&str] = &["saveImage", "saveAs", "copyImage"];
 
 /// Calls answered with bytes through `ipc_bytes`.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -38,6 +42,10 @@ mod tests {
         let shim = include_str!("shim.js");
         for name in super::NATIVE_CALLS.iter().chain(super::BYTE_CALLS) {
             assert!(shim.contains(&format!("'{name}'")) || shim.contains(&format!("{name}:")), "{name} missing from shim.js");
+        }
+        let pictures = shim.split("const pictures = [").nth(1).and_then(|s| s.split(']').next()).unwrap_or_default();
+        for name in super::PICTURE_CALLS {
+            assert!(pictures.contains(&format!("'{name}'")), "{name} missing from the picture calls in shim.js");
         }
         for name in super::CALLS.iter().chain(super::EVENTS) {
             let quoted = format!("'{name}'");

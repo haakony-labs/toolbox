@@ -211,7 +211,9 @@ fn capture_file(toolbox: &Toolbox, name: &Value) -> Result<PathBuf, String> {
 async fn save_dialog(app: &AppHandle, parent: &str) -> Option<PathBuf> {
     use tauri_plugin_dialog::DialogExt;
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let mut dialog = app.dialog().file().set_file_name("Screenshot.png").add_filter("PNG", &["png"]).add_filter("JPEG", &["jpg", "jpeg"]);
+    // Named after the time, so the next one doesn't ask to replace this one.
+    let name = format!("Screenshot {}.png", chrono::Local::now().format("%Y-%m-%d %H.%M.%S"));
+    let mut dialog = app.dialog().file().set_file_name(name).add_filter("PNG", &["png"]).add_filter("JPEG", &["jpg", "jpeg"]);
     if let Some(window) = app.get_webview_window(parent) {
         dialog = dialog.set_parent(&window);
     }
@@ -219,6 +221,16 @@ async fn save_dialog(app: &AppHandle, parent: &str) -> Option<PathBuf> {
         let _ = tx.send(path.and_then(|p| p.into_path().ok()));
     });
     rx.await.ok().flatten()
+}
+
+/// Whether a picture saved under this name is a JPEG, or None for a name that says neither: it
+/// then gets ".png", so other programs open it.
+fn picture_kind(path: &Path) -> Option<bool> {
+    match path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase().as_str() {
+        "jpg" | "jpeg" => Some(true),
+        "png" => Some(false),
+        _ => None,
+    }
 }
 
 /// Lists the compute devices into toolbox.inventory. Callers that arrive while a scan runs share
@@ -538,14 +550,14 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
     let allowed = match from.as_str() {
         "main" => !["editorReady", "editorClose"].contains(&channel.as_str()),
         "picker" => ["pick", "dismiss", "remove"].contains(&channel.as_str()),
-        _ => from_editor && ["state", "saveImage", "saveAs", "copyImage", "editorReady", "editorClose"].contains(&channel.as_str()),
+        _ => from_editor && ["state", "editorReady", "editorClose"].contains(&channel.as_str()),
     };
     if !allowed {
         return Err("Unexpected sender".into());
     }
     let window = app.get_webview_window("main");
     match channel.as_str() {
-        "state" if from_editor => Ok(crate::editors::state(&toolbox)),
+        "state" if from_editor => Ok(crate::editors::state(&app, &toolbox, &from)),
         "state" => Ok(toolbox.state()),
         "settings" => {
             let changes = settings_changes(&toolbox, &arg(&args, 0))?;
@@ -604,13 +616,6 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
             let _ = app.emit("changed", ());
             Ok(json!(back))
         }
-        "copyImage" => {
-            let bytes: Vec<u8> = serde_json::from_value(arg(&args, 0)).map_err(|_| "Invalid image.")?;
-            let (clips, keep) = (toolbox.clone(), toolbox.keep());
-            blocking(move || clips.clips.put(crate::clips::Kind::Png, bytes, &keep)).await??;
-            let _ = app.emit("changed", ());
-            Ok(Value::Null)
-        }
         "copyFile" => {
             let file = toolbox.library().resolve(&text(&arg(&args, 0), 200))?;
             let (clips, keep) = (toolbox.clone(), toolbox.keep());
@@ -660,6 +665,14 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
         }
         "leave" => {
             app.state::<crate::leave::Leave>().answer(flag(&arg(&args, 0)));
+            Ok(Value::Null)
+        }
+        "typing" => {
+            app.state::<crate::leave::Leave>().set_typing(flag(&arg(&args, 0)));
+            Ok(Value::Null)
+        }
+        "answerUpdate" => {
+            crate::update::answer(flag(&arg(&args, 0)));
             Ok(Value::Null)
         }
         "checkUpdate" => crate::update::look(&app).await.map(|version| json!(version)),
@@ -833,7 +846,7 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
         }
         "list" => Ok(toolbox.library().list()),
         "readText" => toolbox.library().text(&text(&arg(&args, 0), 200)).map(Value::String),
-        "saveText" => toolbox.library().save_text(&text(&arg(&args, 0), usize::MAX)).map(Value::String),
+        "saveText" => toolbox.library().save_text(&text(&arg(&args, 0), usize::MAX), arg(&args, 1).as_str()).map(Value::String),
         "startText" => toolbox.library().start_transcript(&text(&arg(&args, 0), usize::MAX)).map(Value::String),
         "addLine" => toolbox.library().add_line(&text(&arg(&args, 0), usize::MAX)).map(|_| Value::Null),
         "replaceTranscript" => toolbox.library().replace_transcript(&text(&arg(&args, 0), usize::MAX)).map(|_| Value::Null),
@@ -855,24 +868,6 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
         "appendAudio" => {
             let bytes: Vec<u8> = serde_json::from_value(arg(&args, 0)).map_err(|_| "Invalid audio.")?;
             toolbox.library().append_audio(&bytes).map(|_| Value::Null)
-        }
-        "saveAs" => {
-            let bytes: Vec<u8> = serde_json::from_value(arg(&args, 0)).map_err(|_| "Invalid image.")?;
-            let image = image::load_from_memory(&bytes).map_err(|_| "Invalid image.")?;
-            let Some(path) = save_dialog(&app, &from).await else { return Ok(json!(false)) };
-            let jpeg = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg"));
-            blocking(move || -> Result<(), String> {
-                let mut out = Vec::new();
-                if jpeg {
-                    let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 94);
-                    image.to_rgb8().write_with_encoder(encoder).map_err(|e| e.to_string())?;
-                } else {
-                    image.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).map_err(|e| e.to_string())?;
-                }
-                crate::library::write_private(&path, &out)
-            })
-            .await??;
-            Ok(json!(true))
         }
         "chooseFolder" => {
             if !toolbox.active.lock().unwrap().is_empty() {
@@ -1018,16 +1013,10 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
             let library = toolbox.library();
             blocking(move || library.convert(&name, &format)).await?.map(Value::String)
         }
-        "saveImage" => {
-            let bytes: Vec<u8> = serde_json::from_value(arg(&args, 0)).map_err(|_| "Invalid image.")?;
-            let name = toolbox.library().save_image(&bytes)?;
-            let _ = app.emit_to("main", "library", ());
-            Ok(json!(name))
-        }
         "editCapture" => {
             let file = capture_file(&toolbox, &arg(&args, 0))?;
             let png = blocking(move || std::fs::read(file)).await?.map_err(|e| e.to_string())?;
-            crate::editors::open(&app, png, None).map(|_| Value::Null)
+            crate::editors::open(&app, png, None, true).map(|_| Value::Null)
         }
         "editorReady" => {
             crate::editors::ready(&app, &from);
@@ -1218,6 +1207,74 @@ mod tests {
         for bad in ["V", "F12", "F25", "Ctrl+V", "Alt+v", "Alt+", "Alt+F0", "Alt+F01", "CommandOrControl+Alt+Space"] {
             assert!(!shortcut_valid(bad), "{bad}");
         }
+    }
+}
+
+/// Pictures from the screens (`channels::PICTURE_CALLS`), sent as the bytes they are: as JSON, a
+/// number for each byte, one from a 4K screen took seconds. The call's name is in a header.
+#[tauri::command]
+pub async fn ipc_put(webview: tauri::Webview, toolbox: State<'_, Arc<Toolbox>>, request: tauri::ipc::Request<'_>) -> Result<Value, String> {
+    let from = webview.label().to_string();
+    if from != "main" && !from.starts_with("editor-") {
+        return Err("Unexpected sender".into());
+    }
+    let channel = request.headers().get("channel").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
+    let png = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes.clone(),
+        // Where the web view can't send bytes, Tauri sends them as JSON after all.
+        tauri::ipc::InvokeBody::Json(value) => serde_json::from_value(value.clone()).map_err(|_| "Invalid image.")?,
+    };
+    let result = picture(webview.app_handle(), toolbox.inner(), &from, &channel, png).await;
+    if let Err(error) = &result {
+        crate::applog::write(&format!("{channel} failed: {error}"));
+    }
+    result
+}
+
+async fn picture(app: &AppHandle, toolbox: &Arc<Toolbox>, from: &str, channel: &str, png: Vec<u8>) -> Result<Value, String> {
+    match channel {
+        "copyImage" => {
+            let (clips, keep) = (toolbox.clone(), toolbox.keep());
+            blocking(move || clips.clips.put(crate::clips::Kind::Png, png, &keep)).await??;
+            let _ = app.emit("changed", ());
+            Ok(Value::Null)
+        }
+        // Saving again in the same editor window replaces what that window saved, so no earlier
+        // version (before the blur, say) stays behind in the library.
+        "saveImage" => {
+            let (library, before) = (toolbox.library(), crate::editors::saved(app, from));
+            let name = blocking(move || library.save_image(&png, before.as_deref())).await??;
+            crate::editors::set_saved(app, from, &name);
+            let _ = app.emit_to("main", "library", ());
+            Ok(json!(name))
+        }
+        "saveAs" => {
+            let Some(mut path) = save_dialog(app, from).await else { return Ok(json!(false)) };
+            let kind = picture_kind(&path);
+            if kind.is_none() {
+                let mut name = path.file_name().unwrap_or_default().to_os_string();
+                name.push(".png");
+                path.set_file_name(&name);
+                if path.exists() {
+                    return Err(format!("There is a {} already. Choose another name.", name.to_string_lossy()));
+                }
+            }
+            blocking(move || -> Result<(), String> {
+                let mut out = Vec::new();
+                let bytes = if kind == Some(true) {
+                    let image = image::load_from_memory(&png).map_err(|_| "Invalid image.")?;
+                    let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 94);
+                    image.to_rgb8().write_with_encoder(encoder).map_err(|e| e.to_string())?;
+                    &out
+                } else {
+                    &png
+                };
+                crate::library::write_private(&path, bytes)
+            })
+            .await??;
+            Ok(json!(true))
+        }
+        _ => Err("Unknown call.".into()),
     }
 }
 

@@ -59,6 +59,9 @@ const editor = (() => {
     ctx.imageSmoothingQuality = 'high'
     ctx.drawImage(small,0,0,cols,rows,left,top,width,height)
   }
+  // The line width alone is too weak a blur for large letters, such as a heading or any text on a
+  // screen at 200 %. An area drawn around text is about as tall as its letters, so that counts too.
+  const strength = ([, , w, h], size) => Math.ceil(Math.max(4*size,Math.min(0.55*Math.min(w,h),64)))
   // Replaces each dot in every line with the average of the five around it. Past the ends, the
   // outermost dot counts again.
   function average(data, length, lines, next, line) {
@@ -102,7 +105,7 @@ const editor = (() => {
         ctx.fillRect(x,y,w,h)
         break
       case 'Blur':
-        blur(bounds(mark),Math.ceil(4*size))
+        blur(bounds(mark),strength(bounds(mark),size))
         break
       case 'Step':
         ctx.beginPath()
@@ -295,14 +298,28 @@ const editor = (() => {
     render()
     return new Uint8Array(await (await output).arrayBuffer())
   }
+  // Saving again replaces the file this window saved before, so it never runs twice at once.
+  let saving, filed = false
   async function save(as = false) {
+    while (saving) await saving.catch(() => {})
+    saving = write(as)
+    try { await saving } finally { saving = null }
+  }
+  async function write(as) {
     const version = state
-    const bytes = await png()
+    const slow = setTimeout(notify,400,'Saving…',60_000)
+    let bytes
+    try { bytes = await png() } finally { clearTimeout(slow) }
     if (as) {
+      hideToast()
       if (!await api.saveAs(bytes)) return
     } else await api.saveImage(bytes)
     saved = version
-    notify('Screenshot saved')
+    const copy = data.library && !as && !filed
+    filed ||= !as
+    const hidden = version.marks.some(({ kind }) => kind === 'Blur' || kind === 'Redact')
+    if (copy && hidden) notify('Saved as a new screenshot. The original, with everything readable, is still in Captures.',9000)
+    else notify(copy ? 'Saved as a new screenshot' : 'Screenshot saved')
   }
   $('saveImage').onclick = () => save()
   $('saveAs').onclick = () => save(true)

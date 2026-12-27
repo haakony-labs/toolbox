@@ -181,11 +181,12 @@ async function listen(demo = false) {
     if (!sound.native) await context.audioWorklet.addModule('audio-worklet.js')
     const heading = () => 'Transcript ' + new Date().toLocaleString() + '\n\n'
     let header = heading()
-    if (live) await api.startText(header)
+    let file = live ? await api.startText(header) : ''
     if (saveAudio) finishAudio = await keepAudio(sound, fail)
     const name = () => demo ? 'Demo conversation' : !phone && !data.helpdesk?.enabled ? 'Live transcript' : callMode === 'meeting' ? 'Meeting' : 'Phone call'
     call = beginConversation(name())
     call.live = true
+    call.file = file
     $('text').value = header
     // Nothing to lose in a demo: it doesn't count as unsaved, but Save still works.
     if (demo) practiceExportable = true
@@ -204,18 +205,37 @@ async function listen(demo = false) {
     const correcting = new Map()
     // Times are counted from the start of the current conversation; a new call restarts them.
     let callStart = 0, heard = 0, lastLineEnd = null
+    // Adds a line to the saved transcript. A full disk or a folder that went away stops neither the
+    // call nor the text on the screen: the file is written again as a whole with the next line.
+    let behind = false
+    async function keepText(entry) {
+      const saved = $('text').value
+      try {
+        if (!file) call.file = file = await api.startText(saved)
+        else if (behind) await api.replaceTranscript(saved)
+        else await api.addLine(entry).catch(() => api.replaceTranscript(saved))
+        savedTranscript = saved
+        if (behind) notify('This transcript is saved again.')
+        behind = false
+      } catch (error) {
+        if (!behind) failure('This transcript is not being saved now. ' + error.message + '. The transcription goes on, and Toolbox keeps trying.')
+        behind = true
+      }
+    }
     async function nextCall(at) {
       helpdeskEnd()
       await finishAudio?.()
       finishAudio = null
       header = heading()
-      if (live) await api.splitText(header)
-      if (saveAudio) finishAudio = await keepAudio(sound, fail)
+      behind = false
+      if (live) file = await api.splitText(header).catch(() => '')
+      if (saveAudio && file) finishAudio = await keepAudio(sound, fail)
       call.live = false
       call = beginConversation(name())
       call.live = true
+      call.file = file
       $('text').value = header
-      savedTranscript = live ? header : ''
+      savedTranscript = file ? header : ''
       callStart = at
       lastLineEnd = null
       updateCount()
@@ -309,7 +329,7 @@ async function listen(demo = false) {
         text.scrollTop = bottom ? text.scrollHeight : position
         helpdeskFinal(side, aliases.get(id) || id, (start - callStart) / 16000, (start + audio.length - callStart) / 16000, line, n)
         lastLineEnd = start + audio.length
-        if (live) { const saved = text.value; await api.addLine(entry); savedTranscript = saved }
+        if (live) await keepText(entry)
         if (demo) savedTranscript = text.value
         updateCount()
       }

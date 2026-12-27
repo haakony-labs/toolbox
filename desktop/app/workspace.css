@@ -152,7 +152,7 @@ main:has(#transcripts:not([hidden])) { padding:24px clamp(18px,2.4vw,40px) }
   aside header { margin-inline:8px }
   aside header img, aside nav svg { display:none }
   aside button { padding-inline:8px; font-size:13px; white-space:normal }
-  #version, #updating { margin-inline:8px }
+  #version, #updating, #updateChoice { margin-inline:8px }
   #settingsTabs button { padding-inline:4px }
   #settings .row { flex-wrap:wrap; gap:8px }
   .sheetTitle button.primary { padding-inline:8px }
@@ -290,6 +290,11 @@ body.inDemo #soundHint { display:none }
 /* Until the first words: that Toolbox is listening, or that it hears nothing. */
 #conversation:not(:has(.turn)) .liveTurns[data-hint]::before { content:attr(data-hint); display:block; padding:28px 18px; text-align:center; color:var(--muted); font-size:13.5px }
 #updating { margin:0 14px 8px; font-size:12px; line-height:1.45; color:#91f4e2 }
+#updateChoice { display:flex; flex-wrap:wrap; gap:6px; margin:0 14px 12px }
+#updateChoice button { width:auto; margin:0; padding:6px 10px; font-size:12px; border-radius:8px; background:#24354b }
+#updateChoice button:hover:enabled { background:#31455e }
+#updateNow, #updateNow:hover:enabled { color:#0c2a2a; background:#91f4e2 }
+#damaged { margin-bottom:20px }
 .captureOptions { margin-top:20px }
 #captures .captureOptions .row { font-weight:500; gap:10px 20px; flex-wrap:wrap; padding:13px 18px }
 #captures .captureOptions .row > span { flex:1 1 230px }
