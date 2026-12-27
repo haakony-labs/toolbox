@@ -148,7 +148,12 @@ pub fn closed(app: &AppHandle, label: &str) {
 pub fn quit(app: &AppHandle) {
     let editors = app.state::<Editors>();
     let Some(label) = editors.open.lock().unwrap().keys().next().cloned() else {
-        return app.exit(0);
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            crate::leave::sent(&app).await;
+            app.exit(0);
+        });
+        return;
     };
     editors.quitting.store(true, Ordering::SeqCst);
     let Some(window) = app.get_webview_window(&label) else { return closed(app, &label) };

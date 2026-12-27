@@ -64,6 +64,13 @@ pub async fn agreed(app: &AppHandle) -> bool {
     answer.await.unwrap_or(false)
 }
 
+/// Lets the last words of a call reach HelpDesk before Toolbox closes.
+pub async fn sent(app: &AppHandle) {
+    if let Some(toolbox) = app.try_state::<Arc<Toolbox>>() {
+        toolbox.link.settle(std::time::Duration::from_secs(2)).await;
+    }
+}
+
 /// Quits Toolbox, from its menu, the tray or by closing the window.
 pub fn quit(app: &AppHandle) {
     let typing = app.state::<Leave>().typing();

@@ -140,7 +140,10 @@ async fn accept(app: &AppHandle, update: Update) {
     }
     crate::applog::write(&format!("installing {}", update.version));
     match install(app, &update).await {
-        Ok(true) => app.restart(),
+        Ok(true) => {
+            crate::leave::sent(app).await;
+            app.restart()
+        }
         Ok(false) => crate::applog::write("update cancelled"),
         Err(error) => {
             crate::applog::write(&format!("update failed: {error}"));

@@ -56,9 +56,10 @@ const DEMO_TEST: &str = include_str!("demotest.js");
 
 /// Output from --call-test; `exit` ends the app.
 #[tauri::command]
-fn test_report(text: String, exit: bool) {
+async fn test_report(app: tauri::AppHandle, text: String, exit: bool) {
     println!("{text}");
     if exit {
+        leave::sent(&app).await;
         let profile = std::env::temp_dir().join(format!("toolbox-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(profile);
         std::process::exit(if text.starts_with("FAILED") { 1 } else { 0 });

@@ -12,7 +12,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 use helpdesk_protocol::DemoRefusal;
 
 use crate::address::check_url;
-use crate::link::{CallStart, Config, Effect, FinalLine, Link, Status};
+use crate::link::{CallStart, Config, Effect, FinalLine, Link, State, Status};
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -117,6 +117,22 @@ impl LinkHandle {
         let (reply, answer) = tokio::sync::oneshot::channel();
         let _ = self.commands.send(Command::Status(reply));
         answer.await.unwrap_or_default()
+    }
+
+    /// Waits until HelpDesk has confirmed everything sent to it, but no longer than `most`, and not
+    /// at all without a connection. For just before the app closes: the last line of a call would
+    /// otherwise be lost when it closes right after it.
+    pub async fn settle(&self, most: Duration) {
+        let settled = async {
+            loop {
+                let status = self.status().await;
+                if status.pending == 0 || status.state != State::Connected {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let _ = tokio::time::timeout(most, settled).await;
     }
 }
 

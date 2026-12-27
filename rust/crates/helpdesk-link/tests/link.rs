@@ -548,6 +548,29 @@ mod over_a_socket {
     }
 
     #[tokio::test]
+    async fn closing_waits_for_the_last_words_but_not_for_long() {
+        let (url, frames) = container(false).await;
+        let link = LinkHandle::spawn("0.15.0", |_| {});
+        let long = std::time::Duration::from_secs(5);
+        // Without a connection there is nothing to wait for.
+        let start = std::time::Instant::now();
+        link.settle(long).await;
+        link.configure(Config { enabled: true, url, agent: "kari".into(), token: TOKEN.into() }).await.unwrap();
+        while link.status().await.state != State::Connected {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        link.start_call(CallStart::default()).await.unwrap();
+        for n in 0..50 {
+            link.final_line(FinalLine { id: format!("u{n}"), channel: "caller".into(), speaker: "Person 1".into(), t0: 0.0, t1: 1.0, text: "Hei".into() });
+        }
+        link.end_call();
+        link.settle(long).await;
+        assert_eq!(frames.lock().unwrap().last().unwrap()["type"], "call.end");
+        assert_eq!(link.status().await.pending, 0);
+        assert!(start.elapsed() < long);
+    }
+
+    #[tokio::test]
     async fn the_connection_test_reports_the_agent_or_the_refusal() {
         let (url, _) = container(false).await;
         assert_eq!(test_connection(&url, "kari", TOKEN, "0.15.0").await, Ok("kari".to_string()));
