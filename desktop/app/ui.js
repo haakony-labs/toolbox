@@ -24,7 +24,7 @@ $('toast').onclick = hideToast
 
 function failure(err) {
   const message = String(err.message || err).replace(/^Error invoking remote method '[^']+': Error: /, '')
-  notify(message, 8000, true)
+  notify(message, Math.max(8000, message.length * 70), true)  // Long enough to read it.
 }
 window.addEventListener('unhandledrejection', event => failure(event.reason))
 

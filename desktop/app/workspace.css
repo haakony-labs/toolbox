@@ -62,7 +62,7 @@ main:has(#transcripts:not([hidden])) { padding:24px clamp(18px,2.4vw,40px) }
 .sheetFoot #wordCount { margin-right:auto }
 #draft:not(:empty) { background:var(--subtle); padding:10px 18px; font-size:13px }
 #draft:empty, #conversation:not([hidden]) ~ #draft { display:none }
-.intro { flex:1; padding:18px; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; overflow:auto }
+.intro { flex:1; padding:18px; display:flex; flex-direction:column; align-items:center; justify-content:safe center; text-align:center; overflow:auto }
 .intro h2 { margin:0; font-size:17px }
 .intro p { max-width:370px; margin:8px auto 17px; line-height:1.6 }
 .illustration { color:var(--accent); width:52px; height:52px; flex:none; border-radius:17px; background:var(--hover); margin-bottom:17px }
@@ -133,7 +133,10 @@ main:has(#transcripts:not([hidden])) { padding:24px clamp(18px,2.4vw,40px) }
   .callTools { gap:8px; padding-inline:12px }
 }
 @media(max-width:980px) {
+  .callTitle { justify-content:flex-start }
   .callTitle h1 { font-size:23px; flex-basis:100% }
+  #listen { margin-left:auto }
+  #libraryLink { padding-left:0 !important }
   .callTitle button { font-size:12px; padding-inline:7px }
   .callTitle button svg { display:none }
   .sheetTitle h2 svg { display:none }
@@ -149,6 +152,7 @@ main:has(#transcripts:not([hidden])) { padding:24px clamp(18px,2.4vw,40px) }
   aside header { margin-inline:8px }
   aside header img, aside nav svg { display:none }
   aside button { padding-inline:8px; font-size:13px; white-space:normal }
+  #version, #updating { margin-inline:8px }
   #settingsTabs button { padding-inline:4px }
   #settings .row { flex-wrap:wrap; gap:8px }
   .sheetTitle button.primary { padding-inline:8px }
@@ -289,6 +293,7 @@ body.inDemo #soundHint { display:none }
 .captureOptions { margin-top:20px }
 #captures .captureOptions .row { font-weight:500; gap:10px 20px; flex-wrap:wrap; padding:13px 18px }
 #captures .captureOptions .row > span { flex:1 1 230px }
+#captures .captureOptions .inputs { display:flex; align-items:center; gap:10px 20px }
 #captures .captureOptions label { display:flex; align-items:center; gap:8px; font-size:13px; cursor:pointer }
 #captures .captureOptions small { font-size:12.5px; line-height:1.5 }
 #captures .captureOptions select, #kind { font-size:13px; padding-block:6px }

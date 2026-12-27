@@ -56,10 +56,10 @@
       <div class="row" role="group" aria-label="Screenshot"><span>Screenshot<small id="shotKeys"></small></span>
         <label title="Gives you time to open a menu before the screen freezes"><input type="checkbox" id="shotDelay">Wait 3 seconds first</label></div>
       <div class="row" role="group" aria-label="Recording"><span>Recording<small id="recordHint"></small></span>
-        <label id="regionLabel"><input type="checkbox" id="region">Part of the screen</label>
+        <div class="inputs"><label id="regionLabel"><input type="checkbox" id="region">Part of the screen</label>
         <label><input type="checkbox" id="mic">Microphone</label>
         <label><input type="checkbox" id="computer">Computer sound</label>
-        <select id="fps" aria-label="Pictures per second"><option value="15">15 fps</option><option value="30">30 fps</option><option value="60">60 fps</option></select></div>
+        <select id="fps" aria-label="Pictures per second"><option value="15">15 fps</option><option value="30">30 fps</option><option value="60">60 fps</option></select></div></div>
     </div>
     <div class="line"><h2>Saved captures</h2>
       <select id="kind" aria-label="Show"><option value="">All types</option><option value="png">Screenshots</option><option value="video">Videos</option><option value="gif">GIFs</option></select><button class="quiet folder" data-kind="Screenshot" title="Open the folder with screenshots">Pictures ↗</button><button class="quiet folder" data-kind="Recording" title="Open the folder with recordings">Videos ↗</button></div>
@@ -120,7 +120,7 @@
             <div class="illustration" data-icon="wave"></div>
             <div id="ready">
               <h2>Ready to transcribe</h2>
-              <p>Choose the microphone, the computer sound or both, then press Start transcription. <span id="introPrivacy">Audio and text stay on this PC.</span></p>
+              <p>Choose above what to listen to, then press Start transcription. <span id="introPrivacy">Audio and text stay on this PC.</span></p>
               <button id="example" data-icon="play">Try a sample call</button>
               <button id="pasteText" class="quiet">Paste a transcript</button>
             </div>

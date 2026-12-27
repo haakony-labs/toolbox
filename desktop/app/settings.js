@@ -146,7 +146,7 @@ $('checkUpdate').onclick = async () => {
 }
 // The update itself is asked about and installed by the app (update.rs). This shows how far it is.
 api.updateProgressEvent?.(({ version, state, percent }) => {
-  const text = { downloading: 'Downloading ' + version + ' · ' + percent + ' %', waiting: version + ' is ready. It installs after this.', installing: 'Installing ' + version + '…' }[state]
+  const text = { downloading: 'Downloading ' + version + ' · ' + percent + ' %', waiting: version + ' is ready. Toolbox asks when you are done.', installing: 'Installing ' + version + '…' }[state]
   $('updating').hidden = !text
   $('updating').textContent = text || ''
   if (text) $('updateStatus').textContent = text

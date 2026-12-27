@@ -66,6 +66,14 @@ fn error(context: &str, cause: impl std::fmt::Display) -> Error {
     Error(format!("{context}: {cause}"))
 }
 
+/// What a person can do about a device that is there but can't be opened.
+fn unusable(source: &Source, cause: impl std::fmt::Display) -> Error {
+    Error(match source {
+        Source::Microphone(_) => format!("The microphone can't be used. Check that it is connected and that Toolbox may use it, or choose another in Settings under Speech. ({cause})"),
+        Source::Loopback(_) => format!("The computer sound can't be used. Check that sound plays on this PC, or choose another output in Settings under Speech. ({cause})"),
+    })
+}
+
 /// The host to capture through: PipeWire, then PulseAudio, when built in; else the default.
 pub fn host() -> Host {
     #[cfg(all(target_os = "linux", feature = "pipewire"))]
@@ -127,21 +135,21 @@ fn open(host: &Host, source: &Source) -> Result<(Device, StreamConfig, SampleFor
     };
     let device = device.ok_or_else(|| match source {
         Source::Microphone(Some(wanted)) | Source::Loopback(Some(wanted)) => {
-            Error(format!("{wanted} is not connected. Choose another device in Speech settings."))
+            Error(format!("{wanted} is not connected. Connect it, or choose another in Settings under Speech."))
         }
-        Source::Microphone(None) => Error("No microphone found.".into()),
-        Source::Loopback(None) => Error("No sound output found to record from.".into()),
+        Source::Microphone(None) => Error("No microphone found. Connect one, or turn off Microphone.".into()),
+        Source::Loopback(None) => Error("No computer sound found. Connect speakers or a headset, or turn off Computer sound.".into()),
     })?;
     if loopback && !device.supports_input() {
         // PulseAudio lists a sink's monitor as a separate input.
         let monitor = format!("Monitor of {}", name(&device));
         let inputs = host.input_devices().map_err(|e| error("listing inputs", e))?;
-        if let Some(source) = inputs.into_iter().find(|d| {
+        if let Some(monitor) = inputs.into_iter().find(|d| {
             let n = name(d);
             n == monitor || id(d) == format!("{}.monitor", id(&device))
         }) {
-            let config = source.default_input_config().map_err(|e| error("reading input config", e))?;
-            return Ok((source, small_buffers(&config), config.sample_format()));
+            let config = monitor.default_input_config().map_err(|e| unusable(source, e))?;
+            return Ok((monitor, small_buffers(&config), config.sample_format()));
         }
     }
     let config = if loopback {
@@ -149,7 +157,7 @@ fn open(host: &Host, source: &Source) -> Result<(Device, StreamConfig, SampleFor
     } else {
         device.default_input_config()
     }
-    .map_err(|e| error("reading device config", e))?;
+    .map_err(|e| unusable(source, e))?;
     Ok((device, small_buffers(&config), config.sample_format()))
 }
 
@@ -316,8 +324,8 @@ fn run(sources: Vec<Source>, target: u32, sink: Sender<Message>, ready: SyncSend
                 let _ = error_sink.send(Message::Failed { input, error: e.to_string() });
             };
             let stream = build(&device, config, format, callback, on_error)
-                .map_err(|e| error(&format!("opening {source:?}"), e))?;
-            stream.play().map_err(|e| error(&format!("starting {source:?}"), e))?;
+                .map_err(|e| unusable(source, e))?;
+            stream.play().map_err(|e| unusable(source, e))?;
             Ok((stream, rate))
         });
         match opened {
