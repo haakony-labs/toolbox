@@ -293,7 +293,7 @@ body.inDemo #soundHint { display:none }
 #updateChoice { display:flex; flex-wrap:wrap; gap:6px; margin:0 14px 12px }
 #updateChoice button { width:auto; margin:0; padding:6px 10px; font-size:12px; border-radius:8px; background:#24354b }
 #updateChoice button:hover:enabled { background:#31455e }
-#updateNow, #updateNow:hover:enabled { color:#0c2a2a; background:#91f4e2 }
+#updateChoice #updateNow, #updateChoice #updateNow:hover:enabled { color:#0c2a2a; background:#91f4e2 }
 #damaged { margin-bottom:20px }
 .captureOptions { margin-top:20px }
 #captures .captureOptions .row { font-weight:500; gap:10px 20px; flex-wrap:wrap; padding:13px 18px }
