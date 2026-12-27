@@ -94,6 +94,13 @@ pub fn ffmpeg(args: &[&std::ffi::OsStr]) -> Result<String, String> {
     }
 }
 
+/// Whether nothing in a folder has changed for a minute.
+fn quiet(dir: &Path) -> bool {
+    let changed = |path: &Path| fs::metadata(path).and_then(|m| m.modified()).ok();
+    let files = fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| changed(&e.path()));
+    files.chain(changed(dir)).all(|time| time.elapsed().is_ok_and(|t| t.as_secs() >= 60))
+}
+
 fn private_dir(path: &Path) -> std::io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
@@ -406,13 +413,49 @@ impl Library {
         file.write_all(bytes).map_err(|e| e.to_string())
     }
 
+    /// The library name of the recording in progress.
+    pub fn recording_name(&self) -> Option<String> {
+        self.live.lock().unwrap().recording.as_ref().map(|(name, _)| name.clone())
+    }
+
     /// Fills the open recording from a finished file (the native screen recorder writes its
     /// own file first).
     pub fn fill_recording(&self, from: &Path) -> Result<(), String> {
-        let mut source = File::open(from).map_err(|e| e.to_string())?;
         let mut live = self.live.lock().unwrap();
-        let (_, file) = live.recording.as_mut().ok_or("Recording has ended.")?;
-        std::io::copy(&mut source, file).map(|_| ()).map_err(|e| e.to_string())
+        // Closed first: Windows doesn't replace an open file.
+        let (name, file) = live.recording.take().ok_or("Recording has ended.")?;
+        drop(file);
+        let result = self.put_recording(&name, from);
+        live.recording = Some((name.clone(), private_file(&self.resolve(&name)?, false).map_err(|e| e.to_string())?));
+        result
+    }
+
+    /// Puts a finished file where the recording `name` is. Moved when it can be, which needs no more
+    /// room on the disk.
+    pub fn put_recording(&self, name: &str, from: &Path) -> Result<(), String> {
+        let path = self.resolve(name)?;
+        #[cfg(unix)]
+        let _ = fs::set_permissions(from, std::os::unix::fs::PermissionsExt::from_mode(0o600));
+        fs::rename(from, &path).or_else(|_| fs::copy(from, &path).map(|_| ())).map_err(|e| e.to_string())
+    }
+
+    /// Removes a recording that never got any content.
+    pub fn drop_empty(&self, name: &str) {
+        if let Ok(path) = self.resolve(name) && fs::metadata(&path).is_ok_and(|m| m.len() == 0) {
+            let _ = fs::remove_file(path);
+        }
+    }
+
+    /// Work folders another run of Toolbox left behind: nothing in them has changed for a minute, as
+    /// it would in one that is in use (the folder can be shared between computers).
+    pub fn left_work(&self, prefix: &str) -> Vec<PathBuf> {
+        let (ours, any) = (format!(".{prefix}-{}-", std::process::id()), format!(".{prefix}-"));
+        let entries = fs::read_dir(self.directory("Recording")).into_iter().flatten().flatten();
+        entries
+            .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(&any) && !n.starts_with(&ours)))
+            .map(|e| e.path())
+            .filter(|p| p.is_dir() && !p.is_symlink() && quiet(p))
+            .collect()
     }
 
     /// A private folder for work files next to the recordings, removed by the caller.

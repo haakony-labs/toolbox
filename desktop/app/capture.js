@@ -196,13 +196,14 @@ async function nativeRecord(region, fps) {
         this.state = 'inactive'
         $('record').disabled = $('stop').disabled = $('pause').disabled = true
         try {
-          const name = await api.stopRecording()
+          const { name, problem } = await api.stopRecording()
           if (discard) {
             await api.trash(name)
             notify('Recording moved to the trash')
             return
           }
-          notify('Recording saved')
+          if (problem) failure(problem + ' What was recorded until then is saved.')
+          else notify('Recording saved')
           if (data.settings.autoMp4) {
             notify('WebM saved. Exporting MP4…')
             api.convert(name, 'mp4').then(() => { notify('MP4 saved'); refreshLibrary() }).catch(failure)

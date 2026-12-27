@@ -88,10 +88,10 @@ window.addEventListener('DOMContentLoaded', () => (async () => {
       await new Promise(resolve => setTimeout(resolve, 300))
       await api.pauseRecording(false)
       await new Promise(resolve => setTimeout(resolve, 1500))
-      const name = await api.stopRecording()
+      const { name, problem } = await api.stopRecording()
       const items = await api.list()
       const item = items.find(i => i.name === name)
-      if (!/\.webm$/.test(name) || items.length !== before + 1 || !(item?.size > 0)) throw Error('Recording failed: ' + name)
+      if (problem || !/\.webm$/.test(name) || items.length !== before + 1 || !(item?.size > 0)) throw Error('Recording failed: ' + name + ' ' + problem)
       await step('screen recording ' + item.size + ' bytes')
     } else await step('screen recording skipped (no FFmpeg)')
   }

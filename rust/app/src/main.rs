@@ -353,6 +353,19 @@ fn main() {
             if smoke {
                 return Ok(());
             }
+            // A recording that was cut off, right away and once more when a fresh one has gone quiet.
+            {
+                let toolbox = toolbox.clone();
+                let window = window.clone();
+                std::thread::spawn(move || {
+                    for wait in [2, 75] {
+                        std::thread::sleep(std::time::Duration::from_secs(wait));
+                        if recorder::recover(&toolbox.library()) {
+                            let _ = window.emit("library", ());
+                        }
+                    }
+                });
+            }
             // Clipboard history: read the clipboard every 800 ms, as main.cjs does.
             {
                 let toolbox = toolbox.clone();

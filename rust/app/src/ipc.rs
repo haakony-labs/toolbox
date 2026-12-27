@@ -1155,8 +1155,11 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
         }
         "stopRecording" => {
             let recording = toolbox.recording.lock().unwrap().take().ok_or("Not recording.")?;
-            let name = tauri::async_runtime::spawn_blocking(move || recording.stop()).await.map_err(|e| e.to_string())??;
-            Ok(json!(name))
+            let (name, problem) = tauri::async_runtime::spawn_blocking(move || recording.stop()).await.map_err(|e| e.to_string())??;
+            if let Some(problem) = &problem {
+                crate::applog::write(&format!("recording: {problem}"));
+            }
+            Ok(json!({ "name": name, "problem": problem }))
         }
         // A phone call opens the route the settings choose; a meeting and the end of a session
         // close it. See external.rs.
