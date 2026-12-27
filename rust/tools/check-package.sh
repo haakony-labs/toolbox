@@ -21,6 +21,10 @@ case "$(uname -s)" in
     rm -rf "$unpacked"
     files=$(dpkg-deb -c "$deb" | sed -E 's/^([^ ]+ +){5}//; s|^\./||; s|^|/|')
     for f in /usr/bin/toolbox-whisper-gpu "/usr/lib/Haakony Toolbox/libonnxruntime.so"; do need "$f" "$files"; done
+    # The AppImage doesn't use the computer's GStreamer: without these it plays no sound or video.
+    for f in app coreelements playback matroska vpx opus wavparse audioconvert autodetect pulseaudio; do
+      ls "$bundle"/appimage/*.AppDir/usr/lib/gstreamer-1.0/libgst$f.so >/dev/null || fail "the AppImage can't play media: libgst$f.so"
+    done
     # The CPU worker must start on a PC without Vulkan.
     ! ldd target/release/toolbox-whisper | grep -q vulkan || fail "the CPU worker needs Vulkan"
     rpm -qp --recommends "$rpm" | grep -q ffmpeg-free || fail "RPM does not recommend ffmpeg-free"

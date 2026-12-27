@@ -23,6 +23,9 @@
       "package/lib/openvino/openvino-LICENSE": "openvino-LICENSE"
     },
     "linux": {
+      "appimage": {
+        "bundleMediaFramework": true
+      },
       "rpm": {
         "recommends": [
           "ffmpeg-free",

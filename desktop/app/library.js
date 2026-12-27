@@ -42,6 +42,8 @@ function player(name, preview) {
     node.controls = preview
     node.preload = 'metadata'
     node.muted = !preview
+    // An MP4 on a computer without the decoder for it, or a file that was cut off.
+    node.onerror = () => node.replaceWith(element('span', preview ? 'This video can’t be played here. Close, then press Open to use another app.' : 'No preview', 'unplayable'))
   } else {
     node.alt = name
     node.loading = 'lazy'

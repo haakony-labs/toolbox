@@ -126,6 +126,8 @@ kbd { color:var(--muted); min-width:18px; text-align:center }
 #texts .description { min-width:180px }
 .gallery { display:grid; gap:14px; grid-template-columns:repeat(auto-fill,minmax(254px,1fr)) }
 .gallery article { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px }
+.unplayable { display:grid; place-items:center; min-height:148px; padding:12px }
+.gallery .unplayable { color:#c5d3d3; font-size:13px }
 .gallery article > button:first-child { background:#152121; display:block; padding:0; border:0; border-radius:7px; overflow:hidden; width:100%; height:148px; margin-bottom:10px }
 .gallery :is(img,video) { width:100%; height:100%; object-fit:contain; display:block }
 .gallery .tools { margin-top:12px; justify-content:flex-start }
