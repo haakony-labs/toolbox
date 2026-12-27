@@ -23,13 +23,13 @@ window.addEventListener('beforeunload', event => {
 })
 
 function updateCount() {
-  const count = displayedText().replace(/^\[\d+:\d\d:\d\d\] [^:\n]{1,50}: /gm,'').match(/\S+/g)?.length || 0
+  const count = spokenText(displayedText()).replace(/^\[\d+:\d\d:\d\d\] [^:\n]{1,50}: /gm,'').match(/\S+/g)?.length || 0
   renderConversation()
   renderCalls()
-  $('wordCount').textContent = count + ' words' + ($('text').value !== savedTranscript ? ' · Unsaved changes' : '')
+  $('wordCount').textContent = count + (count === 1 ? ' word' : ' words') + (unsavedCall(shownCall) ? ' · Not saved' : '')
 }
 function openTranscript(text, options = {}) {
-  if (activity) return notify('Finish the current session first.')
+  if (activity) return stopFirst()
   beginConversation(options.title || 'New transcript', options)
   $('text').value = savedTranscript = text
   $('text').scrollTop = 0
@@ -115,6 +115,29 @@ $('saveAudio').onchange = () => {
     notify('Audio and text will be saved for this session.')
   }
 }
+// Which sound is transcribed stays as it was chosen last.
+const chosenSound = JSON.parse(localStorage.getItem('sound') || 'null')
+if (chosenSound) {
+  $('speechMic').checked = !!chosenSound.mic
+  $('speechComputer').checked = !!chosenSound.computer
+}
+$('speechMic').onchange = $('speechComputer').onchange = () => {
+  localStorage.setItem('sound', JSON.stringify({ mic: $('speechMic').checked, computer: $('speechComputer').checked }))
+  renderSound()
+}
+$('hearCaller').onclick = () => {
+  $('speechComputer').checked = true
+  $('speechComputer').onchange()
+  notify('Computer sound is on: the caller is transcribed too.')
+}
+// A phone call for HelpDesk with only one side of it chosen: say so before it starts, not after.
+function renderSound() {
+  const call = !!data?.helpdesk?.enabled && callMode === 'call' && !inDemo() && (data.mac || !data.settings.phone)
+  const mic = $('speechMic').checked, computer = $('speechComputer').checked
+  $('soundHint').hidden = !call || mic === computer || activity === 'practice' || activity === 'import'
+  $('soundHintText').textContent = mic ? 'Only you are heard. The caller comes through the computer sound.' : 'Only the caller is heard. Turn on Microphone to be heard too.'
+  $('hearCaller').hidden = !mic || !!activity
+}
 $('saveLive').addEventListener('change', () => {
   if (!$('saveLive').checked) $('saveAudio').checked = false
 })
@@ -126,12 +149,9 @@ async function listen(demo = false) {
   if (stopSpeech) return stopSpeech()
   if (activity) return
   // A phone call transcribed by HelpDesk or ElevenLabs needs no model here.
-  if (!demo && (!data.settings.model || !tools.speech) && !wantsRoute()) {
-    $('setup').click()
-    return notify('Check the speech runtime and choose a model first.')
-  }
+  if (!demo && !canTranscribe()) return setUpSpeech()
   const phone = !data.mac && data.settings.phone
-  if (!demo && !phone && !$('speechMic').checked && !$('speechComputer').checked) return notify('Choose at least one audio source.')
+  if (!demo && !phone && !$('speechMic').checked && !$('speechComputer').checked) return notify('Turn on Microphone, Computer sound or both first.')
   if (!demo && !phone && !api.native && data.mac && $('speechComputer').checked && !data.settings.output &&
       !confirm('Choose a screen to share system audio. Toolbox will immediately stop the video track and transcribe audio only.')) return
   $('playback').pause()
@@ -162,8 +182,8 @@ async function listen(demo = false) {
     let header = heading()
     if (live) await api.startText(header)
     if (saveAudio) finishAudio = await keepAudio(sound, fail)
-    const title = demo ? 'Demo conversation' : phone ? 'Call' : 'Live transcript'
-    call = beginConversation(title)
+    const name = () => demo ? 'Demo conversation' : !phone && !data.helpdesk?.enabled ? 'Live transcript' : callMode === 'meeting' ? 'Meeting' : 'Phone call'
+    call = beginConversation(name())
     call.live = true
     $('text').value = header
     // Nothing to lose in a demo: it doesn't count as unsaved, but Save still works.
@@ -191,7 +211,7 @@ async function listen(demo = false) {
       if (live) await api.splitText(header)
       if (saveAudio) finishAudio = await keepAudio(sound, fail)
       call.live = false
-      call = beginConversation(title)
+      call = beginConversation(name())
       call.live = true
       $('text').value = header
       savedTranscript = live ? header : ''
@@ -201,6 +221,9 @@ async function listen(demo = false) {
       renderCalls()
       helpdeskStart(sources.map(s => s.label), device)
     }
+    // Nothing heard for a while is worth saying: the wrong microphone looks just like silence.
+    listeningHint('Listening… The words show here as people speak.')
+    let quiet = setTimeout(() => listeningHint('Nothing heard yet. Check the volume, and which microphone is chosen in Settings under Speech.'), 15_000)
     splitSpeech = () => {
       if (stopping) return
       queue = queue.then(() => nextCall(heard)).catch(fail)
@@ -304,6 +327,11 @@ async function listen(demo = false) {
     function receive(packet) {
       if (!packet) return done()
       const { samples, start, draft } = packet
+      if (quiet && samples.some(({ peak }) => peak === undefined || peak > 0.01)) {
+        clearTimeout(quiet)
+        quiet = null
+        listeningHint('Listening… The words show here as people speak.')
+      }
       heard = Math.max(heard, start + samples[0].length)
       if (draft) {
         if (stopping) return
@@ -333,6 +361,10 @@ async function listen(demo = false) {
     stopSpeech = async () => {
       if (stopping) return
       stopping = true
+      clearTimeout(quiet)
+      listeningHint('')
+      clearInterval(clockTimer)
+      $('sessionState').textContent = 'Finishing…'
       if (demo) {
         setDemoStage('stopping')
         demoWanted = false
@@ -377,6 +409,7 @@ async function listen(demo = false) {
     setActivity('transcribe')
     if (demo) demoStarted()
   } catch (err) {
+    listeningHint('')
     helpdeskEnd()
     await closeRoute().catch(() => {})
     if (call) call.live = false
@@ -399,11 +432,7 @@ $('copyText').onclick = async () => {
 $('saveText').onclick = async () => {
   if (!$('text').value) return notify('The transcript is empty.')
   if (!practiceExportable && savedTranscript === $('text').value) return notify('Already saved')
-  const text = $('text').value
-  await api.saveText(text)
-  practiceExportable = false
-  savedTranscript = text
-  updateCount()
+  await saveCall(shownCall)
   notify('Transcript saved')
   refreshLibrary()
 }

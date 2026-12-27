@@ -36,13 +36,14 @@
   <button id="pause" hidden>Pause recording</button>
   <button id="stop" hidden>Stop</button>
   <button id="quit">Quit Toolbox</button>
+  <div id="updating" role="status" hidden></div>
   <div id="version"></div>
 </aside>
 <main>
   <section id="clipboard">
     <div class="line"><h1>Clipboard</h1><button id="quick">Quick picker</button><button id="add" class="primary">＋ New snippet</button></div>
     <input type="search" id="search" placeholder="Search history and snippets" aria-label="Search history and snippets">
-    <div class="line"><h2>Recent copies</h2><button class="quiet" id="clear">Clear history</button></div>
+    <div class="line"><h2>Recent copies</h2><button class="quiet" id="clear" hidden>Clear history</button></div>
     <div id="copies" class="list"></div>
     <div class="line"><h2>Snippets</h2><div class="tools"><button id="addFolder">New folder</button><button id="editFolder" hidden>Edit folder</button><select id="folders" aria-label="Filter by folder"></select></div></div>
     <div id="folderStrip" aria-label="Move snippets or folders"></div>
@@ -51,17 +52,17 @@
   </section>
   <section id="captures" hidden>
     <div class="line"><h1>Captures</h1><button class="primary" id="shot">Take screenshot</button><button id="record">Record screen</button></div>
-    <div class="options">
-      <label title="Gives you time to open a menu before the screen freezes"><input type="checkbox" id="shotDelay"> Screenshot after 3 s</label>
-      <label id="regionLabel"><input type="checkbox" id="region"> Record a region</label>
-      <label><input type="checkbox" id="mic"> Microphone</label>
-      <label><input type="checkbox" id="computer"> Computer sound</label>
-      <span class="spacer"></span><select id="fps" aria-label="Recording frame rate"><option value="15">15 fps</option><option value="30">30 fps</option><option value="60">60 fps</option></select>
+    <div class="list captureOptions">
+      <div class="row" role="group" aria-label="Screenshot"><span>Screenshot<small id="shotKeys"></small></span>
+        <label title="Gives you time to open a menu before the screen freezes"><input type="checkbox" id="shotDelay">Wait 3 seconds first</label></div>
+      <div class="row" role="group" aria-label="Recording"><span>Recording<small id="recordHint"></small></span>
+        <label id="regionLabel"><input type="checkbox" id="region">Part of the screen</label>
+        <label><input type="checkbox" id="mic">Microphone</label>
+        <label><input type="checkbox" id="computer">Computer sound</label>
+        <select id="fps" aria-label="Pictures per second"><option value="15">15 fps</option><option value="30">30 fps</option><option value="60">60 fps</option></select></div>
     </div>
-    <p id="recordHint">Toolbox minimizes during recording. Reopen it to pause or stop.</p>
-    <p id="shotKeys"></p>
     <div class="line"><h2>Saved captures</h2>
-      <select id="kind" aria-label="Filter captures"><option value="">All types</option><option value="png">Screenshots</option><option value="video">Videos</option><option value="gif">GIFs</option></select><button class="quiet folder" data-kind="Screenshot">Pictures ↗</button><button class="quiet folder" data-kind="Recording">Videos ↗</button></div>
+      <select id="kind" aria-label="Show"><option value="">All types</option><option value="png">Screenshots</option><option value="video">Videos</option><option value="gif">GIFs</option></select><button class="quiet folder" data-kind="Screenshot" title="Open the folder with screenshots">Pictures ↗</button><button class="quiet folder" data-kind="Recording" title="Open the folder with recordings">Videos ↗</button></div>
     <div id="media" class="gallery"></div>
   </section>
   <section id="transcripts" hidden>
@@ -84,12 +85,13 @@
         <span id="phoneChip" class="linkChip" hidden></span>
         <div class="inputs">
           <label><input type="checkbox" id="speechMic" checked>Microphone</label>
-          <label><input type="checkbox" id="speechComputer">Computer</label>
-          <label><input type="checkbox" id="saveLive">Save text</label>
-          <label><input type="checkbox" id="saveAudio">Save audio</label>
+          <label title="What you hear on this PC, such as the caller"><input type="checkbox" id="speechComputer">Computer sound</label>
+          <label title="Saves the transcript to a file while you talk"><input type="checkbox" id="saveLive">Save text</label>
+          <label title="Saves the sound as well"><input type="checkbox" id="saveAudio">Save audio</label>
         </div>
         <button id="setup" class="quiet gear" data-icon="settings" aria-label="Speech settings" title="Speech settings"></button>
       </div>
+      <div id="soundHint" class="hintBar" data-helpdesk hidden><span id="soundHintText"></span><button id="hearCaller">Turn on computer sound</button></div>
       <div id="practiceBar" hidden>
         <div class="status"><strong id="practiceName"></strong><small id="practiceStatus" role="status"></small></div>
         <button id="practicePause" disabled>Pause</button>
@@ -115,10 +117,21 @@
           </div>
           <div class="scroll" id="conversation" hidden tabindex="0" aria-label="Speaker turns"></div>
           <div id="welcome" class="intro">
-            <div class="illustration" data-icon="wave"></div><h2>Ready to transcribe</h2>
-            <p>Choose your microphone, computer audio or both, then start transcription. <span id="introPrivacy">Audio and text stay on this device.</span></p>
-            <button id="example" data-icon="play">Try a sample recording</button>
-            <button id="pasteText" class="quiet">Paste a transcript</button>
+            <div class="illustration" data-icon="wave"></div>
+            <div id="ready">
+              <h2>Ready to transcribe</h2>
+              <p>Choose the microphone, the computer sound or both, then press Start transcription. <span id="introPrivacy">Audio and text stay on this PC.</span></p>
+              <button id="example" data-icon="play">Try a sample call</button>
+              <button id="pasteText" class="quiet">Paste a transcript</button>
+            </div>
+            <div id="firstModel" hidden>
+              <h2 id="setupTitle"></h2>
+              <p id="setupText"></p>
+              <progress id="setupProgress" max="100" aria-labelledby="setupTitle" hidden></progress>
+              <button id="setupStart" class="primary"></button>
+              <button id="setupCancel" hidden>Cancel</button>
+              <button id="setupOther" class="quiet">Choose another model</button>
+            </div>
           </div>
           <textarea id="text" hidden placeholder="Type or paste a transcript here…" aria-label="Transcript"></textarea>
           <div id="draft" aria-live="polite"></div>
@@ -163,16 +176,19 @@
       <button data-page="storage" data-icon="folder">Storage</button>
     </div>
     <div id="generalPage">
+      <div class="list">
+        <div class="row" id="versionRow"><span><span id="versionNow"></span><small id="updateStatus" role="status">Toolbox looks for updates by itself, and asks before it installs one.</small></span><button id="checkUpdate">Check for updates</button></div>
+      </div>
       <h2>Startup</h2>
       <div class="list">
-        <label class="row"><span>Start at login<small id="loginHelp">Launch Toolbox when you sign in.</small></span><input id="login" type="checkbox"></label>
-        <label class="row"><span>Keep running when the window closes<small>Reopen from the tray, menu bar or launcher.</small></span><input id="background" type="checkbox"></label>
+        <label class="row"><span>Start at login<small id="loginHelp">Toolbox starts when you sign in to this PC.</small></span><input id="login" type="checkbox"></label>
+        <label class="row"><span>Keep running when the window closes<small>Shortcuts and the clipboard history keep working. Open Toolbox again from the tray, menu bar or launcher.</small></span><input id="background" type="checkbox"></label>
       </div>
     </div>
     <div id="shortcutsPage" hidden>
       <div class="line"><h2>Keyboard shortcuts</h2><button class="quiet" id="resetKeys">Reset shortcuts</button></div>
       <div class="list">
-        <label class="row">Enable global shortcuts<input id="shortcuts" type="checkbox"></label>
+        <label class="row"><span>Global shortcuts<small>They work in every app while Toolbox is running.</small></span><input id="shortcuts" type="checkbox"></label>
         <div id="keys"></div>
       </div>
       <p id="shortcutHelp"></p>
@@ -185,9 +201,9 @@
     <div id="storagePage" hidden>
       <h2>Local files</h2>
       <div class="list">
-        <div class="row"><span>Default library<small id="root"></small></span><button id="changeFolder">Choose folder</button><button class="folder">Open ↗</button></div>
+        <div class="row"><span>Library folder<small id="root"></small></span><button id="changeFolder">Choose folder</button><button class="folder">Open ↗</button></div>
         <div id="folderPaths"></div>
-        <div class="row"><span>Existing files stay where they are.</span><button id="resetPaths">Use default for all</button></div>
+        <div class="row"><span>Keep everything in the library folder<small>For new files. The ones you have stay where they are.</small></span><button id="resetPaths">Use one folder</button></div>
         <div class="row">Preferences and snippets<button id="config">Open folder ↗</button></div>
         <div class="row"><span>Error log<small>Errors, updates and transcription speed. Never what was said or copied.</small></span><button id="openLog">Open folder ↗</button></div>
       </div>
@@ -222,7 +238,7 @@
         <div class="row choice"><span>Live transcription<small id="liveDetail"></small></span>
           <select id="liveModel" aria-label="Live transcription model"></select><select id="computeDevice" aria-label="Live transcription device" disabled></select></div>
         <div class="row choice"><span>Finished sentences<small id="finalDetail"></small></span>
-          <select id="finalModel" aria-label="Finished sentences model"></select><select id="finalDevice" aria-label="Finished lines device" disabled></select></div>
+          <select id="finalModel" aria-label="Finished sentences model"></select><select id="finalDevice" aria-label="Finished sentences device" disabled></select></div>
         <div class="row"><span id="testResult" role="status"></span><button id="usePicks" hidden>Use the best</button><button id="testDevice" disabled>Test models</button></div>
         <table id="testTable" hidden></table>
         <p id="testInfo" hidden></p>
@@ -232,18 +248,17 @@
       </div>
       <div class="line"><h2>Speech recognition</h2><span class="badge" id="speechReady"></span></div>
       <div class="list">
-        <div class="row"><span>Whisper<small id="cliStatus"></small></span><button id="checkSpeech">Check again</button></div>
-        <label class="row">Spoken language<select id="language">
+        <div class="row" id="cliRow"><span>Whisper<small id="cliStatus"></small></span><button id="checkSpeech">Check again</button></div>
+        <div class="row"><span>Speech model<small id="spaceUsed"></small></span><select id="models" aria-label="Speech model to download"></select><button id="forget" hidden>Remove</button><button class="primary" id="download">Download</button></div>
+        <div class="row" id="downloadRow" hidden><span id="downloadName" role="status"></span><progress id="progress" max="100" aria-labelledby="downloadName"></progress><button id="cancelDownload">Cancel</button></div>
+        <div class="row"><span>Your own model<small id="modelPath"></small></span><button id="model">Choose .bin file</button></div>
+        <label class="row"><span>Spoken language<small id="languageHelp"></small></span><select id="language">
         <option value="auto">Detect automatically</option><option value="no">Norwegian</option>
         <option value="en">English</option><option value="sv">Swedish</option><option value="da">Danish</option>
         <option value="de">German</option><option value="fr">French</option><option value="es">Spanish</option>
       </select></label>
-        <div class="row"><span>Your own model<small id="modelPath"></small></span><button id="model">Choose .bin file</button></div>
-        <div class="row"><select id="models" aria-label="Whisper model"></select><button id="forget" hidden>Remove</button><button class="primary" id="download">Download</button></div>
-        <div class="row" id="downloadRow" hidden><progress id="progress" max="100"></progress><button id="cancelDownload">Cancel</button></div>
       </div>
-      <div class="line"><small id="spaceUsed"></small><button id="clearSpeech">Remove speech downloads</button></div>
-      <p>Downloads are verified locally. Download the models you want to compare, then run the test above.</p>
+      <div class="line"><p>Every download is checked before it is used. To compare several, press Test models above.</p><button id="clearSpeech">Remove speech downloads</button></div>
       <h2>During transcription</h2>
       <div class="list">
         <label class="row"><span>Live drafts<small>Show the words while someone speaks. Only finished sentences are saved.</small></span><input type="checkbox" id="drafts"></label>
@@ -354,6 +369,14 @@
   </form>
 </dialog>
 <dialog id="picker"><h2>Choose what to capture</h2><div id="choices"></div><button id="cancelPick">Cancel</button></dialog>
-<div role="status" id="toast" hidden></div>
+<dialog id="leaveDialog" aria-labelledby="leaveHeading">
+  <form method="dialog">
+    <h2 id="leaveHeading"></h2>
+    <ul id="leaveNames"></ul>
+    <p id="leaveText"></p>
+    <div class="line"><button value="drop" class="danger">Quit without saving</button><span class="spacer"></span><button value="">Cancel</button><button id="leaveSave" class="primary" value="save" autofocus></button></div>
+  </form>
+</dialog>
+<div role="status" id="toast" popover="manual" hidden></div>
 </body>
 </html>

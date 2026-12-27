@@ -1,16 +1,3 @@
-:root {
-  --bg:light-dark(#f4f6f9,#12161d);
-  --panel:light-dark(#fff,#1b212b);
-  --ink:light-dark(#182335,#ebf0f7);
-  --muted:light-dark(#58677c,#a7b5ca);
-  --line:light-dark(#dee4ec,#323c49);
-  --accent:light-dark(#006e62,#61dfc5);
-  --hover:light-dark(#e6f5f1,#163c37);
-  --subtle:light-dark(#f7f9fc,#202935);
-  --blue:light-dark(#3559ad,#adc5ff);
-  --pale:light-dark(#e9efff,#2b385b);
-  --shadow:0 2px 4px #101c3506,0 1px 2px #101c3504;
-}
 aside { background:#112033; padding-inline:12px; width:184px }
 aside header { margin:0 8px 40px; gap:12px }
 aside button { color:#c4d0e0; font-weight:500 }
@@ -34,6 +21,7 @@ main:has(#transcripts:not([hidden])) { padding:24px clamp(18px,2.4vw,40px) }
 #listen.recording::before { border-radius:1px }
 #sessionState { font-size:13px; font-weight:600; font-variant-numeric:tabular-nums }
 #sessionState::before { background:var(--accent); box-shadow:0 0 0 3px var(--hover) }
+#sessionState.needed::before { background:var(--warning); box-shadow:0 0 0 3px color-mix(in srgb,var(--warning) 20%,transparent) }
 #sessionState.recording::before { background:#df324b; box-shadow:0 0 0 3px #df324b25; animation:pulse 1.6s infinite }
 @keyframes pulse { 50% { opacity:.45 } }
 .callTools, .sheet, #settings .list {
@@ -44,16 +32,16 @@ main:has(#transcripts:not([hidden])) { padding:24px clamp(18px,2.4vw,40px) }
 #speechInfo { font-size:12px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; margin-top:1px }
 .inputs { display:flex; gap:clamp(12px,1.55vw,28px); flex-wrap:wrap }
 .inputs label { display:flex; align-items:center; gap:7px; font-size:13px; font-weight:500; cursor:pointer }
-:is(#settings,#transcripts,#practiceDialog) input[type=checkbox] {
+:is(#settings,#captures,#transcripts,#practiceDialog) input[type=checkbox] {
   appearance:none; width:34px; height:20px; border-radius:30px; padding:3px; border:0; margin:0; cursor:pointer;
   background:light-dark(#8794a5,#566477); flex:none
 }
-:is(#settings,#transcripts,#practiceDialog) input[type=checkbox]::before {
+:is(#settings,#captures,#transcripts,#practiceDialog) input[type=checkbox]::before {
   display:block; content:''; width:14px; height:14px; background:white; border-radius:50%; box-shadow:0 1px 2px #0002; transition:transform .14s
 }
-:is(#settings,#transcripts,#practiceDialog) input[type=checkbox]:checked { background:var(--accent) }
-:is(#settings,#transcripts,#practiceDialog) input[type=checkbox]:checked::before { transform:translateX(14px); background:light-dark(white,#10251f) }
-:is(#settings,#transcripts,#practiceDialog) input[type=checkbox]:disabled { opacity:.48; cursor:default }
+:is(#settings,#captures,#transcripts,#practiceDialog) input[type=checkbox]:checked { background:var(--accent) }
+:is(#settings,#captures,#transcripts,#practiceDialog) input[type=checkbox]:checked::before { transform:translateX(14px); background:light-dark(white,#10251f) }
+:is(#settings,#captures,#transcripts,#practiceDialog) input[type=checkbox]:disabled { opacity:.48; cursor:default }
 #workspace { display:flex; flex:1; min-height:0 }
 .sheet { flex:1; min-width:0; display:flex; flex-direction:column; min-height:0; overflow:hidden }
 .sheetTitle,.sheetFoot { flex:none; display:flex; align-items:center; gap:6px; padding:12px 16px; border-bottom:1px solid var(--line) }
@@ -81,6 +69,10 @@ main:has(#transcripts:not([hidden])) { padding:24px clamp(18px,2.4vw,40px) }
 .illustration svg { width:28px; height:28px }
 #example { padding:9px 15px; color:var(--accent) }
 #pasteText { margin-top:5px }
+.intro > div:not(.illustration) { display:flex; flex-direction:column; align-items:center; width:100% }
+#firstModel progress { flex:none; width:min(320px,80%); height:8px; margin:4px 0 14px }
+#firstModel p { max-width:430px }
+#setupOther { margin-top:5px }
 .plain { white-space:pre-wrap; margin:8px 12px; color:var(--ink); font-size:14px }
 .turn { --tint:var(--accent); --fill:var(--hover); border-radius:9px; padding:10px 12px; display:flex; gap:12px; align-items:start; margin:2px 0 }
 .tint1 { --tint:var(--blue); --fill:var(--pale) }
@@ -107,7 +99,7 @@ main:has(#transcripts:not([hidden])) { padding:24px clamp(18px,2.4vw,40px) }
 #playback { display:block; width:100%; height:34px; margin-top:7px }
 .badge { color:var(--accent); background:var(--hover); padding:4px 10px; border-radius:20px; font-size:12px; font-weight:550 }
 .badge::first-letter { text-transform:uppercase }
-.badge.warning { color:light-dark(#884900,#f0c079); background:light-dark(#fff2da,#473526) }
+.badge.warning { color:var(--warning); background:light-dark(#fff2da,#473526) }
 #settings { max-width:940px }
 #settingsTabs { display:flex; gap:4px; flex-wrap:wrap; padding:5px; margin:22px 0 28px; background:var(--panel); border:1px solid var(--line); border-radius:13px; box-shadow:var(--shadow) }
 #settingsTabs button { flex:1; color:var(--muted); border:none; padding:10px 8px }
@@ -118,12 +110,12 @@ main:has(#transcripts:not([hidden])) { padding:24px clamp(18px,2.4vw,40px) }
 #settings .row small { line-height:1.5; font-size:12.5px; max-width:62ch }
 #settings p { margin:10px 2px; max-width:86ch; line-height:1.6 }
 #settings .row > :is(input[type=text], select) { min-width:0; width:clamp(180px,39%,380px); max-width:45%; font-size:13px; font-weight:450 }
-#settings .row > #models { max-width:none; flex:1 }
-#settings .row > :is(input[type=text],select,input[type=number]), #keys button { background:var(--subtle) }
+#settings .row > #models { max-width:none; flex:0 1 370px }
+#settings .row > :is(input[type=text],select,input[type=number]), #keys button { background-color:var(--subtle) }
 #settings #keys button { font-weight:500; font-size:12px; font-family:ui-monospace,monospace }
 #settings .row button { padding:7px 12px }
 #settings .row button:not(.primary) { color:var(--accent) }
-#settings .row button:is(#forget,#forgetSpeaker),#clearSpeech { color:light-dark(#9c2336,#ffa5b4) }
+#settings .row button:is(#forget,#forgetSpeaker),#clearSpeech { color:var(--problem) }
 #folderPaths { border-block:1px solid var(--line) }
 #saveStatus { font-size:12px; margin:0 }
 @media(max-width:1120px) {
@@ -165,9 +157,6 @@ main:has(#transcripts:not([hidden])) { padding:24px clamp(18px,2.4vw,40px) }
   .callView { gap:10px }
   .intro { padding:10px }
   .intro .illustration { display:none }
-}
-@media(prefers-reduced-motion:reduce) {
-  *, *::before { animation:none !important; transition:none !important; scroll-behavior:auto !important }
 }
 #chapters { display:flex; margin-top:8px; gap:5px; flex-wrap:wrap }
 #chapters button { flex:auto; color:var(--muted); font-size:12px; padding:3px 6px; border-radius:6px }
@@ -235,8 +224,8 @@ main:has(#transcripts:not([hidden])) { padding:24px clamp(18px,2.4vw,40px) }
 .linkChip { flex:none; font-size:12px; font-weight:550; padding:4px 10px; border-radius:20px; background:var(--subtle); color:var(--muted); border:1px solid var(--line); white-space:nowrap }
 .linkChip::before { content:''; display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:6px; background:currentColor; vertical-align:1px }
 .linkChip[data-state=connected] { color:var(--accent); background:var(--hover) }
-.linkChip:is([data-state=connecting],[data-state=pairing]) { color:light-dark(#884900,#f0c079) }
-.linkChip:is([data-state=new],[data-state=refused],[data-state=offline]) { color:light-dark(#9c2336,#ffa5b4) }
+.linkChip:is([data-state=connecting],[data-state=pairing]) { color:var(--warning) }
+.linkChip:is([data-state=new],[data-state=refused],[data-state=offline]) { color:var(--problem) }
 /* Activate HelpDesk features is off: nothing about HelpDesk shows outside its settings page. */
 body.helpdeskOff [data-helpdesk] { display:none !important }
 /* A demo conversation always hears the microphone alone, goes to HelpDesk and saves nothing. */
@@ -245,7 +234,7 @@ body.inDemo .callTools .inputs, body.inDemo #callMode { display:none }
 #settings .row > .linkChip { flex:none }
 #helpdeskPairRow > output { flex:1 }
 .pairCode { font:600 22px/1.2 ui-monospace,monospace; letter-spacing:.08em; user-select:all }
-#settings p.problem, .panelBody p.problem { color:light-dark(#9c2336,#ffa5b4) }
+#settings p.problem, .panelBody p.problem { color:var(--problem) }
 #settings p.problem { margin:0; padding:10px 18px; max-width:none; border-top:1px solid var(--line) }
 .modeSwitch { flex:none; display:flex; border:1px solid var(--line); border-radius:20px; overflow:hidden }
 .modeSwitch button { border:0; border-radius:0; padding:4px 12px; font-size:12px; background:transparent; color:var(--muted) }
@@ -263,10 +252,10 @@ body.inDemo .callTools .inputs, body.inDemo #callMode { display:none }
 .panelBody > .quiet { align-self:flex-start; margin-top:auto; padding-inline:0; background:none }
 .panelBody > .quiet:hover { text-decoration:underline }
 #helpdeskPanel .sheetTitle { flex-wrap:wrap }
-.panelBody .paused { color:light-dark(#884900,#f0c079) }
+.panelBody .paused { color:var(--warning) }
 .pauseRow { display:flex; align-items:center; gap:9px; font-weight:550; cursor:pointer }
 #settings .row > #helpdeskTarget { min-width:0; width:clamp(180px,39%,380px); max-width:45%; font-size:13px; background:var(--subtle) }
-#settings p.warning { color:light-dark(#884900,#f0c079); margin:0; padding:8px 18px; max-width:none }
+#settings p.warning { color:var(--warning); margin:0; padding:8px 18px; max-width:none }
 @media(max-width:1000px) { #helpdeskPanel { flex-basis:200px } }
 #callList { display:none; flex-direction:column; min-height:0; flex:1 1 auto; margin-top:10px }
 body.callsMode #callList { display:flex }
@@ -288,3 +277,24 @@ body.callsMode nav button { font-size:0; gap:0; padding:9px 0; margin:0; justify
 body.callsMode nav button svg { display:block; width:19px; height:19px }
 body.callsMode aside .spacer { flex:0 0 8px }
 @media(max-width:920px){ body.callsMode aside { width:170px } }
+
+/* Something to know before starting, with the button that puts it right. */
+.hintBar { display:flex; align-items:center; gap:12px; padding:8px 14px 8px 20px; font-size:13px; color:var(--warning); background:color-mix(in srgb,var(--warning) 9%,var(--panel)); border:1px solid color-mix(in srgb,var(--warning) 30%,var(--line)); border-radius:12px }
+.hintBar span { flex:1 }
+.hintBar button { padding:5px 11px; font-size:12px }
+body.inDemo #soundHint { display:none }
+/* Until the first words: that Toolbox is listening, or that it hears nothing. */
+#conversation:not(:has(.turn)) .liveTurns[data-hint]::before { content:attr(data-hint); display:block; padding:28px 18px; text-align:center; color:var(--muted); font-size:13.5px }
+#updating { margin:0 14px 8px; font-size:12px; line-height:1.45; color:#91f4e2 }
+.captureOptions { margin-top:20px }
+#captures .captureOptions .row { font-weight:500; gap:10px 20px; flex-wrap:wrap; padding:13px 18px }
+#captures .captureOptions .row > span { flex:1 1 230px }
+#captures .captureOptions label { display:flex; align-items:center; gap:8px; font-size:13px; cursor:pointer }
+#captures .captureOptions small { font-size:12.5px; line-height:1.5 }
+#captures .captureOptions select, #kind { font-size:13px; padding-block:6px }
+#keys .row.off > :is(.description,button) { opacity:.55 }
+#settings #cliRow small, #settings #versionRow small { max-width:none }
+#downloadName { flex:none !important; min-width:110px }
+#shotKeys button { padding:0 4px; font-size:inherit; border:0 }
+#shotKeys button:hover { background:none; text-decoration:underline }
+.callTools .gear { margin-left:auto }

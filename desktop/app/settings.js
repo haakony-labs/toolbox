@@ -2,7 +2,7 @@
 const fields = ['cursor','center','minimized','history', 'capacity', 'background', 'shortcuts', 'language', 'drafts', 'speakers', 'saveSound',
   'login','keepImages','keepFiles','paste','fps','microphone','output','autoSave','shotDelay','autoMp4','saveLive','splitAfter','speechEngine']
 const keyNames = { nextWindow: 'Next window of this app', previousWindow: 'Previous window of this app', clipboard: 'Quick picker', screenshot: 'Take screenshot', screenshotDelay: 'Screenshot in 3 seconds', record: 'Record screen', transcribe: 'Transcribe' }
-let tools = {}, binding, lastSound
+let tools = {}, checkingTools = true, binding, lastSound
 const keyLabel = value => value.replace('CommandOrControl', data.mac ? 'Cmd' : 'Ctrl').replace('Alt', data.mac ? 'Option' : 'Alt')
 
 function renderFolders() {
@@ -67,8 +67,9 @@ function renderKeys() {
     const row = element('div', null, 'row')
     const display = keyLabel(value)
     const control = button(display, () => {
+      if (binding) return control.blur()
       binding = name
-      control.textContent = 'Press shortcut…'
+      control.textContent = 'Press the new keys…'
       control.focus()  // WebKit doesn't focus a clicked button, so its keys would go elsewhere.
       // The current shortcuts would otherwise swallow their own keys before this sees them.
       api.pauseShortcuts?.(true)
@@ -78,6 +79,8 @@ function renderKeys() {
       binding = null
       control.textContent = display
     }
+    control.title = 'Change the keys. Esc keeps them as they are.'
+    control.setAttribute('aria-label', keyNames[name] + ': ' + display)
     control.onkeydown = event => {
       if (!binding || event.key === 'Tab') return
       event.preventDefault()
@@ -85,8 +88,10 @@ function renderKeys() {
       const key = event.code.replace(/^(Key|Digit)/, '')
       const mods = [(data.mac ? event.metaKey : event.ctrlKey) && 'CommandOrControl', event.altKey && 'Alt',
         event.shiftKey && 'Shift', !data.mac && event.metaKey && 'Super'].filter(Boolean)
-      if (!mods.length && !/^F(1[3-9]|2[0-4])$/.test(key)) return
-      if (!/^([A-Z0-9]|F[1-9]|F1[0-9]|F2[0-4])$/.test(key)) return
+      const held = keyLabel(mods.join('+'))
+      if (['Control', 'Alt', 'AltGraph', 'Shift', 'Meta', 'OS'].includes(event.key)) return control.textContent = held ? held + '+…' : 'Press the new keys…'
+      if (!/^([A-Z0-9]|F[1-9]|F1[0-9]|F2[0-4])$/.test(key)) return control.textContent = 'Use a letter, digit or F key'
+      if (!mods.length && !/^F(1[3-9]|2[0-4])$/.test(key)) return control.textContent = data.mac ? 'Hold Cmd or Option too' : 'Hold Ctrl or Alt too'
       control.blur()
       saveSettings({ ...data.settings.keys, [name]: [...mods, key].join('+') })
     }
@@ -99,12 +104,18 @@ function renderKeys() {
       saveSettings()
     }
     row.append(toggle, description(keyNames[name], toggle.checked && data.settings.shortcuts ? keyIssue(name).replace(/^n/, 'N') : ''), control)
+    row.classList.toggle('off', !toggle.checked || !data.settings.shortcuts)
     $('keys').append(row)
   }
+  $('resetKeys').disabled = Object.entries(data.defaults).every(([name, keys]) => data.settings.keys[name] === keys)
 }
 // The Captures page says which keys take a screenshot, and why they would not.
 function renderShotKeys() {
   const { enabled, keys, shortcuts } = data.settings
+  const needs = api.native && !checkingTools && !tools.ffmpeg
+  $('recordHint').textContent = needs ? 'Recording needs FFmpeg, which is not installed on this PC.' :
+    'Toolbox is minimized while it records. To stop, ' + (data.shortcuts.includes('record') ? 'press ' + keyLabel(keys.record) + ' or ' : '') + 'open Toolbox again.'
+  $('recordHint').classList.toggle('warning', !!needs)
   if (!shortcuts) {
     const on = button('Turn on', () => { $('shortcuts').checked = true; saveSettings() })
     on.className = 'quiet'
@@ -118,10 +129,30 @@ function renderShotKeys() {
     enabled.screenshotDelay && line('screenshotDelay', 'takes one after 3 seconds')].filter(Boolean).join(' ')
 }
 
-$('resetKeys').onclick = () => saveSettings(data.defaults)
+$('resetKeys').onclick = async () => { if (await confirm('Set all shortcuts back to the standard keys?')) saveSettings(data.defaults) }
 $('model').onclick = () => applyState(api.model())
 $('config').onclick = () => api.folder('config')
 $('openLog').onclick = () => api.folder('log')
+$('checkUpdate').onclick = async () => {
+  $('checkUpdate').disabled = true
+  $('updateStatus').textContent = 'Looking for a newer version…'
+  try {
+    const version = await api.checkUpdate()
+    $('updateStatus').textContent = version ? 'Version ' + version + ' is available.' : 'You have the newest version.'
+  } catch (error) {
+    $('updateStatus').textContent = 'Could not check. Is this PC online?'
+    $('updateStatus').title = String(error.message || error)
+  } finally { $('checkUpdate').disabled = false }
+}
+// The update itself is asked about and installed by the app (update.rs). This shows how far it is.
+api.updateProgressEvent?.(({ version, state, percent }) => {
+  const text = { downloading: 'Downloading ' + version + ' · ' + percent + ' %', waiting: version + ' is ready. It installs after this.', installing: 'Installing ' + version + '…' }[state]
+  $('updating').hidden = !text
+  $('updating').textContent = text || ''
+  if (text) $('updateStatus').textContent = text
+  else if ($('updateStatus').textContent) $('updateStatus').textContent = 'Version ' + version + ' is available.'
+  $('checkUpdate').disabled = !!text
+})
 $('changeFolder').onclick = () => applyState(api.chooseFolder('library'))
 api.preferencesEvent(state => applyState(state))
 
@@ -188,15 +219,17 @@ $('scanDevices').onclick = refreshDevices
 api.cpuFallbackEvent(() => { usingCPU = true; renderTools() })
 function renderTools() {
   renderHardware()
-  $('cliStatus').textContent = tools.speech ? 'whisper-cli is ready' : data.mac ? 'Install with brew install whisper.cpp' : 'Install whisper-cli or use a build with Whisper included.'
+  renderShotKeys()
+  $('cliRow').hidden = !!tools.speech
+  $('cliStatus').textContent = tools.speech ? 'Ready' : api.native ? 'The speech program that comes with Toolbox was not found. Install Toolbox again.' : data.mac ? 'Install with brew install whisper.cpp' : 'Install whisper-cli or use a build with Whisper included.'
   $('ffmpegStatus').textContent = tools.ffmpeg ? 'Ready to export GIF and MP4' : 'Install FFmpeg for GIF and MP4 exports.'
   const ready = tools.speech && data.settings.model
   const outside = routeText()
-  $('speechReady').textContent = ready ? 'Ready on device' : 'Setup needed'
-  $('speechReady').classList.toggle('warning', !ready)
-  $('speechInfo').textContent = outside && activity !== 'practice' ? outside : ready ? 'Whisper · ' + data.settings.model.split('/').pop().replace(/^ggml-|\.bin$/g,'') +
+  $('speechReady').textContent = ready ? 'Ready on this PC' : checkingTools ? 'Checking…' : 'Setup needed'
+  $('speechReady').classList.toggle('warning', !ready && !checkingTools)
+  $('speechInfo').textContent = outside && activity !== 'practice' ? outside : ready ? 'Whisper ' + modelName(data.settings.model) +
     ' · ' + ($('language').selectedOptions[0]?.text || 'Auto') +
-    (usingCPU || data.compute?.fallback ? ' · CPU fallback' : data.compute ? ' · ' + data.compute.current.name : '') : 'Choose a model in Speech settings'
+    (usingCPU || data.compute?.fallback ? ' · CPU fallback' : data.compute ? ' · ' + data.compute.current.name : '') : checkingTools ? '' : 'No speech model yet'
   $('speechInfo').title = $('speechInfo').textContent
   renderSession()
   $('soundInfo').textContent = data.mac ? 'System audio requires macOS 14.2 or later and permission to capture. Select a virtual input as a fallback.' :
@@ -213,6 +246,7 @@ async function checkTools() {
     'Requires Accessibility and Automation access. Cmd + the backtick key also works natively.' : 'Requires xdotool and xprop on X11.')
   if (data.wayland) windowKeys().catch(() => {})
   tools = await api.tools()
+  checkingTools = false
   renderTools()
 }
 $('checkTools').onclick = $('checkSpeech').onclick = checkTools
@@ -220,7 +254,8 @@ $('checkTools').onclick = $('checkSpeech').onclick = checkTools
 api.portalNoticeEvent(notify)
 $('portal').onclick = () => applyState(api.waylandSession(!data.portal?.connected && !data.portal?.pending))
 function renderSettings() {
-  $('version').textContent = 'Desktop · ' + data.version
+  $('version').textContent = 'Version ' + data.version
+  $('versionNow').textContent = 'Version ' + data.version
   const settings = data.settings
   for (const id of fields) {
     const field = $(id)
@@ -233,6 +268,7 @@ function renderSettings() {
   if ($('saveAudio').checked) $('saveLive').checked = true
   renderShotKeys()
   $('login').disabled = !data.packaged
+  $('versionRow').hidden = !api.native
   if (!data.packaged) $('loginHelp').textContent = 'Available in a packaged build.'
   $('waylandRow').hidden = !data.wayland
   $('portal').disabled = !settings.history
@@ -255,20 +291,21 @@ function renderSettings() {
   $('folderPaths').replaceChildren()
   for (const kind of ['Screenshot','Recording','Transcript']) {
     const row = element('div', '', 'row')
-    row.append(description(kind + 's',settings.paths[kind] || 'Default library'),
+    row.append(description(kind + 's', settings.paths[kind] || 'In the library folder'),
       button('Choose folder', () => applyState(api.chooseFolder(kind))),
       button('Open ↗', () => api.folder(kind)))
     $('folderPaths').append(row)
   }
   $('resetPaths').disabled = !Object.keys(settings.paths).length
   const size = data.models.reduce((bytes,m) => bytes + (m.cached ? m.size : 0), data.speakerReady ? 29292449 : 0)
-  $('spaceUsed').textContent = 'Downloaded speech models · ' + fileSize(size)
+  $('spaceUsed').textContent = size ? 'Downloaded so far · ' + fileSize(size) : 'Larger models make fewer mistakes, and need a faster PC.'
   $('clearSpeech').hidden = size === 0
   const own = settings.model && !data.models.some(m => m.path === settings.model)
-  $('modelPath').textContent = own ? settings.model : 'A Whisper .bin file from somewhere else, used for the live text.'
-  const previous = $('models').value || data.models.find(m => settings.model.endsWith('ggml-' + m.id + '.bin'))?.id || 'base'
-  $('models').replaceChildren(...data.models.map(m => new Option(
-    m.id + ' · ' + Math.round(m.size / 1e6) + ' MB' + (m.cached ? ' · downloaded' : ''), m.id)))
+  $('modelPath').textContent = own ? settings.model : 'A Whisper .bin file you have from somewhere else. It is used for the live text.'
+  $('languageHelp').textContent = settings.language === 'auto' ? 'Choosing the language you speak is faster, and Norwegian is not mistaken for Swedish or Danish.' : ''
+  const previous = $('models').value || data.models.find(m => settings.model.endsWith('ggml-' + m.id + '.bin'))?.id || firstModel().id
+  $('models').replaceChildren(...data.models.toSorted((a, b) => a.size - b.size).map(m => new Option(
+    modelName(m.path) + ' · ' + megabytes(m.size) + ' · ' + (m.cached ? 'downloaded' : modelHints[m.id]), m.id)))
   $('models').value = previous
   $('speakerModel').hidden = data.speakerReady
   $('forgetSpeaker').hidden = !data.speakerReady
@@ -291,25 +328,36 @@ $('clearSpeech').onclick = async () => {
     return applyState(api.clearSpeech())
 }
 $('cancelDownload').onclick = () => api.cancelDownload()
-api.progressEvent(value => { $('progress').value = value })
+api.progressEvent(value => { $('progress').value = $('setupProgress').value = value })
 $('forgetSpeaker').onclick = async () => {
   if (await confirm('Move the speaker model to the trash?')) return applyState(api.forgetModel('speaker'))
 }
 $('download').onclick = () => downloadModel($('models').value)
 $('speakerModel').onclick = () => downloadModel('speaker')
 $('npuFiles').onclick = () => getNpuFiles()
+// True once it is there, false when the user cancelled.
 async function downloadModel(id, forModel) {
-  $('progress').value = 0
+  $('progress').value = $('setupProgress').value = 0
   $('downloadRow').hidden = false
+  $('downloadName').textContent = id === 'npu' ? 'NPU files' : id === 'speaker' ? 'Speaker model' : modelName(data.models.find(m => m.id === id).path)
   lockHardware()
+  renderSession()
   const controls = ['clearSpeech','download','models','speakerModel','listen','forget','forgetSpeaker','npuFiles']
   for (const key of controls) $(key).disabled = true
   try {
-    await applyState(api.download(id, forModel))
-    notify(id === 'speaker' ? 'Model verified and enabled' : 'Download verified')
+    // Not saved settings, so a failure is not theirs.
+    const state = await api.download(id, forModel)
+    await applyState(state)
+    notify(id === 'speaker' ? 'Speakers are told apart from now on.' : $('downloadName').textContent + ' is downloaded and ready.')
+    return true
+  } catch (error) {
+    if (!/cancelled/i.test(error)) throw error
+    notify('Download cancelled')
+    return false
   } finally {
     $('downloadRow').hidden = true
     lockHardware()
     for (const key of controls) $(key).disabled = false
+    renderSession()
   }
 }

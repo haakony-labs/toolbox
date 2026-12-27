@@ -3,16 +3,28 @@ const api = window.toolbox
 const $ = id => document.getElementById(id)
 let data, copies = [], editing, timer, activity = '', clockTimer
 
-function notify(message, duration = 3500) {
+// A notice lies above everything, also an open dialog: showing it again brings it to the top.
+function notify(message, duration = 3500, problem = false) {
   clearTimeout(timer)
-  $('toast').textContent = message
-  $('toast').hidden = false
-  timer = setTimeout(() => { $('toast').hidden = true }, duration)
+  const toast = $('toast')
+  toast.textContent = message
+  toast.classList.toggle('problem', problem)
+  toast.setAttribute('role', problem ? 'alert' : 'status')
+  if (toast.matches(':popover-open')) toast.hidePopover()
+  toast.hidden = false
+  toast.showPopover()
+  timer = setTimeout(hideToast, duration)
 }
+function hideToast() {
+  clearTimeout(timer)
+  if ($('toast').matches(':popover-open')) $('toast').hidePopover()
+  $('toast').hidden = true
+}
+$('toast').onclick = hideToast
 
 function failure(err) {
   const message = String(err.message || err).replace(/^Error invoking remote method '[^']+': Error: /, '')
-  notify(message, 8000)
+  notify(message, 8000, true)
 }
 window.addEventListener('unhandledrejection', event => failure(event.reason))
 
@@ -31,7 +43,11 @@ function button(label, click) {
 
 function tab(id) {
   for (const section of document.querySelectorAll('main section')) section.hidden = section.id !== id
-  for (const item of document.querySelectorAll('nav button')) item.classList.toggle('current', item.dataset.tab === id)
+  for (const item of document.querySelectorAll('nav button')) {
+    item.classList.toggle('current', item.dataset.tab === id)
+    if (item.dataset.tab === id) item.setAttribute('aria-current', 'page')
+    else item.removeAttribute('aria-current')
+  }
   // Transcripts trades the menu labels for the conversation list; the icons still switch pages.
   document.body.classList.toggle('callsMode', id === 'transcripts')
   document.querySelector('main').scrollTop = 0
@@ -42,6 +58,9 @@ function tab(id) {
   if (id === 'clipboard') $('search').focus()
   if (id === 'captures' || id === 'transcripts') refreshLibrary()
 }
+
+// 1:05, or 1:02:05 once it has gone on for an hour.
+const clock = seconds => timecode(seconds).replace(/^00:0?/, '')
 
 // Reserve the session before awaiting permission dialogs or device initialization.
 function setActivity(name) {
@@ -75,8 +94,8 @@ function setActivity(name) {
   const start = Date.now()
   function tick() {
     const sec = Math.floor((Date.now() - start) / 1000)
-    if (name === 'transcribe') $('sessionState').textContent = 'Live · ' + timecode(sec)
-    $('stop').textContent = '■ Stop  ' + Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0')
+    if (name === 'transcribe') $('sessionState').textContent = 'Live · ' + clock(sec)
+    $('stop').textContent = '■ Stop  ' + clock(sec)
   }
   tick()
   clockTimer = setInterval(tick, 1000)
@@ -101,7 +120,7 @@ function renderClips() {
   const saved = $('snippets')
   history.replaceChildren()
   saved.replaceChildren()
-  $('clear').disabled = !copies.length
+  $('clear').hidden = !copies.length
   for (const item of copies.filter(c => matches(c.text))) {
     const row = element('div', '', 'row')
     if (item.preview) {
@@ -116,10 +135,10 @@ function renderClips() {
     history.append(row)
   }
   if (!history.childElementCount) {
-    const empty = element('div', query ? 'No matching copies.' : 'Copy text or an image to get started.', 'empty')
+    const empty = element('div', query && copies.length ? 'No matching copies.' : 'Nothing copied yet. Copy text or a picture in any app, and it shows here.', 'empty')
     if (!data.settings.history) {
-      empty.textContent = 'History is off. Keep recent copies in memory while Toolbox runs.'
-      empty.append(button('Enable history', () => {
+      empty.textContent = 'History is off. Turn it on to keep your recent copies in memory while Toolbox runs.'
+      empty.append(button('Turn on', () => {
         $('history').checked = true
         return saveSettings()
       }))
@@ -134,7 +153,8 @@ function renderClips() {
       button('Copy', () => copy(item, true)), button('Edit', () => edit(item)))
     saved.append(row)
   }
-  if (!saved.childElementCount) saved.append(element('div', query ? 'No matching snippets.' : 'No snippets yet.', 'empty'))
+  if (!saved.childElementCount) saved.append(element('div', query ? 'No matching snippets.' :
+    $('folders').value ? 'No snippets in this folder.' : 'No snippets yet. Save a text you use often, and it is always a click away.', 'empty'))
 }
 
 function edit(item, text = '') {
@@ -144,8 +164,15 @@ function edit(item, text = '') {
   $('group').value = item?.group || $('folders').value
   $('body').value = item?.text || text
   $('delete').hidden = !item
+  snippetBefore = snippetText()
   $('snippetDialog').showModal()
   $('name').focus()
+}
+// What was typed is only thrown away when the user says so.
+let snippetBefore = ''
+const snippetText = () => ['name', 'group', 'body'].map(id => $(id).value).join('\0')
+async function leaveSnippet() {
+  if (snippetText() === snippetBefore || await confirm('Discard what you typed in this snippet?')) $('snippetDialog').close()
 }
 
 async function submit(value) {
@@ -162,27 +189,71 @@ async function refreshHistory() {
   renderClips()
 }
 
+const underWay = { transcribe: 'the transcription', import: 'the transcription', practice: 'the sample call', record: 'the recording' }
+const stopFirst = () => notify('Stop ' + (underWay[activity] || 'what is running') + ' first.')
 function action(name) {
-  if (document.querySelector('dialog[open]')) return
-  if (name === 'busy') return notify('Stop the active session before quitting.')
+  if (name === 'leave') return askToLeave()
+  if (name === 'busy') return stopFirst()
+  if (document.querySelector('dialog[open]')) return notify('Close the open dialog first.')
   if (name === 'clipboard' || name === 'settings') return tab(name)
   tab(name === 'transcribe' ? 'transcripts' : 'captures')
   $(name === 'transcribe' ? 'listen' : 'record').click()
 }
 
-for (const node of document.querySelectorAll('nav button')) {
-  node.onclick = () => tab(node.dataset.tab)
-  node.title = node.textContent.trim()
-  node.setAttribute('aria-label', node.title)
+// Quitting, or restarting for an update, with transcripts that were never saved (leave.rs asks).
+function askToLeave() {
+  const unsaved = unsavedCalls()
+  if (!unsaved.length) return api.leave(true)
+  if ($('leaveDialog').open) return
+  tab('transcripts')
+  const one = unsaved.length === 1
+  $('leaveHeading').textContent = one ? 'Save this transcript before quitting?' : 'Save ' + unsaved.length + ' transcripts before quitting?'
+  $('leaveNames').replaceChildren(...unsaved.map(call => element('li', call.title + ' · ' + timeOf(call.started))))
+  $('leaveText').textContent = one ? 'It is lost if you quit without saving.' : 'They are lost if you quit without saving.'
+  $('leaveSave').textContent = one ? 'Save and quit' : 'Save all and quit'
+  $('leaveDialog').returnValue = ''
+  $('leaveDialog').showModal()
 }
+$('leaveDialog').onclose = async () => {
+  const choice = $('leaveDialog').returnValue
+  if (choice !== 'save') return api.leave(choice === 'drop')
+  try {
+    for (const call of unsavedCalls()) await saveCall(call)
+    await api.leave(true)
+  } catch (error) {
+    failure(error)
+    await api.leave(false)
+  }
+}
+
+for (const [index, node] of document.querySelectorAll('nav button').entries()) {
+  node.onclick = () => tab(node.dataset.tab)
+  const name = node.textContent.trim()
+  node.title = name + ' · ' + (navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl+') + (index + 1)
+  node.setAttribute('aria-label', name)
+}
+// The keys most programs have: Ctrl+1 to 4 for the pages, Ctrl+F to search the page, Ctrl+S to save.
+window.addEventListener('keydown', event => {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || document.querySelector('dialog[open]')) return
+  const key = event.key.toLowerCase(), page = document.querySelectorAll('nav button')[Number(key) - 1]
+  const search = [$('search'), $('transcriptSearch')].find(field => field.checkVisibility())
+  if (page) page.click()
+  else if (key === 'f' && search) {
+    search.scrollIntoView({ block: 'nearest' })
+    search.select()
+  } else if (key === 's' && !$('transcripts').hidden) $('saveText').click()
+  else return
+  event.preventDefault()
+})
 for (const node of document.querySelectorAll('.folder')) node.onclick = () => api.folder(node.dataset.kind || 'library')
 $('search').oninput = renderClips
 $('search').onkeydown = e => {
   if (e.key === 'Enter') document.querySelector('#clipboard .row button')?.click()
 }
 $('add').onclick = () => edit(null)
-$('clear').onclick = () => api.clear()
-$('cancel').onclick = () => $('snippetDialog').close()
+$('clear').onclick = async () => { if (await confirm('Remove all recent copies? Snippets stay.')) api.clear() }
+$('cancel').onclick = leaveSnippet
+$('snippetDialog').oncancel = event => { event.preventDefault(); leaveSnippet() }
 $('snippetDialog').onclose = () => { $('snippetForm').reset(); editing = null }
 $('delete').onclick = async () => { if (await confirm('Delete this snippet?')) submit(null) }
 $('snippetForm').onsubmit = e => {
@@ -198,6 +269,7 @@ window.ready = new Promise(resolve => window.addEventListener('DOMContentLoaded'
   checkTools()
   renderSettings()
   renderFolders()
+  renderCalls()
   await refreshHistory()
 })
 

@@ -12,12 +12,30 @@ function captureCall() {
   shownCall.aliases = new Map(aliases)
   shownCall.exportable = practiceExportable
 }
-const unsavedCall = call => call === shownCall ? $('text').value !== savedTranscript : call.text !== call.saved
+// The first line of a transcript says when it was made. That alone is nothing to save.
+const spokenText = text => text.replace(/^Transcript [^\n]*(\n+|$)/, '')
+const unsavedCall = call => {
+  const [text, saved] = call === shownCall ? [$('text').value, savedTranscript] : [call.text, call.saved]
+  return text !== saved && !!spokenText(text).trim()
+}
+async function saveCall(call) {
+  const text = call === shownCall ? $('text').value : call.text
+  await api.saveText(text)
+  if (call === shownCall) {
+    practiceExportable = false
+    savedTranscript = text
+    updateCount()
+  } else {
+    call.saved = text
+    call.exportable = false
+    renderCalls()
+  }
+}
 
 // Start a new conversation in the editor. An empty, untouched one is reused rather than left behind.
 function beginConversation(title, options = {}) {
   captureCall()
-  const blank = shownCall && !shownCall.text.trim() && !shownCall.options.url && !shownCall.live
+  const blank = shownCall && !spokenText(shownCall.text).trim() && !shownCall.options.url && !shownCall.live
   if (!blank) {
     shownCall = { id: ++callNumber }
     calls.push(shownCall)
@@ -31,7 +49,7 @@ function beginConversation(title, options = {}) {
 
 function showCall(call) {
   if (call === shownCall) return
-  if (activity) return notify('Finish the current session first.')
+  if (activity) return stopFirst()
   captureCall()
   shownCall = call
   resetConversation(call.options)
@@ -45,7 +63,7 @@ function showCall(call) {
 }
 
 async function closeCall(call) {
-  if (activity && call === shownCall) return notify('Finish the current session first.')
+  if (activity && call === shownCall) return stopFirst()
   if (unsavedCall(call) && !await confirm('Discard the unsaved transcript "' + call.title + '"?')) return
   const index = calls.indexOf(call)
   calls.splice(index, 1)
@@ -60,15 +78,18 @@ async function closeCall(call) {
   }
 }
 
+const timeOf = date => date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+let toldUnsaved = 0
 function renderCalls() {
+  const unsaved = unsavedCalls().length
+  if (unsaved !== toldUnsaved) api.unsaved?.(toldUnsaved = unsaved)
   $('calls').replaceChildren(...calls.toReversed().map(call => {
     const item = element('div', '', 'callTab')
     item.setAttribute('role', 'listitem')
     item.classList.toggle('current', call === shownCall)
     const open = button('', () => showCall(call))
     open.setAttribute('aria-pressed', String(call === shownCall))
-    const time = call.started.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    open.append(element('strong', call.title), element('small', time + (call.live ? ' · live' : unsavedCall(call) ? ' · unsaved' : '')))
+    open.append(element('strong', call.title), element('small', timeOf(call.started) + (call.live ? ' · live' : unsavedCall(call) ? ' · unsaved' : '')))
     open.title = call.title + ' · ' + call.started.toLocaleString()
     const close = button('×', () => closeCall(call))
     close.className = 'quiet'

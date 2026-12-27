@@ -15,13 +15,20 @@ async function refreshLibrary() {
   if (!$('transcripts').hidden) renderTexts()
 }
 
+// Files are named "Screenshot 2026-12-27 13.45.12.345.png". People get the date as they write it.
+function dateOf(name) {
+  const [, y, m, d, h, min, s] = name.match(/ (\d{4})-(\d\d)-(\d\d) (\d\d)\.(\d\d)\.(\d\d)/) || []
+  return y ? new Date(y, m - 1, d, h, min, s).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : name.replace(/\.\w+$/, '')
+}
 function fileActions(name, node) {
-  node.append(button('Open ↗', () => api.open(name)), button('Reveal', () => api.reveal(name)),
-    button('Trash', async () => {
-      if (!await confirm('Move ' + name + ' to the trash?')) return
-      await api.trash(name)
-      refreshLibrary()
-    }))
+  const reveal = button('Reveal', () => api.reveal(name)), trash = button('Trash', async () => {
+    if (!await confirm('Move this ' + name.split(' ')[0].toLowerCase() + ' from ' + dateOf(name) + ' to the trash?')) return
+    await api.trash(name)
+    refreshLibrary()
+  })
+  reveal.title = 'Show the file in its folder'
+  trash.title = 'Move to the trash'
+  node.append(button('Open ↗', () => api.open(name)), reveal, trash)
 }
 
 function player(name, preview) {
@@ -52,12 +59,12 @@ function renderMedia() {
       $('preview').replaceChildren(player(name, true))
       $('previewDialog').showModal()
     })
-    preview.title = 'Preview ' + name
+    preview.title = 'Show larger'
+    preview.setAttribute('aria-label', 'Show ' + name + ' larger')
     preview.append(player(name, false))
     const controls = element('div', '', 'tools')
-    const [type, date, stamp] = name.split(' ')
-    const details = [name.split('.').at(-1).toUpperCase(), fileSize(size), stamp?.slice(0,8).replaceAll('.',':')]
-    card.append(preview, description(type + ' ' + date, details.join(' · ')), controls)
+    const details = [name.split(' ')[0], name.split('.').at(-1).toUpperCase(), fileSize(size)]
+    card.append(preview, description(dateOf(name), details.join(' · ')), controls)
     if (name.endsWith('.png')) {
       const image = async () => new Blob([await api.readImage(name)], { type: 'image/png' })
       controls.append(button('Edit', () => api.editCapture(name)), button('Copy', async () => {
@@ -84,7 +91,8 @@ function renderMedia() {
     fileActions(name, controls)
     list.append(card)
   }
-  if (!list.childElementCount) list.append(element('div', 'No captures to show.', 'empty'))
+  if (!list.childElementCount) list.append(element('div', !filter ? 'No captures yet. Screenshots and recordings you save show here.' :
+    'No ' + $('kind').selectedOptions[0].text.replace(/^[SV]/, s => s.toLowerCase()) + ' yet.', 'empty'))
 }
 
 async function trashAudio(name) {
@@ -103,13 +111,13 @@ async function renderTexts() {
   for (const { name } of items.filter(i => i.name.endsWith('.txt'))) {
     const text = await api.readText(name).catch(() => null)
     if (id !== searchId) return
-    if (text == null || !words.every(w => (name + ' ' + text).toLowerCase().includes(w))) continue
-    const lines = text.trim().split('\n').filter(Boolean)
-    const timed = lines.filter(line => /^\[\d+:\d\d:\d\d\]/.test(line))
-    const speakers = new Set(timed.map(s => s.match(/^\[.+?\] ([^:]{1,50}): /)?.[1]).filter(Boolean))
-    const subtitle = [timed.at(-1)?.slice(1,9), [...speakers].join(', '), timed[0]?.slice(11) || lines[0]].filter(Boolean).join(' · ')
+    if (text == null || !words.every(w => (name + ' ' + dateOf(name) + ' ' + text).toLowerCase().includes(w))) continue
+    const said = text.split('\n').map(turn).filter(line => line.name)
+    const speakers = new Set(said.map(line => line.name))
+    const subtitle = said.length ? [clock(said.at(-1).seconds), [...speakers].join(', '), said[0].text].filter(Boolean).join(' · ') :
+      spokenText(text).trim().split('\n')[0] || 'Nothing was said'
     const row = element('div', '', 'row')
-    row.append(description(name.slice(0,-4), subtitle), button('Read', () => openTranscript(text, { title: name.slice(0,-4), url: audio && mediaUrl(audio.name) })))
+    row.append(description(dateOf(name), subtitle), button('Read', () => openTranscript(text, { title: dateOf(name), url: audio && mediaUrl(audio.name) })))
     fileActions(name, row)
     const audio = items.find(i => audioFile(i.name) && i.name.replace(/\.\w+$/, '.txt') === name)
     if (audio) {
@@ -128,9 +136,11 @@ async function renderTexts() {
     const player = element('audio')
     player.controls = true
     player.src = mediaUrl(name)
-    row.append(description(name),player)
+    row.append(description(dateOf(name), 'Only the sound is left'),player)
     fileActions(name,row)
     list.append(row)
   }
-  if (!list.childElementCount) list.append(element('div', words.length ? 'No matching transcripts.' : 'No saved transcripts yet.', 'empty'))
+  $('transcriptSearch').hidden = !words.length && !list.childElementCount
+  if (!list.childElementCount) list.append(element('div', words.length ? 'No matching transcripts.' :
+    'No saved transcripts yet. Press Save on a transcript, or turn on Save text before you start.', 'empty'))
 }

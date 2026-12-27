@@ -11,7 +11,44 @@ function renderSession() {
   if (!activity && bundledTranscript) {
     $('sessionState').textContent = callAudio.ended ? 'Demo complete' : callAudio.paused ? 'Demo paused' : 'Playing demo'
   } else if (!live) $('sessionState').textContent = activity === 'import' ? 'Transcribing file' :
-    activity === 'starting' ? 'Starting…' : data.settings.model && tools.speech ? 'Ready to record' : 'Set up speech'
+    activity === 'starting' ? 'Starting…' : canTranscribe() ? 'Ready' : checkingTools ? 'Checking…' : $('downloadRow').hidden ? 'Set up speech first' : 'Downloading'
+  $('sessionState').classList.toggle('needed', !activity && !bundledTranscript && !checkingTools && !canTranscribe())
+  renderSetup()
+  renderSound()
+}
+const hasModel = () => !!(data.settings.model && tools.speech)
+// A phone call transcribed by HelpDesk or ElevenLabs needs no model here.
+const canTranscribe = () => hasModel() || wantsRoute()
+// Instead of "Ready to transcribe" while there is no speech model: what is missing, and one button
+// that gets it. A graphics card manages the large Turbo model; everything else does well with Small.
+const firstModel = () => data.models.find(m => m.id === (data.compute?.devices.some(d => d.kind === 'gpu' && !d.issue) ? 'large-v3-turbo-q5_0' : 'small'))
+function renderSetup() {
+  const missing = !checkingTools && !hasModel(), first = firstModel()
+  $('ready').hidden = missing && !canTranscribe()
+  $('firstModel').hidden = !$('ready').hidden
+  if ($('firstModel').hidden) return
+  const noProgram = !tools.speech, loading = !$('downloadRow').hidden
+  $('setupTitle').textContent = noProgram ? 'Whisper is missing' : loading ? 'Downloading the speech model…' : 'Set up speech first'
+  $('setupText').textContent = noProgram ? $('cliStatus').textContent + ' Then press Check again.' :
+    loading ? 'You can use the rest of Toolbox meanwhile.' :
+    'Toolbox needs a speech model to turn what is said into text. It is downloaded once and runs on this PC. ' +
+      (first.id === 'small' ? 'Small is a good start on most PCs.' : modelName(first.path) + ' is fast and accurate with the graphics card in this PC.')
+  $('setupStart').textContent = noProgram ? 'Check again' : 'Download ' + modelName(first.path) + ' · ' + megabytes(first.size)
+  $('setupStart').hidden = $('setupOther').hidden = loading
+  $('setupProgress').hidden = $('setupCancel').hidden = !loading
+}
+$('setupStart').onclick = () => tools.speech ? downloadModel(firstModel().id) : checkTools()
+$('setupCancel').onclick = () => api.cancelDownload()
+$('setupOther').onclick = () => $('setup').click()
+// Something was started that needs a model.
+function setUpSpeech() {
+  tab('transcripts')
+  if ($('text').value || !$('text').hidden) openTranscript('')
+  renderSetup()
+  // HelpDesk transcribes phone calls, but this needs a model on the PC.
+  if ($('firstModel').hidden) $('setup').click()
+  else if (!$('setupStart').hidden) $('setupStart').focus()
+  notify('A speech model is needed first.')
 }
 function resetConversation({ title, url, demo, file } = {}) {
   aliases.clear()
@@ -120,6 +157,7 @@ callAudio.onseeked = () => {
 function atEnd(node) { return node.scrollTop + node.clientHeight >= node.scrollHeight - 24 }
 timeline.onscroll = () => { if (!timeline.hidden) $('latest').hidden = atEnd(timeline) }
 
+const initialsOf = name => name.split(/\s+/).slice(0,2).map(s => s.charAt(0)).join('').toLocaleUpperCase()
 function speakerLine(line, colors) {
   const { name, text, time, seconds } = turn(line)
   if (!name) return element('p', text, 'plain')
@@ -128,8 +166,7 @@ function speakerLine(line, colors) {
   row.dataset.time = seconds
   const display = bundledTranscript && name === 'Person 1' ? 'Wattn support' :
     bundledTranscript && name === 'Person 2' ? 'Customer' : name
-  const initials = display.split(/\s+/).slice(0,2).map(s => s.charAt(0)).join('').toLocaleUpperCase()
-  const avatar = element('span', initials, 'avatar')
+  const avatar = element('span', initialsOf(display), 'avatar')
   const speaker = button(display, () => {
     $('rename').click()
     if ($('renameDialog').open) $('speaker').value = name
@@ -160,6 +197,10 @@ function speakerLine(line, colors) {
 // transcript is open for editing they are in the line below it instead.
 const liveTurns = element('div', '', 'liveTurns')
 liveTurns.setAttribute('aria-live', 'off')
+function listeningHint(text) {
+  if (liveSession) liveTurns.dataset.hint = text
+  else delete liveTurns.dataset.hint
+}
 function showLive(rows) {
   $('draft').textContent = rows.map(({ name, line }) => name + ' · ' + line).join('\n')
   const follow = atEnd(timeline)
@@ -174,7 +215,7 @@ function showLive(rows) {
     head.append(element('span', name, 'liveName'), element('span', 'Live', 'stamp'))
     const body = element('div', '', 'utterance')
     body.append(head, element('div', line))
-    row.append(element('span', name.charAt(0).toLocaleUpperCase(), 'avatar'), body)
+    row.append(element('span', initialsOf(name), 'avatar'), body)
     return row
   }))
   if (follow) timeline.scrollTop = timeline.scrollHeight
@@ -224,10 +265,7 @@ function stopImport() {
 }
 async function importCall(file) {
   if (activity) return
-  if (!data.settings.model || !tools.speech) {
-    $('setup').click()
-    return notify('Choose a Whisper model to transcribe audio.')
-  }
+  if (!hasModel()) return setUpSpeech()
   if (file && file.size > 128 * 1024 * 1024) return notify('Choose an audio clip under 128 MB.')
   importing = true
   setActivity('import')

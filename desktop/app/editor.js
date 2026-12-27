@@ -1,7 +1,16 @@
 'use strict'
 const editor = (() => {
   const canvas = $('canvas'), ctx = canvas.getContext('2d')
-  const tool = $('tool')
+  const buttons = [...$('tool').children]
+  const tool = { value: 'Arrow' }
+  function choose(name) {
+    tool.value = name
+    for (const node of buttons) {
+      node.setAttribute('aria-checked', String(node.dataset.tool === name))
+      node.tabIndex = node.dataset.tool === name ? 0 : -1
+    }
+    changed()
+  }
   let original, state, saved, past, future, anchor, draft, selected = -1
   const replace = (i, mark) => state.marks.map((old, index) => index === i ? mark : old)
 
@@ -29,6 +38,45 @@ const editor = (() => {
     return point.x >= x-margin && point.x <= x+w+margin && point.y >= y-margin && point.y <= y+h+margin
   }
 
+  // Blurs an area of what is drawn so far. WebKit has no ctx.filter, so it is done by hand: the area
+  // is shrunk, each dot becomes the average of its neighbours three times, and it is stretched back.
+  const small = document.createElement('canvas'), smallCtx = small.getContext('2d',{ willReadFrequently:true })
+  function blur([x,y,w,h], radius) {
+    const { view } = state
+    const left = Math.max(x,view.x), top = Math.max(y,view.y)
+    const width = Math.min(x+w,view.x+view.w)-left, height = Math.min(y+h,view.y+view.h)-top
+    if (width < 1 || height < 1) return
+    const step = Math.max(1,radius/3)
+    const cols = small.width = Math.max(1,Math.ceil(width/step)), rows = small.height = Math.max(1,Math.ceil(height/step))
+    smallCtx.imageSmoothingQuality = 'high'
+    smallCtx.drawImage(canvas,left-view.x,top-view.y,width,height,0,0,cols,rows)
+    const picture = smallCtx.getImageData(0,0,cols,rows)
+    for (let pass = 0; pass < 3; pass++) {
+      average(picture.data,cols,rows,4,cols*4)
+      average(picture.data,rows,cols,cols*4,4)
+    }
+    smallCtx.putImageData(picture,0,0)
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(small,0,0,cols,rows,left,top,width,height)
+  }
+  // Replaces each dot in every line with the average of the five around it. Past the ends, the
+  // outermost dot counts again.
+  function average(data, length, lines, next, line) {
+    const old = new Uint8ClampedArray(length*4)
+    for (let l = 0; l < lines; l++) {
+      const at = i => l*line + Math.max(0,Math.min(length-1,i))*next
+      for (let i = 0; i < length; i++) for (let c = 0; c < 4; c++) old[i*4+c] = data[at(i)+c]
+      for (let c = 0; c < 4; c++) {
+        const get = i => old[Math.max(0,Math.min(length-1,i))*4+c]
+        let sum = get(-2)+get(-1)+get(0)+get(1)+get(2)
+        for (let i = 0; i < length; i++) {
+          data[at(i)+c] = sum/5
+          sum += get(i+3)-get(i-2)
+        }
+      }
+    }
+  }
+
   function draw(mark, step) {
     const { kind,x,y,endX,endY,size,color } = mark
     const w = endX-x, h = endY-y
@@ -54,11 +102,7 @@ const editor = (() => {
         ctx.fillRect(x,y,w,h)
         break
       case 'Blur':
-        ctx.beginPath()
-        ctx.rect(x,y,w,h)
-        ctx.clip()
-        ctx.filter = 'blur(' + Math.ceil(4*size) + 'px)'
-        ctx.drawImage(canvas,state.view.x,state.view.y)
+        blur(bounds(mark),Math.ceil(4*size))
         break
       case 'Step':
         ctx.beginPath()
@@ -139,6 +183,7 @@ const editor = (() => {
       commit(index < 0 ? [...state.marks,next] : replace(index,next))
     }
   }
+  $('cancelLabel').onclick = () => $('labelDialog').close()
   $('label').onkeydown = e => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('labelForm').requestSubmit() }
   }
@@ -209,7 +254,7 @@ const editor = (() => {
     selected = -1
     commit(state.marks.filter((_,i) => i !== index))
   }
-  tool.onchange = () => {
+  function changed() {
     selected = -1
     cancel()
     canvas.classList.toggle('select', tool.value === 'Select')
@@ -219,11 +264,22 @@ const editor = (() => {
       Step: 'Click to place the next numbered step.',
       Arrow: 'Drag to draw an arrow. Hold Shift to snap to 45°.',
       Box: 'Drag to draw a box. Hold Shift for a square.',
-      Blur: 'Drag to blur. Use Redact for sensitive information.',
-      Crop: 'Drag over the area to keep.'
-    }[tool.value] || 'Drag over an area to ' + tool.value.toLowerCase() + ' it.'
+      Highlight: 'Drag over what should stand out.',
+      Blur: 'Drag over what should be hard to read. For something secret, use Redact.',
+      Redact: 'Drag over something secret. It is covered in black and can’t be read in the saved picture.',
+      Crop: 'Drag over the part to keep.'
+    }[tool.value]
   }
-  tool.onchange()
+  for (const node of buttons) node.onclick = () => choose(node.dataset.tool)
+  $('tool').onkeydown = e => {
+    const step = { ArrowRight:1, ArrowDown:1, ArrowLeft:-1, ArrowUp:-1 }[e.key]
+    if (!step) return
+    e.preventDefault()
+    const node = buttons[(buttons.indexOf(document.activeElement)+step+buttons.length)%buttons.length]
+    choose(node.dataset.tool)
+    node.focus()
+  }
+  choose(tool.value)
   function travel(from,to) {
     if (!from.length) return
     to.push(state)
@@ -265,10 +321,10 @@ const editor = (() => {
     if (!original || document.querySelector('dialog[open]') || e.target.matches('textarea,input[type=text]')) return
     const k = e.key.toLowerCase()
     const cmd = e.ctrlKey || e.metaKey
-    const action = cmd ? {z:e.shiftKey?'redo':'undo',y:'redo',s:'saveImage',c:'copyImage'}[k] : null
-    const mode = !cmd && {v:'Select',a:'Arrow',r:'Box',t:'Text',n:'Step',h:'Highlight',b:'Blur',c:'Crop'}[k]
+    const action = cmd ? {z:e.shiftKey?'redo':'undo',y:'redo',s:e.shiftKey?'saveAs':'saveImage',c:'copyImage'}[k] : null
+    const mode = !cmd && {v:'Select',a:'Arrow',r:'Box',t:'Text',n:'Step',h:'Highlight',b:'Blur',x:'Redact',c:'Crop'}[k]
     if (action) $(action).click()
-    else if (mode) { tool.value = mode; tool.onchange() }
+    else if (mode) choose(mode)
     else if (k === 'delete' && selected >= 0) $('removeMark').click()
     else if (k === 'escape') anchor ? cancel() : $('closeEditor').click()
     else return
@@ -283,7 +339,7 @@ const editor = (() => {
       saved = null
       state = { marks:[], view:{x:0,y:0,w:image.width,h:image.height} }
       $('editor').hidden = false
-      tool.onchange()
+      choose(tool.value)
     }
   }
 })()

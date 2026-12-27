@@ -4,6 +4,10 @@ const filter = document.querySelector('input')
 const list = document.querySelector('.list')
 const footer = document.querySelector('footer')
 let entries = [], index = 0, browse = false, group = ''
+const folderIcon = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+folderIcon.setAttribute('viewBox', '0 0 24 24')
+folderIcon.append(document.createElementNS(folderIcon.namespaceURI, 'path'))
+folderIcon.firstChild.setAttribute('d', 'M2 6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v10H2z')
 function navigate(path, show = true) {
   group = path
   browse = show
@@ -39,7 +43,8 @@ function render() {
     const names = new Set(saved.map(e => e.group).filter(g => g && g.startsWith(prefix)).map(g => g.slice(prefix.length).split(' / ')[0]))
     for (const name of names) {
       const folder = document.createElement('button')
-      folder.textContent = name + '   ›'
+      folder.className = 'folder'
+      folder.append(folderIcon.cloneNode(true), name)
       folder.dataset.path = prefix + name
       folder.onclick = () => navigate(folder.dataset.path)
       list.append(folder)
@@ -72,7 +77,14 @@ function render() {
     if (item.id) row.dataset.id = item.id
     list.append(row)
   }
-  if (!list.childElementCount) list.textContent = 'No matches'
+  if (!list.childElementCount) {
+    const empty = document.createElement('div')
+    empty.className = 'empty'
+    empty.textContent = query ? 'Nothing matches “' + filter.value.trim() + '”.' :
+      browse ? group ? 'This folder is empty.' : 'No snippets yet. Add them on the Clipboard page in Toolbox.' :
+      'Nothing here yet. Recent copies show while history is on, and your snippets always do.'
+    list.append(empty)
+  }
   select(0)
 }
 filter.oninput = render

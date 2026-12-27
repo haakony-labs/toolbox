@@ -1,12 +1,18 @@
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#f6f8f8,#141819);
-  --panel: light-dark(white,#1f2526);
-  --ink: light-dark(#192223,#ecf1f1);
-  --muted: light-dark(#586769,#a4b3b5);
-  --line: light-dark(#dce3e3,#374244);
-  --accent: light-dark(#006449,#65ecb2);
-  --hover: light-dark(#edf6f3,#2a3c36);
+  --bg:light-dark(#f4f6f9,#12161d);
+  --panel:light-dark(#fff,#1b212b);
+  --ink:light-dark(#182335,#ebf0f7);
+  --muted:light-dark(#58677c,#a7b5ca);
+  --line:light-dark(#dee4ec,#323c49);
+  --accent:light-dark(#006e62,#61dfc5);
+  --hover:light-dark(#e6f5f1,#163c37);
+  --subtle:light-dark(#f7f9fc,#202935);
+  --blue:light-dark(#3559ad,#adc5ff);
+  --pale:light-dark(#e9efff,#2b385b);
+  --shadow:0 2px 4px #101c3506,0 1px 2px #101c3504;
+  --problem:light-dark(#9c2336,#ffa5b4);
+  --warning:light-dark(#884900,#f0c079);
   font: 14px/1.45 system-ui, sans-serif;
   background: var(--bg);
   color: var(--ink);
@@ -28,11 +34,20 @@ aside button:hover:enabled { background:#253133 }
 aside button.current { background:#193d34; color:#73efb7 }
 aside button:focus-visible { outline-color:#73efb7 }
 svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linejoin:round; stroke-linecap:round }
+/* One look for lists to choose from: the desktop's own are taller than the buttons beside them. */
+select {
+  appearance:none; font-size:13px; padding-right:30px; text-overflow:ellipsis; cursor:pointer;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%237a8aa0' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E");
+  background-repeat:no-repeat; background-position:right 10px center; background-size:12px
+}
+select:disabled { opacity:.6; cursor:default }
+option { background:var(--panel); color:var(--ink) }
 .primary { border:1px solid transparent; background:var(--accent); color:light-dark(white,#09291f) }
 .primary:hover:enabled { background:var(--accent); filter:brightness(1.14) }
 .quiet { background:transparent; color:var(--accent); border-color:transparent }
 #stop { background:#aa263e; color:white }
-#delete { color:light-dark(#ae263b,#ff899a) }
+#delete, .danger, #removeMark { color:var(--problem) }
+.warning { color:var(--warning) }
 main { flex:1; min-width:0; overflow:auto; padding:32px clamp(22px,4vw,56px) }
 section { max-width:1024px; margin:auto; padding-bottom:40px }
 h1,h2,p { margin:0 }
@@ -71,7 +86,18 @@ dialog label.check input { width:17px; margin:0 }
 input[type=color] { padding:2px; height:36px; width:36px }
 .stage { background:#101717; display:grid; place-items:center; padding:10px; border-radius:10px }
 canvas { max-width:100%; max-height:60vh; cursor:crosshair; touch-action:none }
-#toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); max-width:75%; background:#203333; color:white; border-radius:8px; padding:12px 18px; box-shadow:0 5px 25px #0002; overflow-wrap:anywhere; z-index:1 }
+#toast {
+  position:fixed; inset:auto auto 20px 50%; transform:translateX(-50%); width:max-content; max-width:min(75%,640px); margin:0;
+  background:#1d3047; color:white; border:1px solid #3a4f6b; border-radius:10px; padding:12px 18px; box-shadow:0 8px 28px #0003;
+  overflow-wrap:anywhere; cursor:pointer; animation:rise .16s ease-out
+}
+#toast.problem { background:#7d1f30; border-color:#b04458 }
+dialog[open] { animation:appear .14s ease-out }
+@keyframes rise { from { opacity:0; transform:translate(-50%,8px) } }
+@keyframes appear { from { opacity:0; transform:translateY(6px) } }
+@media(prefers-reduced-motion:reduce) {
+  *, *::before, *::backdrop { animation:none !important; transition:none !important; scroll-behavior:auto !important }
+}
 @media(max-width:920px){ aside { width:170px; padding-inline:8px } main { padding:24px } }
 #version { color:#9aafaa; margin:0 14px 6px; font-size:12px }
 #pause { background:#375052; color:white }
@@ -88,6 +114,10 @@ progress { accent-color:var(--accent); flex:1 }
 .quick input[type=search] { margin:0 }
 .quick .list { overflow:auto; flex:1 }
 .quick button { border:0; border-radius:0; width:100%; min-height:44px; padding:9px; text-align:left }
+.quick .folder { display:flex; align-items:center; gap:9px; padding:9px 16px }
+.quick .folder svg { width:18px; height:18px; color:var(--muted); flex:none }
+.quick .folder::after { content:'›'; margin-left:auto; color:var(--muted); font-size:18px; line-height:1 }
+.quick .empty { padding:36px 24px; line-height:1.6 }
 .quick .selected { background:var(--hover); color:var(--accent); box-shadow:inset 3px 0 var(--accent) }
 .quick footer { color:var(--muted); font-size:12px; text-align:center }
 kbd { color:var(--muted); min-width:18px; text-align:center }
@@ -109,6 +139,20 @@ canvas.select { cursor:move }
 .editorWindow #editor[hidden] { display:none }
 .editorWindow .stage { display:flex; align-items:center; justify-content:center; flex:1; min-height:0; overflow:hidden }
 .editorWindow canvas { max-height:100% }
+.editorWindow .tools { gap:7px }
+.editorWindow .second { justify-content:flex-start; margin:9px 0 10px; min-height:36px }
+.editorWindow #hint { flex:1; min-width:240px; margin:0 0 0 7px }
+.toolSwitch { display:flex; gap:2px; padding:3px; border:1px solid var(--line); border-radius:10px; background:var(--panel) }
+.toolSwitch button { display:flex; align-items:center; gap:6px; padding:6px 8px; border:0; border-radius:7px; background:none; color:var(--muted) }
+.toolSwitch button[aria-checked=true] { color:var(--accent); background:var(--hover) }
+.toolSwitch span { display:none }
+.toolSwitch [aria-checked=true] span { display:inline }
+@media(min-width:1150px) { .toolSwitch span { display:inline } }
+#labelDialog label { margin-top:0 }
+#labelDialog .line { margin-top:14px }
+#labelDialog small { margin:0 auto 0 0 }
+#leaveNames { margin:14px 0 0; padding-left:20px; max-height:30vh; overflow:auto; overflow-wrap:anywhere }
+#leaveDialog .line { margin-top:20px }
 #texts audio { flex:1; min-width:75%; height:38px }
 #draft { font-style:italic; white-space:pre-line; color:var(--muted); padding:4px; overflow-wrap:anywhere }
 #folderStrip { display:flex; gap:6px; overflow:auto; padding:2px 0 10px }

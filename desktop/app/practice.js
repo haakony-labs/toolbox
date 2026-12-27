@@ -32,10 +32,9 @@ const practiceAudio = {
   context: null, from: 0, duration: 0, ended: false
 }
 function choosePractice() {
-  if (activity) return notify('Finish the active session first.')
-  $('practiceModel').textContent = data.settings.model && tools.speech
-    ? 'Uses your speech models in Norwegian, as in a real call. Slower models may finish after playback.'
-    : 'Select a multilingual Whisper model in Speech settings to start a sample call.'
+  if (activity) return stopFirst()
+  if (!hasModel()) return setUpSpeech()
+  $('practiceModel').textContent = 'Uses your speech models in Norwegian, as in a real call. Slower models may finish after playback.'
   $('practiceDialog').showModal()
 }
 $('demo').onclick = $('example').onclick = choosePractice
@@ -159,10 +158,7 @@ function enqueuePractice(session, turn) {
 
 async function startPractice(id, name, number) {
   if (activity) return
-  if (!data.settings.model || !tools.speech) {
-    $('setup').click()
-    return notify('Choose a multilingual Whisper model first.')
-  }
+  if (!hasModel()) return setUpSpeech()
   const session = practice = {
     pending: 0, queue: Promise.resolve(),
     // Sentence numbers tie live text to its final line; drafted is how much of this one has been read.

@@ -4,13 +4,22 @@ const api = window.toolbox
 const $ = id => document.getElementById(id)
 let data = { settings: {} }, timer
 
-function notify(message, duration = 3500) {
+function notify(message, duration = 3500, problem = false) {
   clearTimeout(timer)
-  $('toast').textContent = message
-  $('toast').hidden = false
-  timer = setTimeout(() => { $('toast').hidden = true }, duration)
+  const toast = $('toast')
+  toast.textContent = message
+  toast.classList.toggle('problem', problem)
+  if (toast.matches(':popover-open')) toast.hidePopover()
+  toast.hidden = false
+  toast.showPopover()
+  timer = setTimeout(hideToast, duration)
 }
-window.addEventListener('unhandledrejection', event => notify(String(event.reason?.message || event.reason), 8000))
+function hideToast() {
+  if ($('toast').matches(':popover-open')) $('toast').hidePopover()
+  $('toast').hidden = true
+}
+$('toast').onclick = hideToast
+window.addEventListener('unhandledrejection', event => notify(String(event.reason?.message || event.reason), 8000, true))
 
 // The close button, the window's own close and quitting Toolbox all come here: ask once.
 let closing = false

@@ -217,8 +217,8 @@ const engineHelp = {
 function renderPrivacy() {
   const chosen = engineText[engineOf()]
   $('panelPrivacy').textContent = wantsRoute() ? 'Text is sent, and phone-call audio goes to ' + chosen + ' to be transcribed.' : 'Only text is sent, never audio.'
-  $('introPrivacy').textContent = (callMode === 'meeting' && !inDemo()) || !signedIn() ? 'Audio and text stay on this device.'
-    : wantsRoute() ? 'In a phone call, audio goes to ' + chosen + ' and text to HelpDesk.' : 'Audio stays on this device and text goes to HelpDesk.'
+  $('introPrivacy').textContent = (callMode === 'meeting' && !inDemo()) || !signedIn() ? 'Audio and text stay on this PC.'
+    : wantsRoute() ? 'In a phone call, audio goes to ' + chosen + ' and text to HelpDesk.' : 'Audio stays on this PC and text goes to HelpDesk.'
 }
 // Try again, or after an admin changed what HelpDesk allows: connect again and read its answer.
 async function reconnect(event) {

@@ -16,6 +16,7 @@ pub const CALLS: &[&str] = &[
 pub const NATIVE_CALLS: &[&str] = &[
     "audioDevices", "listenStart", "listenFlush", "listenRecord", "screenSources", "shot", "snip", "editCapture", "editorReady", "editorClose", "pauseShortcuts", "helpdeskRefresh", "helpdeskPairPage", "benchmark",
     "startRecording", "pauseRecording", "stopRecording", "speechRoute", "helpdeskDemo",
+    "unsaved", "leave", "checkUpdate",
 ];
 
 /// Calls answered with bytes through `ipc_bytes`.

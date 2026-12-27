@@ -14,6 +14,7 @@ mod compute;
 mod editors;
 mod external;
 mod ipc;
+mod leave;
 mod library;
 mod login;
 mod media;
@@ -337,6 +338,7 @@ fn main() {
             app.manage(toolbox.clone());
             app.manage(snip::Snip::default());
             app.manage(editors::Editors::default());
+            app.manage(leave::Leave::default());
             tauri::async_runtime::spawn({
                 let toolbox = toolbox.clone();
                 async move { ipc::configure_link(&toolbox).await }
@@ -410,7 +412,7 @@ fn main() {
                                 let _ = open::that_detached(&file);
                             }
                         }
-                        "quit" => editors::quit(app),
+                        "quit" => leave::quit(app),
                         _ => {}
                     }
                 })
@@ -482,16 +484,12 @@ fn main() {
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let Some(toolbox) = window.try_state::<Arc<Toolbox>>() else { return };
-                let busy = !toolbox.active.lock().unwrap().is_empty();
-                if busy {
-                    api.prevent_close();
-                    let _ = window.emit_to("main", "action", "busy");
-                } else if toolbox.setting("background").as_bool().unwrap_or(false) {
-                    api.prevent_close();
+                api.prevent_close();
+                if toolbox.setting("background").as_bool().unwrap_or(false) && !leave::busy(app) {
                     let _ = window.hide();
-                } else if app.state::<editors::Editors>().count() > 0 {
-                    api.prevent_close();
-                    editors::quit(app);
+                } else {
+                    // Not just closed: the hidden quick picker would keep Toolbox running without it.
+                    leave::quit(app);
                 }
             }
         })

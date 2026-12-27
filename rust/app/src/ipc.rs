@@ -650,9 +650,19 @@ async fn dispatch(app: AppHandle, webview: tauri::Webview, toolbox: Arc<Toolbox>
             Ok(Value::Null)
         }
         "quit" => {
-            crate::editors::quit(&app);
+            crate::leave::quit(&app);
             Ok(Value::Null)
         }
+        // How many transcripts are not saved, and the answer to the question about them.
+        "unsaved" => {
+            app.state::<crate::leave::Leave>().set_unsaved(arg(&args, 0).as_u64().unwrap_or(0) as usize);
+            Ok(Value::Null)
+        }
+        "leave" => {
+            app.state::<crate::leave::Leave>().answer(flag(&arg(&args, 0)));
+            Ok(Value::Null)
+        }
+        "checkUpdate" => crate::update::look(&app).await.map(|version| json!(version)),
         "copyText" => {
             let value = text(&arg(&args, 0), 10_000_000);
             let (clips, keep) = (toolbox.clone(), toolbox.keep());

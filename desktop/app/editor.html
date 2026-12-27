@@ -11,20 +11,30 @@
 <body class="editorWindow">
 <div id="editor" hidden>
   <div class="tools">
-    <select id="tool" aria-label="Annotation tool">
-      <option>Select</option><option selected>Arrow</option><option>Box</option><option>Highlight</option><option>Step</option>
-      <option>Text</option><option>Blur</option><option>Redact</option><option>Crop</option>
-    </select>
-    <input id="color" type="color" aria-label="Annotation color" value="#f33d50">
-    <select id="width" aria-label="Stroke size"><option value="0.65">Thin</option><option value="1" selected>Medium</option><option value="1.7">Thick</option></select>
-    <button hidden id="removeMark">Delete</button><button id="undo">Undo</button><button id="redo">Redo</button>
+    <div id="tool" class="toolSwitch" role="radiogroup" aria-label="Tool">
+      <button type="button" role="radio" data-tool="Select" aria-label="Select" title="Select · V"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l13 8-6 1.5L9 19z"/></svg><span>Select</span></button>
+      <button type="button" role="radio" data-tool="Arrow" aria-label="Arrow" title="Arrow · A"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19L19 5M10 5h9v9"/></svg><span>Arrow</span></button>
+      <button type="button" role="radio" data-tool="Box" aria-label="Box" title="Box · R"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4z"/></svg><span>Box</span></button>
+      <button type="button" role="radio" data-tool="Highlight" aria-label="Highlight" title="Highlight · H"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M7 15l8.5-9 3.5 3.5L10.5 18H7z"/></svg><span>Highlight</span></button>
+      <button type="button" role="radio" data-tool="Step" aria-label="Step" title="Step · N"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M10.5 9.5L12.5 8v8"/></svg><span>Step</span></button>
+      <button type="button" role="radio" data-tool="Text" aria-label="Text" title="Text · T"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7V5h14v2M12 5v14M9.5 19h5"/></svg><span>Text</span></button>
+      <button type="button" role="radio" data-tool="Blur" aria-label="Blur" title="Blur · B"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c4 5 6 7.5 6 11a6 6 0 0 1-12 0c0-3.5 2-6 6-11zM9.5 14a2.5 2.5 0 0 0 2.5 2.5"/></svg><span>Blur</span></button>
+      <button type="button" role="radio" data-tool="Redact" aria-label="Redact" title="Redact · X"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16v8H4zM7 16l5-8m-1 8l5-8"/></svg><span>Redact</span></button>
+      <button type="button" role="radio" data-tool="Crop" aria-label="Crop" title="Crop · C"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 2v15h15M2 7h15v15"/></svg><span>Crop</span></button>
+    </div>
     <div class="spacer"></div>
-    <button id="copyImage">Copy</button><button id="saveImage" class="primary">Save PNG</button><button id="saveAs">Save as…</button><button id="closeEditor">Close</button>
+    <button id="copyImage" title="Copy the picture · Ctrl+C">Copy</button><button id="saveAs" title="Choose where to save · Ctrl+Shift+S">Save as…</button><button id="saveImage" class="primary" title="Save in the library · Ctrl+S">Save</button><button id="closeEditor" title="Close · Esc">Close</button>
   </div>
-  <p id="hint"></p>
+  <div class="tools second">
+    <input id="color" type="color" aria-label="Color" title="Color" value="#f33d50">
+    <select id="width" aria-label="Thickness" title="Thickness"><option value="0.65">Thin</option><option value="1" selected>Medium</option><option value="1.7">Thick</option></select>
+    <button id="undo" title="Undo · Ctrl+Z">Undo</button><button id="redo" title="Redo · Ctrl+Y">Redo</button><button hidden id="removeMark" title="Delete the marked one · Delete">Delete</button>
+    <p id="hint" role="status"></p>
+  </div>
   <div class="stage"><canvas id="canvas"></canvas></div>
 </div>
-<dialog id="labelDialog"><form id="labelForm"><label>Annotation<textarea id="label" required rows="3"></textarea></label><button class="primary">Add text</button></form></dialog>
-<div role="status" id="toast" hidden></div>
+<dialog id="labelDialog"><form id="labelForm"><label>Text<textarea id="label" required rows="3"></textarea></label>
+  <div class="line"><small>Enter adds it. Shift+Enter starts a new line.</small><button type="button" id="cancelLabel">Cancel</button><button class="primary">Add text</button></div></form></dialog>
+<div role="status" id="toast" popover="manual" hidden></div>
 </body>
 </html>

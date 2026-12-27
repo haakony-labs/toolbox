@@ -2,6 +2,10 @@
 // Speech settings, Models and devices: which model and device does the live text, which does the
 // finished lines, and the test that times every downloaded model on every device.
 const modelNames = { tiny: 'Tiny', base: 'Base', small: 'Small', 'large-v3-turbo-q5_0': 'Large v3 Turbo', 'large-v3-q5_0': 'Large v3' }
+// What each one is good for, in the order from fast to accurate.
+const modelHints = { tiny: 'fastest, for trying things out', base: 'fast, with many mistakes', small: 'good on most PCs',
+  'large-v3-turbo-q5_0': 'fast and accurate with a graphics card', 'large-v3-q5_0': 'most accurate, needs a fast graphics card' }
+const megabytes = bytes => Math.round(bytes / 1e6) + ' MB'
 const modelName = path => {
   const id = path.split(/[\\/]/).pop().replace(/^ggml-|\.bin$/g, '')
   return modelNames[id] || id
@@ -127,7 +131,7 @@ function renderTest() {
       cell.className = !found.speed ? 'none' : found.speed >= live ? 'live' : found.speed >= final ? 'final' : 'slow'
       const missing = found.error?.startsWith('Needs the NPU files') && data.models.find(m => m.path === model && m.npuBytes)
       if (missing && !testing) {
-        const get = button('Get NPU files · ' + Math.round(missing.npuBytes / 1e6) + ' MB', () => getNpuFiles(missing.id))
+        const get = button('Get NPU files · ' + megabytes(missing.npuBytes), () => getNpuFiles(missing.id))
         get.disabled = !!activity
         cell.replaceChildren(get)
       } else if (found.error) cell.append(element('small', found.error))
@@ -149,7 +153,7 @@ function renderTest() {
 $('usePicks').onclick = () => saveSettings(undefined, { liveAuto: true, finalAuto: true })
 
 async function getNpuFiles(id) {
-  await downloadModel('npu', id)
+  if (!await downloadModel('npu', id)) return
   notify('NPU files ready. Run the test again to time them.')
   refreshDevices()
 }
