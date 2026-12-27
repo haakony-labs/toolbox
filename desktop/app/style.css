@@ -74,7 +74,7 @@ textarea { width:100%; resize:vertical; line-height:1.6 }
 dialog { width:480px; max-height:90vh; color:inherit; background:var(--panel); padding:25px; border:1px solid var(--line); border-radius:15px }
 dialog::backdrop { background:#07151670 }
 dialog label { display:block; margin:14px 0 }
-dialog input, dialog textarea { display:block; width:100%; margin-top:4px }
+dialog input, dialog textarea, dialog select { display:block; width:100%; margin-top:4px }
 dialog label.check { display:flex; align-items:center; gap:9px; cursor:pointer }
 dialog label.check input { width:17px; margin:0 }
 #picker { width:740px }

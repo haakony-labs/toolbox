@@ -224,7 +224,7 @@
     <div id="capturePage" hidden>
       <h2>Screenshots and video</h2>
       <div class="list">
-        <label class="row"><span>Save PNG on editor close<small>Applies when you close an editor window with an unsaved screenshot.</small></span><input id="autoSave" type="checkbox"></label>
+        <label class="row"><span>Save screenshots when the editor closes<small>Saves an unsaved screenshot instead of asking about it.</small></span><input id="autoSave" type="checkbox"></label>
         <label class="row"><span>Include mouse pointer<small>Some capture sources and desktop portals control this setting.</small></span><input id="cursor" type="checkbox" checked></label>
         <label class="row"><span>Export MP4 after recording<small>Keep the original WebM and create an MP4 with FFmpeg.</small></span><input id="autoMp4" type="checkbox"></label>
         <div class="row"><span>FFmpeg<small id="ffmpegStatus">Checking…</small></span><button id="checkTools">Check again</button></div>
@@ -348,7 +348,7 @@
       <button id="cancelFolder" type="button">Cancel</button><button class="primary">Save</button></div>
   </form>
 </dialog>
-<dialog id="renameDialog"><form id="renameForm"><h2>Rename speaker</h2><label>Speaker<select id="speaker"></select></label><label>New name<input type="text" id="newName" maxlength="50" required pattern="[^:]+"></label><button class="primary">Rename all lines</button> <button type="button" id="cancelRename">Cancel</button></form></dialog>
+<dialog id="renameDialog"><form id="renameForm"><h2>Rename speaker</h2><label>Speaker<select id="speaker"></select></label><label>New name<input type="text" id="newName" maxlength="50" required pattern="[^:]+"></label><div class="line"><span class="spacer"></span><button type="button" id="cancelRename">Cancel</button><button class="primary">Rename all lines</button></div></form></dialog>
 <dialog id="snippetDialog">
   <form id="snippetForm">
     <h2 id="snippetTitle">New snippet</h2>

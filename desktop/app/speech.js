@@ -47,6 +47,7 @@ $('rename').onclick = () => {
   $('speaker').replaceChildren(...names.map(name => new Option(name,name)))
   $('newName').value = ''
   $('renameDialog').showModal()
+  $('newName').focus()
 }
 $('cancelRename').onclick = () => $('renameDialog').close()
 $('renameForm').onsubmit = async e => {

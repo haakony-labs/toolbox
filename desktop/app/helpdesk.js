@@ -80,6 +80,12 @@ function joinCall() {
   helpdeskStart(lastStart.labels, lastStart.device, lastStart.caller)
 }
 for (const choice of $('callMode').querySelectorAll('button')) choice.onclick = () => setCallMode(choice.dataset.mode)
+$('callMode').onkeydown = event => {
+  if (!/^Arrow/.test(event.key)) return
+  event.preventDefault()
+  setCallMode(callMode === 'call' ? 'meeting' : 'call')
+  $('callMode').querySelector('[aria-checked=true]').focus()
+}
 // One id per sentence and side, so HelpDesk replaces exactly that sentence's live text with its final line.
 const phraseId = (side, n) => 'p' + n + (side === 'Me' ? 'a' : 'c')
 function helpdeskDraft(side, text, n) {
@@ -133,8 +139,10 @@ function renderLink(status = linkStatus) {
     chip.textContent = stageWords[stage]
     chip.dataset.state = stage
   }
-  for (const choice of $('callMode').querySelectorAll('button'))
+  for (const choice of $('callMode').querySelectorAll('button')) {
     choice.setAttribute('aria-checked', String(choice.dataset.mode === callMode))
+    choice.tabIndex = choice.dataset.mode === callMode ? 0 : -1
+  }
   if (stage === 'off') return
   renderPanel(stage)
   renderConnection(stage)

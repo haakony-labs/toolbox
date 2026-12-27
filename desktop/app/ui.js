@@ -226,15 +226,16 @@ $('leaveDialog').onclose = async () => {
   }
 }
 
+const mac = navigator.platform.startsWith('Mac')
 for (const [index, node] of document.querySelectorAll('nav button').entries()) {
   node.onclick = () => tab(node.dataset.tab)
   const name = node.textContent.trim()
-  node.title = name + ' · ' + (navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl+') + (index + 1)
+  node.title = name + ' · ' + (mac ? '⌘' : 'Ctrl+') + (index + 1)
   node.setAttribute('aria-label', name)
 }
 // The keys most programs have: Ctrl+1 to 4 for the pages, Ctrl+F to search the page, Ctrl+S to save.
 window.addEventListener('keydown', event => {
-  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || document.querySelector('dialog[open]')) return
+  if (!(mac ? event.metaKey : event.ctrlKey) || event.altKey || event.shiftKey || document.querySelector('dialog[open]')) return
   const key = event.key.toLowerCase(), page = document.querySelectorAll('nav button')[Number(key) - 1]
   const search = [$('search'), $('transcriptSearch')].find(field => field.checkVisibility())
   if (page) page.click()
@@ -303,7 +304,7 @@ function dragItem(event, kind, item) {
 }
 window.addEventListener('dragend', () => { dragged = null })
 function renderFolderStrip() {
-  const strip = $('folderStrip')
+  const strip = $('folderStrip'), focused = strip.contains(document.activeElement)
   strip.replaceChildren()
   if (!data.folders.length) return
   for (const folder of [{ group:'' }, ...data.folders]) {
@@ -312,6 +313,7 @@ function renderFolderStrip() {
       $('folders').onchange()
     })
     chip.classList.toggle('current', folder.group === $('folders').value)
+    chip.setAttribute('aria-pressed', String(folder.group === $('folders').value))
     chip.draggable = !!folder.group
     chip.ondragstart = e => dragItem(e,'folder',folder)
     chip.ondragover = event => { if (dragged) event.preventDefault() }
@@ -330,4 +332,5 @@ function renderFolderStrip() {
     }
     strip.append(chip)
   }
+  if (focused) strip.querySelector('.current')?.focus()
 }

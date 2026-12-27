@@ -32,14 +32,13 @@ async function saveCall(call) {
   }
 }
 
-// Start a new conversation in the editor. An empty, untouched one is reused rather than left behind.
+// Start a new conversation in the editor. It takes the place of one where nothing was said.
 function beginConversation(title, options = {}) {
   captureCall()
   const blank = shownCall && !spokenText(shownCall.text).trim() && !shownCall.options.url && !shownCall.live
-  if (!blank) {
-    shownCall = { id: ++callNumber }
-    calls.push(shownCall)
-  } else if (shownCall.options.file) URL.revokeObjectURL(shownCall.options.url)
+  if (blank) calls.splice(calls.indexOf(shownCall), 1)
+  shownCall = { id: ++callNumber }
+  calls.push(shownCall)
   Object.assign(shownCall, { title, started: new Date(), text: '', saved: '', aliases: new Map(), options, live: false })
   resetConversation(options)
   $('text').value = savedTranscript = ''

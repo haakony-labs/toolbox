@@ -1,7 +1,7 @@
 'use strict'
 const fields = ['cursor','center','minimized','history', 'capacity', 'background', 'shortcuts', 'language', 'drafts', 'speakers', 'saveSound',
   'login','keepImages','keepFiles','paste','fps','microphone','output','autoSave','shotDelay','autoMp4','saveLive','splitAfter','speechEngine']
-const keyNames = { nextWindow: 'Next window of this app', previousWindow: 'Previous window of this app', clipboard: 'Quick picker', screenshot: 'Take screenshot', screenshotDelay: 'Screenshot in 3 seconds', record: 'Record screen', transcribe: 'Transcribe' }
+const keyNames = { nextWindow: 'Next window of this app', previousWindow: 'Previous window of this app', clipboard: 'Quick picker', screenshot: 'Take screenshot', screenshotDelay: 'Take screenshot in 3 seconds', record: 'Start or stop recording', transcribe: 'Start or stop transcription' }
 let tools = {}, checkingTools = true, binding, lastSound
 const keyLabel = value => value.replace('CommandOrControl', data.mac ? 'Cmd' : 'Ctrl').replace('Alt', data.mac ? 'Option' : 'Alt')
 
@@ -282,7 +282,7 @@ function renderSettings() {
     'Requires Automation and Accessibility permission. Only when opening the picker from another app.' :
     'Requires xdotool. Only when opening the picker from another app.'
   renderKeys()
-  $('shortcutHelp').textContent = 'Click a shortcut and press a modifier with a letter, digit or function key.' +
+  $('shortcutHelp').textContent = 'Click a shortcut, then press the new keys: ' + (data.mac ? 'Cmd or Option' : 'Ctrl or Alt') + ' with a letter, digit or function key.' +
     (data.wayland ? ' GNOME asks once for approval, and again for a changed shortcut. If you said no, turn global shortcuts off and on to be asked again. You can change or remove them in GNOME Settings under Apps, Haakony Toolbox. Another desktop can start haakony-toolbox with --clipboard, --screenshot, --screenshotDelay, --record or --transcribe.' : '')
   $('pasteHelp').textContent = 'Copy an entry, then paste with ' + (data.mac ? '⌘V.' : 'Ctrl+V.') +
     (data.portal?.connected ? ' Background clipboard connected.' : data.wayland ? ' Wayland may only share the latest copy when Toolbox has focus.' : '')

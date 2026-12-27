@@ -1,6 +1,6 @@
 //! Screenshot editor windows (desktop/app/editor.html): every screenshot opens in a window of its
 //! own, `editor-<n>`, so several can be open at once. The page asks before an unsaved screenshot
-//! is closed, or saves it when "Save PNG on editor close" is on; quitting asks each of them first.
+//! is closed, or saves it when "Save screenshots when the editor closes" is on; quitting asks each of them first.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
