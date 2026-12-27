@@ -19,6 +19,11 @@ const OVERLAP: usize = 8;
 const SURE: f32 = 0.5;
 /// Steps of speech that make a phrase speech: 0.1 seconds, less than half of a short "ja".
 const STEPS: usize = 3;
+/// Longer than one short word (1.2 seconds, with the pause that ends it), a phrase also has a step
+/// that Silero is surer of. Every phrase in the sample calls does, also with noise as loud as the
+/// voice; a loudspeaker near the microphone stays below 0.75, but gets its three steps now and then.
+const WORD: f32 = 1.2;
+const SURER: f32 = 0.8;
 
 pub struct Detector {
     session: Session,
@@ -42,16 +47,16 @@ impl Detector {
     /// 3400 Hz, and Silero finds speech in that more often when it gets it at 8 kHz, so such a
     /// phrase is judged both ways.
     pub fn speech(&mut self, samples: &[f32], telephone: bool) -> Result<bool, String> {
-        Ok(self.steps(samples, 16_000)? >= STEPS || (telephone && self.steps(&half(samples), 8_000)? >= STEPS))
+        Ok(self.spoken(samples, 16_000)? || (telephone && self.spoken(&half(samples), 8_000)?))
     }
 
-    /// Steps with speech, counted up to [`STEPS`].
-    fn steps(&mut self, samples: &[f32], rate: i64) -> Result<usize, String> {
+    fn spoken(&mut self, samples: &[f32], rate: i64) -> Result<bool, String> {
+        let needed = if samples.len() as f32 > WORD * rate as f32 { SURER } else { SURE };
         let step = if rate == 16_000 { 512 } else { 256 };
         let overlap = step / OVERLAP;
         let mut state = vec![0f32; 2 * 128];
         let mut input = vec![0f32; overlap + step];
-        let mut found = 0;
+        let (mut found, mut surest) = (0, 0f32);
         for block in samples.chunks(step) {
             input.copy_within(step.., 0);
             input[overlap..overlap + block.len()].copy_from_slice(block);
@@ -62,15 +67,15 @@ impl Detector {
             let rate = Tensor::from_array((Vec::<i64>::new(), vec![rate])).map_err(error)?;
             let outputs = self.session.run(ort::inputs!["input" => sound, "state" => memory, "sr" => rate]).map_err(error)?;
             let (_, chance) = outputs["output"].try_extract_tensor::<f32>().map_err(error)?;
-            if chance.first().is_some_and(|&chance| chance >= SURE) {
-                found += 1;
-                if found == STEPS {
-                    break;
-                }
+            let chance = chance.first().copied().unwrap_or_default();
+            surest = surest.max(chance);
+            found += usize::from(chance >= SURE);
+            if found >= STEPS && surest >= needed {
+                return Ok(true);
             }
             state = outputs["stateN"].try_extract_tensor::<f32>().map_err(error)?.1.to_vec();
         }
-        Ok(found)
+        Ok(false)
     }
 }
 
