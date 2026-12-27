@@ -251,7 +251,7 @@ fn video(options: Options, flags: Arc<Flags>, output: PathBuf, ready: mpsc::Sync
         let due = (recorded.as_secs_f64() * f64::from(fps)) as u64 + 1;
         while written < due {
             if let Err(e) = stdin.write_all(&buffer) {
-                failure = Some(format!("FFmpeg stopped ({e})."));
+                failure = Some(if e.kind() == std::io::ErrorKind::BrokenPipe { "FFmpeg stopped.".into() } else { format!("FFmpeg stopped ({e}).") });
                 break;
             }
             written += 1;
