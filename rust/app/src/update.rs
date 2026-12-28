@@ -1,7 +1,9 @@
 //! Updates from the app's GitHub releases (Tauri's updater). Installed copies check a minute after
-//! starting and then every six hours, and when asked from the tray or Settings. A new version is offered in a dialog;
-//! nothing is downloaded until the user says yes, and never during a call or a recording. The
-//! updater verifies each download against the public key in tauri.conf.json.
+//! starting and then every six hours, and when asked from the tray or Settings. A new version is
+//! offered in the main window, beside what the user is doing: a dialog of its own took the keyboard,
+//! so that a space or Enter typed at that moment restarted Toolbox. Nothing is downloaded until the
+//! user says yes, and nothing installed during a call or a recording. The updater verifies each
+//! download against the public key in tauri.conf.json.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,6 +23,8 @@ pub const RELEASES: &str = "https://github.com/haakony-labs/toolbox/releases";
 static LATER: Mutex<Option<String>> = Mutex::new(None);
 /// An update is being asked about, downloaded or installed.
 static UNDER_WAY: AtomicBool = AtomicBool::new(false);
+/// Whoever waits for the user to press Install or Later in the main window.
+static ASKED: Mutex<Option<oneshot::Sender<bool>>> = Mutex::new(None);
 
 /// Checks in the background, only in installed (release) builds.
 pub fn start(app: &AppHandle) {
@@ -55,6 +59,26 @@ fn tell(app: &AppHandle, title: &str, text: String, kind: MessageDialogKind) {
 
 const TITLE: &str = "Haakony Toolbox update";
 
+/// Offers `version` in the main window and waits for the answer, however long it takes. `state` is
+/// "available", or "ready" once it is downloaded.
+async fn offered(app: &AppHandle, version: &str, state: &str) -> bool {
+    let (sender, receiver) = oneshot::channel();
+    *ASKED.lock().unwrap() = Some(sender);
+    progress(app, version, state, None);
+    let install = receiver.await.unwrap_or(false);
+    if !install {
+        *LATER.lock().unwrap() = Some(version.to_string());
+    }
+    install
+}
+
+/// The answer from the main window: install, or later.
+pub fn answer(install: bool) {
+    if let Some(waiting) = ASKED.lock().unwrap().take() {
+        let _ = waiting.send(install);
+    }
+}
+
 /// The newer version there is, if any.
 async fn find(app: &AppHandle) -> Result<Option<Update>, String> {
     let found = match app.updater() {
@@ -64,10 +88,17 @@ async fn find(app: &AppHandle) -> Result<Option<Update>, String> {
     found.inspect_err(|error| crate::applog::write(&format!("update check failed: {error}")))
 }
 
-/// Looks for a new version. `manual` (from the tray) also reports "up to date" and errors.
+/// Looks for a new version. `manual` (from the tray) opens the main window, where it is offered, and
+/// also reports "up to date" and errors.
 pub async fn check(app: &AppHandle, manual: bool) {
+    let window = app.get_webview_window("main").filter(|_| manual);
     match find(app).await {
-        Ok(Some(update)) => offer(app, update, manual).await,
+        Ok(Some(update)) => {
+            if let Some(window) = window {
+                crate::show(&window, None);
+            }
+            offer(app, update, manual).await
+        }
         Ok(None) if manual => tell(app, TITLE, format!("You have the newest version, {}.", env!("CARGO_PKG_VERSION")), MessageDialogKind::Info),
         Err(error) if manual => tell(app, TITLE, format!("Could not check for updates: {error}"), MessageDialogKind::Error),
         _ => {}
@@ -88,18 +119,12 @@ fn progress(app: &AppHandle, version: &str, state: &str, percent: Option<u64>) {
     let _ = app.emit("updateProgress", json!({ "version": version, "state": state, "percent": percent }));
 }
 
-/// Asks whether to install `update`, one question at a time.
+/// Offers `update`, one at a time.
 async fn offer(app: &AppHandle, update: Update, manual: bool) {
-    if !manual && (busy(app) || LATER.lock().unwrap().as_deref() == Some(update.version.as_str())) {
+    if !manual && LATER.lock().unwrap().as_deref() == Some(update.version.as_str()) {
         return;
     }
-    if app.state::<crate::editors::Editors>().count() > 0 {
-        // Restarting would drop unsaved screenshots.
-        if manual {
-            tell(app, TITLE, format!("Haakony Toolbox {} is available. Close the open screenshots first.", update.version), MessageDialogKind::Info);
-        }
-        return;
-    }
+    // Asked about already: the offer is still in the main window.
     if UNDER_WAY.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -110,17 +135,15 @@ async fn offer(app: &AppHandle, update: Update, manual: bool) {
 }
 
 async fn accept(app: &AppHandle, update: Update) {
-    let text = format!(
-        "Haakony Toolbox {} is available. You have {}.\n\nInstall it and restart Toolbox now?",
-        update.version, update.current_version
-    );
-    if !ask(app, TITLE, text, "Install and restart", "Later").await {
-        *LATER.lock().unwrap() = Some(update.version.clone());
+    if !offered(app, &update.version, "available").await {
         return;
     }
     crate::applog::write(&format!("installing {}", update.version));
     match install(app, &update).await {
-        Ok(true) => app.restart(),
+        Ok(true) => {
+            crate::leave::sent(app).await;
+            app.restart()
+        }
         Ok(false) => crate::applog::write("update cancelled"),
         Err(error) => {
             crate::applog::write(&format!("update failed: {error}"));
@@ -132,18 +155,16 @@ async fn accept(app: &AppHandle, update: Update) {
     }
 }
 
-/// Waits until nothing is lost by restarting: a call can have begun, or a screenshot been opened,
-/// while the update was downloading. False when the user would rather wait with it.
+/// Waits until nothing is lost by restarting: a call can have begun, a screenshot been opened or a
+/// snippet been started while the update was downloading. False when the user would rather wait with it.
 async fn settled(app: &AppHandle, version: &str) -> bool {
-    let in_use = || busy(app) || app.state::<crate::editors::Editors>().count() > 0;
-    if in_use() {
+    let in_use = || busy(app) || app.state::<crate::leave::Leave>().typing() || app.state::<crate::editors::Editors>().count() > 0;
+    while in_use() {
         progress(app, version, "waiting", None);
         while in_use() {
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
-        let text = format!("Haakony Toolbox {version} is downloaded.\n\nInstall it and restart Toolbox now?");
-        if !ask(app, TITLE, text, "Install and restart", "Later").await {
-            *LATER.lock().unwrap() = Some(version.to_string());
+        if !offered(app, version, "ready").await {
             return false;
         }
     }

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["app", "crates/*"]
 
 [workspace.package]
-version = "0.18.5"
+version = "0.18.6"
 edition = "2024"
 rust-version = "1.85"
 publish = false

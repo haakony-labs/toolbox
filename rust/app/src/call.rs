@@ -175,7 +175,9 @@ fn run(
     let mut step = |block: toolbox_audio::Block| {
         let side = |index: Option<usize>| index.and_then(|i| block[i].as_ref()).map_or(&silence[..], |q| &q[..]);
         if let Err(error) = library.append_wave(side(agent), side(caller)) {
-            crate::applog::notify(&app, "soundError", format!("Could not save the call audio: {error}"));
+            // Once: with the recording closed there is nothing more to write. The transcript goes on.
+            let _ = library.finish_wave();
+            crate::applog::notify(&app, "speechWarning", format!("The sound of this call is no longer saved: {error}. The transcription goes on."));
         }
         let inputs: Vec<Option<&[f32]>> = block.iter().map(|b| b.as_ref().map(|q| &q[..])).collect();
         let phrase = chunker.process(&inputs, QUANTUM);

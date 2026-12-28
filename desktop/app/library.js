@@ -1,6 +1,9 @@
 'use strict'
 let items = [], request = 0
-const mediaUrl = name => (api.mediaBase || 'toolbox://media/') + encodeURIComponent(name)
+// With the time it was changed, so a picture that is saved again is not shown as it was before.
+// Linux plays sound and video from an address of its own.
+const mediaUrl = name => ((audioFile(name) || videoFile(name)) && data?.player || api.mediaBase || 'toolbox://media/') +
+  encodeURIComponent(name) + '?' + Math.round(items.find(i => i.name === name)?.modified || 0)
 // Call audio: webm from the Electron build, WAV from the Rust build.
 const audioFile = name => /\.(weba|wav)$/.test(name)
 const videoFile = name => /\.(webm|mp4)$/.test(name)
@@ -11,6 +14,8 @@ async function refreshLibrary() {
   const version = ++request
   items = await api.list()
   if (version !== request) return
+  const names = new Set(items.map(i => i.name))
+  for (const name of known.keys()) if (!names.has(name)) known.delete(name)
   if (!$('captures').hidden) renderMedia()
   if (!$('transcripts').hidden) renderTexts()
 }
@@ -37,13 +42,26 @@ function player(name, preview) {
     node.controls = preview
     node.preload = 'metadata'
     node.muted = !preview
+    // An MP4 on a computer without the decoder for it, or a file that was cut off.
+    node.onerror = () => node.replaceWith(element('span', preview ? 'This video can’t be played here. Close, then press Open to use another app.' : 'No preview', 'unplayable'))
   } else {
     node.alt = name
     node.loading = 'lazy'
   }
-  node.src = mediaUrl(name)
+  if (videoFile(name) && !preview) {
+    node.dataset.name = name
+    inView.observe(node)
+  } else node.src = mediaUrl(name)
   return node
 }
+// Images wait to load until they are near the window by themselves, videos don't.
+const inView = new IntersectionObserver(entries => {
+  for (const { target, isIntersecting } of entries) {
+    if (!isIntersecting) continue
+    inView.unobserve(target)
+    target.src = mediaUrl(target.dataset.name)
+  }
+}, { rootMargin: '400px' })
 
 $('closePreview').onclick = () => $('previewDialog').close()
 $('previewDialog').onclose = () => $('preview').replaceChildren()
@@ -51,6 +69,7 @@ $('kind').onchange = renderMedia
 function renderMedia() {
   const list = $('media')
   const filter = $('kind').value
+  inView.disconnect()
   list.replaceChildren()
   for (const { name, size } of items) {
     if (name.endsWith('.txt') || audioFile(name) || (filter === 'video' ? !videoFile(name) : !name.endsWith(filter))) continue
@@ -101,21 +120,33 @@ async function trashAudio(name) {
   refreshLibrary()
 }
 
+// The transcripts as read before, so a search doesn't read every file again for each letter typed.
+const known = new Map()
+async function transcript({ name, size, modified }) {
+  const version = size + ' ' + modified, before = known.get(name)
+  if (before?.version === version) return before
+  const text = await api.readText(name).catch(() => null)
+  if (text == null) return null
+  const said = text.split('\n').map(turn).filter(line => line.name)
+  const speakers = new Set(said.map(line => line.name))
+  const subtitle = said.length ? [clock(said.at(-1).seconds), [...speakers].join(', '), said[0].text].filter(Boolean).join(' · ') :
+    spokenText(text).trim().split('\n')[0] || 'Nothing was said'
+  const found = { version, text, subtitle, search: (name + ' ' + dateOf(name) + ' ' + text).toLowerCase() }
+  known.set(name, found)
+  return found
+}
 let searchId = 0
 $('transcriptSearch').oninput = renderTexts
 async function renderTexts() {
   const id = ++searchId
   const words = $('transcriptSearch').value.toLowerCase().split(/\s+/).filter(Boolean)
-  const list = $('texts')
-  list.replaceChildren()
-  for (const { name } of items.filter(i => i.name.endsWith('.txt'))) {
-    const text = await api.readText(name).catch(() => null)
-    if (id !== searchId) return
-    if (text == null || !words.every(w => (name + ' ' + dateOf(name) + ' ' + text).toLowerCase().includes(w))) continue
-    const said = text.split('\n').map(turn).filter(line => line.name)
-    const speakers = new Set(said.map(line => line.name))
-    const subtitle = said.length ? [clock(said.at(-1).seconds), [...speakers].join(', '), said[0].text].filter(Boolean).join(' · ') :
-      spokenText(text).trim().split('\n')[0] || 'Nothing was said'
+  const texts = items.filter(i => i.name.endsWith('.txt')), read = await Promise.all(texts.map(transcript))
+  if (id !== searchId) return
+  // Filled apart, so the list doesn't blink empty in between.
+  const list = document.createDocumentFragment()
+  for (const [index, { name }] of texts.entries()) {
+    if (!read[index] || !words.every(w => read[index].search.includes(w))) continue
+    const { text, subtitle } = read[index]
     const row = element('div', '', 'row')
     row.append(description(dateOf(name), subtitle), button('Read', () => openTranscript(text, { title: dateOf(name), url: audio && mediaUrl(audio.name) })))
     fileActions(name, row)
@@ -143,4 +174,5 @@ async function renderTexts() {
   $('transcriptSearch').hidden = !words.length && !list.childElementCount
   if (!list.childElementCount) list.append(element('div', words.length ? 'No matching transcripts.' :
     'No saved transcripts yet. Press Save on a transcript, or turn on Save text before you start.', 'empty'))
+  $('texts').replaceChildren(list)
 }

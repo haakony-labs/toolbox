@@ -49,7 +49,7 @@ gdkwayland-sys = "0.19"
 gtk = "0.19"
 zbus = { version = "6.8", default-features = false, features = ["default-rt"] }
 wl-clipboard-rs = "0.9.3"
-x11rb = "0.13.2"
+x11rb = { version = "0.13.2", features = ["xfixes"] }
 keyring = { version = "3.6.3", features = ["sync-secret-service", "crypto-rust"] }
 tempfile = "3"
 toolbox-audio = { path = "../crates/audio", features = ["pipewire", "pulseaudio"] }

@@ -76,6 +76,9 @@ async def link(headers, reader, writer):
     async for opcode, payload in frames(reader):
         if opcode == 8:
             break
+        if opcode == 9:  # ToolBox asks whether anyone is there.
+            writer.write(bytes([0x8A, len(payload)]) + payload)
+            await writer.drain()
         if opcode != 1:
             continue
         m = json.loads(payload)

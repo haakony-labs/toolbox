@@ -7,6 +7,7 @@
 //! the count follows the clock so the picture stays level with the sound. A paused recording
 //! writes neither, so the pause is cut out of both.
 
+use std::ffi::OsStr;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Stdio};
@@ -24,6 +25,8 @@ use crate::library::{Library, ffmpeg_command};
 
 /// Sound is kept at 48 kHz like the web recorder.
 const RATE: u32 = 48_000;
+/// The file in the work folder that says which recording it belongs to.
+const NAME: &str = "name";
 
 pub struct Options {
     /// `screen:<n>` or `window:<n>`, from `capture::sources`.
@@ -150,7 +153,9 @@ fn encoder(width: u32, height: u32, fps: u32, output: &Path) -> Result<(Child, C
         .args(["-hide_banner", "-nostats", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgba"])
         .args(["-s", &format!("{width}x{height}"), "-framerate", &fps.to_string(), "-i", "-"])
         .args(["-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-threads", "4"])
-        .args(["-b:v", &bitrate.to_string(), "-pix_fmt", "yuv420p", "-f", "webm"])
+        .args(["-b:v", &bitrate.to_string(), "-pix_fmt", "yuv420p"])
+        // Written as it comes, so that little is missing if the computer stops.
+        .args(["-flush_packets", "1", "-f", "webm"])
         .arg(output)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -169,7 +174,11 @@ fn finish(child: Child) -> Result<(), String> {
     if out.status.success() {
         Ok(())
     } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().chars().take(2000).collect())
+        let text = String::from_utf8_lossy(&out.stderr);
+        if text.contains("No space left on device") || text.contains("not enough space") {
+            return Err("The disk is full.".into());
+        }
+        Err(text.trim().chars().take(2000).collect())
     }
 }
 
@@ -242,7 +251,7 @@ fn video(options: Options, flags: Arc<Flags>, output: PathBuf, ready: mpsc::Sync
         let due = (recorded.as_secs_f64() * f64::from(fps)) as u64 + 1;
         while written < due {
             if let Err(e) = stdin.write_all(&buffer) {
-                failure = Some(format!("FFmpeg stopped: {e}"));
+                failure = Some(if e.kind() == std::io::ErrorKind::BrokenPipe { "FFmpeg stopped.".into() } else { format!("FFmpeg stopped ({e}).") });
                 break;
             }
             written += 1;
@@ -257,7 +266,8 @@ fn video(options: Options, flags: Arc<Flags>, output: PathBuf, ready: mpsc::Sync
     drop(stdin);
     let encoded = finish(child);
     match failure {
-        Some(e) => Err(encoded.err().unwrap_or(e)),
+        // FFmpeg says why it stopped, unless something else stopped it.
+        Some(e) => Err(encoded.err().filter(|e| !e.is_empty()).unwrap_or(e)),
         None => encoded,
     }
 }
@@ -366,6 +376,9 @@ impl Recording {
             }
             return Err(cleanup(e));
         }
+        if let Some(name) = library.recording_name() {
+            let _ = std::fs::write(work.join(NAME), name);
+        }
         Ok(Self { flags, video: Some(video), sound, work, library })
     }
 
@@ -373,57 +386,77 @@ impl Recording {
         self.flags.paused.store(paused, Ordering::SeqCst);
     }
 
-    /// Stops, puts picture and sound together and returns the library name of the recording.
-    pub fn stop(mut self) -> Result<String, String> {
+    /// Stops, puts picture and sound together and gives the library name of the recording, and what
+    /// went wrong on the way if it is not all there.
+    pub fn stop(mut self) -> Result<(String, Option<String>), String> {
         self.flags.stop.store(true, Ordering::SeqCst);
         let video = self.video.take().map_or(Ok(()), |t| t.join().unwrap_or_else(|_| Err("The screen recorder failed.".into())));
-        let sound = self.sound.take().map(|t| t.join().unwrap_or_else(|_| Err("The sound recorder failed.".into())));
-        let result = (|| {
-            video?;
-            let picture = self.work.join("video.webm");
-            let sound_file = self.work.join("sound.f32");
-            let finished = match sound {
-                Some(Ok(())) if std::fs::metadata(&sound_file).is_ok_and(|m| m.len() > 0) => {
-                    let rate = RATE.to_string();
-                    let both = self.work.join("recording.webm");
-                    crate::library::ffmpeg(&[
-                        "-nostdin".as_ref(),
-                        "-v".as_ref(),
-                        "error".as_ref(),
-                        "-i".as_ref(),
-                        picture.as_os_str(),
-                        "-f".as_ref(),
-                        "f32le".as_ref(),
-                        "-ar".as_ref(),
-                        rate.as_ref(),
-                        "-ac".as_ref(),
-                        "1".as_ref(),
-                        "-i".as_ref(),
-                        sound_file.as_os_str(),
-                        "-map".as_ref(),
-                        "0:v".as_ref(),
-                        "-map".as_ref(),
-                        "1:a".as_ref(),
-                        "-c:v".as_ref(),
-                        "copy".as_ref(),
-                        "-c:a".as_ref(),
-                        "libopus".as_ref(),
-                        "-b:a".as_ref(),
-                        "128k".as_ref(),
-                        both.as_os_str(),
-                    ])?;
-                    both
-                }
-                Some(Err(e)) => return Err(format!("Could not record the sound: {e}")),
-                _ => picture,
-            };
-            self.library.fill_recording(&finished)
-        })();
+        let sound = self.sound.take().map_or(Ok(()), |t| t.join().unwrap_or_else(|_| Err("The sound recorder failed.".into())));
+        let result = put_together(&self.work, video.err(), sound.err())
+            .and_then(|(file, problem)| self.library.fill_recording(&file).map(|()| problem));
         let _ = std::fs::remove_dir_all(&self.work);
         let ended = self.library.end_recording();
-        result?;
-        ended?.ok_or_else(|| "No video was recorded.".to_string())
+        let problem = result?;
+        Ok((ended?.ok_or("No video was recorded.")?, problem))
     }
+}
+
+/// The finished file of a recording in its work folder. When the picture or the sound stopped early
+/// (a full disk, FFmpeg gone) what there is of them is kept, and the text says what happened.
+fn put_together(work: &Path, video: Option<String>, sound: Option<String>) -> Result<(PathBuf, Option<String>), String> {
+    let filled = |file: &Path| std::fs::metadata(file).is_ok_and(|m| m.len() > 0);
+    let (picture, sound_file, whole) = (work.join("video.webm"), work.join("sound.f32"), work.join("recording.webm"));
+    if !filled(&picture) {
+        return Err(video.unwrap_or_else(|| "No video was recorded.".into()));
+    }
+    let rate = RATE.to_string();
+    let mut args: Vec<&OsStr> = ["-nostdin", "-v", "error", "-i"].map(OsStr::new).to_vec();
+    args.push(picture.as_os_str());
+    let with_sound = filled(&sound_file);
+    if with_sound {
+        args.extend(["-f", "f32le", "-ar", &rate, "-ac", "1", "-i"].map(OsStr::new));
+        args.push(sound_file.as_os_str());
+        args.extend(["-map", "0:v", "-map", "1:a", "-c:a", "libopus", "-b:a", "128k"].map(OsStr::new));
+    }
+    args.extend(["-c:v", "copy"].map(OsStr::new));
+    args.push(whole.as_os_str());
+    let mut problem = video.map(|e| format!("The recording stopped early: {e}"));
+    // A picture FFmpeg finished itself needs nothing more; one that was cut off gets its length.
+    let finished = if with_sound || problem.is_some() {
+        match crate::library::ffmpeg(&args) {
+            Ok(_) => whole,
+            Err(e) => {
+                if with_sound {
+                    problem.get_or_insert_with(|| format!("The sound could not be added: {e}"));
+                }
+                picture
+            }
+        }
+    } else {
+        picture
+    };
+    Ok((finished, problem.or_else(|| sound.map(|e| format!("The sound stopped early: {e}")))))
+}
+
+/// Finishes recordings that were cut off when Toolbox or the computer stopped. True if there was one.
+pub fn recover(library: &Library) -> bool {
+    let mut found = false;
+    for work in library.left_work("record") {
+        let name = std::fs::read_to_string(work.join(NAME)).unwrap_or_default();
+        let result = put_together(&work, Some("Toolbox stopped.".into()), None).and_then(|(file, _)| library.put_recording(&name, &file));
+        match result {
+            Ok(()) => {
+                crate::applog::write(&format!("recovered {name}"));
+                found = true;
+            }
+            Err(e) => {
+                crate::applog::write(&format!("nothing to recover from a recording: {e}"));
+                library.drop_empty(&name);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&work);
+    }
+    found
 }
 
 impl Drop for Recording {
@@ -468,6 +501,24 @@ mod tests {
     fn an_area_follows_the_frame_size() {
         assert_eq!(in_frame([100, 50, 640, 480], [1920, 1080], [1920, 1080]), [100, 50, 640, 480]);
         assert_eq!(in_frame([100, 50, 640, 480], [1920, 1080], [3840, 2160]), [200, 100, 1280, 960]);
+    }
+
+    #[test]
+    fn a_recording_that_was_cut_off_is_kept() {
+        let root = std::env::temp_dir().join(format!("toolbox-record-{}", std::process::id()));
+        let library = Library::new(root.clone(), serde_json::json!({}));
+        let work = library.work_dir("record").unwrap();
+        // Nothing recorded yet: the reason it stopped is all there is to tell.
+        assert_eq!(put_together(&work, Some("The disk is full.".into()), None), Err("The disk is full.".into()));
+        std::fs::write(work.join("video.webm"), b"half a video").unwrap();
+        // FFmpeg can't read this one (or isn't there): what was written is kept as it is.
+        let (file, problem) = put_together(&work, Some("The disk is full.".into()), None).unwrap();
+        assert_eq!(problem.as_deref(), Some("The recording stopped early: The disk is full."));
+        library.begin_recording().unwrap();
+        library.fill_recording(&file).unwrap();
+        let name = library.end_recording().unwrap().unwrap();
+        assert_eq!(std::fs::read(library.resolve(&name).unwrap()).unwrap(), b"half a video");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! Copies marked private by password managers are never kept.
 
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use base64::Engine;
 use serde_json::{Value, json};
@@ -33,6 +33,8 @@ pub struct Item {
     pub id: String,
     pub kind: Kind,
     pub data: Vec<u8>,
+    /// How the screens show it. Kept, because making the thumbnail of a large picture takes a while.
+    view: Arc<OnceLock<Value>>,
 }
 
 /// The newest copies first; `last` stops a copy that is still on the clipboard from coming back.
@@ -55,7 +57,7 @@ impl History {
         }
         self.last = Some(id.clone());
         self.remove(&id);
-        self.items.insert(0, Item { id, kind, data });
+        self.items.insert(0, Item { id, kind, data, view: Default::default() });
         self.items.truncate(capacity);
         true
     }
@@ -186,7 +188,8 @@ fn local_default(key: &str, now: chrono::DateTime<chrono::Local>) -> String {
 pub enum Copy {
     Text(String),
     Files(Vec<PathBuf>),
-    Image { width: usize, height: usize, rgba: Vec<u8> },
+    /// `png` when the picture came as one, so it is not packed again.
+    Image { width: usize, height: usize, rgba: Vec<u8>, png: Option<Vec<u8>> },
 }
 
 /// What is on the clipboard now, unless it is private or too big. Images and files only when
@@ -204,7 +207,7 @@ fn read(clipboard: &mut arboard::Clipboard, keep_images: bool, keep_files: bool)
         if !keep_images || image.bytes.len() > 4 * LIMIT {
             return None;
         }
-        return Some(Copy::Image { width: image.width, height: image.height, rgba: image.bytes.into_owned() });
+        return Some(Copy::Image { width: image.width, height: image.height, rgba: image.bytes.into_owned(), png: None });
     }
     clipboard.get_text().ok().filter(|t| t.len() <= LIMIT).map(Copy::Text)
 }
@@ -216,25 +219,23 @@ fn png(width: usize, height: usize, rgba: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// A PNG with its pixels.
+fn decoded(data: Vec<u8>) -> Result<Copy, String> {
+    let image = image::load_from_memory(&data).map_err(|_| "Invalid image.")?.into_rgba8();
+    let (width, height) = (image.width() as usize, image.height() as usize);
+    Ok(Copy::Image { width, height, rgba: image.into_raw(), png: Some(data) })
+}
+
 /// Puts a copy on the clipboard.
-fn write(clipboard: &mut arboard::Clipboard, kind: Kind, data: &[u8]) -> Result<(), String> {
-    let result = match kind {
-        Kind::Text => clipboard.set_text(String::from_utf8_lossy(data).into_owned()),
-        Kind::Files => {
-            let files: Vec<PathBuf> = String::from_utf8_lossy(data).lines().map(PathBuf::from).collect();
-            clipboard.set().file_list(&files)
+fn write(clipboard: &mut arboard::Clipboard, copy: &Copy) -> Result<(), String> {
+    match copy {
+        Copy::Text(text) => clipboard.set_text(text.as_str()),
+        Copy::Files(files) => clipboard.set().file_list(files),
+        Copy::Image { width, height, rgba, .. } => {
+            clipboard.set_image(arboard::ImageData { width: *width, height: *height, bytes: std::borrow::Cow::Borrowed(rgba) })
         }
-        Kind::Png => {
-            let image = image::load_from_memory(data).map_err(|_| "Invalid image.")?.to_rgba8();
-            let (width, height) = image.dimensions();
-            clipboard.set_image(arboard::ImageData {
-                width: width as usize,
-                height: height as usize,
-                bytes: std::borrow::Cow::Owned(image.into_raw()),
-            })
-        }
-    };
-    result.map_err(|e| format!("Could not copy: {e}"))
+    }
+    .map_err(|e| format!("Could not copy: {e}"))
 }
 
 /// The history and the settings it follows.
@@ -246,6 +247,31 @@ pub struct Clips {
     /// One clipboard handle for the app's life: on X11 what we copy stays available only while
     /// it is alive.
     board: Mutex<Option<arboard::Clipboard>>,
+    watch: Mutex<Watch>,
+}
+
+/// Reads the clipboard only after a new copy: a picture that stays on it would otherwise be
+/// fetched, decoded and compared every time, a quarter of a processor core for one of a 4K screen.
+#[derive(Default)]
+struct Watch {
+    clipboard: crate::clip_types::Changes,
+    /// Reads left for the newest copy: the program that made it can be slow to hand it over.
+    tries: u8,
+}
+
+const TRIES: u8 = 3;
+
+impl Watch {
+    fn due(&mut self) -> bool {
+        if self.clipboard.changed() {
+            self.tries = TRIES;
+        }
+        self.tries > 0
+    }
+
+    fn read(&mut self, found: bool) {
+        self.tries = if found { 0 } else { self.tries.saturating_sub(1) };
+    }
 }
 
 pub struct Keep {
@@ -269,11 +295,17 @@ impl Clips {
         if !keep.history {
             return false;
         }
+        let mut watch = self.watch.lock().unwrap();
+        if !watch.due() {
+            return false;
+        }
         let generation = *self.generation.lock().unwrap();
         let copy = self.with_board(|board| Ok(read(board, keep.images, keep.files))).unwrap_or(None);
         if generation != *self.generation.lock().unwrap() {
             return false;
         }
+        watch.read(copy.is_some());
+        drop(watch);
         self.observe(copy, keep)
     }
 
@@ -291,13 +323,13 @@ impl Clips {
                 let identity = data.clone();
                 history.observe(Kind::Files, data, keep.capacity, &identity)
             }
-            Some(Copy::Image { width, height, rgba }) => {
+            Some(Copy::Image { width, height, rgba, png: packed }) => {
                 // Clipboard owners may re-encode the PNG: the pixels say whether it is the same.
                 let identity = Sha256::new().chain_update(format!("{width}x{height}")).chain_update(&rgba).finalize().to_vec();
                 if history.last.as_deref() == Some(&hex(&Sha256::new().chain_update("image/png").chain_update(&identity).finalize())) {
                     return false;
                 }
-                let Some(data) = png(width, height, &rgba) else { return false };
+                let Some(data) = packed.or_else(|| png(width, height, &rgba)) else { return false };
                 if data.len() > LIMIT {
                     return false;
                 }
@@ -313,10 +345,8 @@ impl Clips {
         }
         let copy = match mime {
             "image/png" => {
-                let Ok(image) = image::load_from_memory(&bytes) else { return false };
-                let image = image.to_rgba8();
-                let (width, height) = (image.width() as usize, image.height() as usize);
-                Copy::Image { width, height, rgba: image.into_raw() }
+                let Ok(copy) = decoded(bytes) else { return false };
+                copy
             }
             "text/uri-list" | "x-special/gnome-copied-files" => {
                 let files: Vec<PathBuf> = String::from_utf8_lossy(&bytes)
@@ -336,20 +366,18 @@ impl Clips {
 
     /// Copies and records it as the newest entry (when that kind is kept).
     pub fn put(&self, kind: Kind, data: Vec<u8>, keep: &Keep) -> Result<(), String> {
-        self.with_board(|board| write(board, kind, &data))?;
-        *self.generation.lock().unwrap() += 1;
-        if !keep.history || (kind == Kind::Files && !keep.files) || (kind == Kind::Png && !keep.images) || data.len() > LIMIT {
-            return Ok(());
-        }
+        let big = data.len() > LIMIT;
+        // A picture is unpacked once, for the clipboard and to compare it with.
         let copy = match kind {
             Kind::Text => Copy::Text(String::from_utf8_lossy(&data).into_owned()),
             Kind::Files => Copy::Files(String::from_utf8_lossy(&data).lines().map(PathBuf::from).collect()),
-            Kind::Png => {
-                let image = image::load_from_memory(&data).map_err(|_| "Invalid image.")?.to_rgba8();
-                let (width, height) = (image.width() as usize, image.height() as usize);
-                Copy::Image { width, height, rgba: image.into_raw() }
-            }
+            Kind::Png => decoded(data)?,
         };
+        self.with_board(|board| write(board, &copy))?;
+        *self.generation.lock().unwrap() += 1;
+        if !keep.history || (kind == Kind::Files && !keep.files) || (kind == Kind::Png && !keep.images) || big {
+            return Ok(());
+        }
         self.observe(Some(copy), keep);
         Ok(())
     }
@@ -362,6 +390,8 @@ impl Clips {
     /// Drops kinds no longer kept and trims to the capacity.
     pub fn trim(&self, keep: &Keep) {
         *self.generation.lock().unwrap() += 1;
+        // What is on the clipboard now may be a kind that is kept from here on.
+        self.watch.lock().unwrap().tries = TRIES;
         let mut history = self.history.lock().unwrap();
         history.items.retain(|i| !((i.kind == Kind::Files && !keep.files) || (i.kind == Kind::Png && !keep.images)));
         history.items.truncate(keep.capacity);
@@ -390,8 +420,9 @@ impl Clips {
 
     /// The history as the screens list it.
     pub fn list(&self) -> Value {
-        let history = self.history.lock().unwrap();
-        Value::Array(history.items.iter().map(describe).collect())
+        // Copies stay possible while thumbnails are made.
+        let items = self.history.lock().unwrap().items.clone();
+        Value::Array(items.iter().map(|item| item.view.get_or_init(|| describe(item)).clone()).collect())
     }
 }
 
@@ -455,6 +486,33 @@ mod tests {
         assert!(!history.observe(Kind::Text, b"b".to_vec(), 2, b"b"));
         assert!(!history.observe(Kind::Text, Vec::new(), 2, b""));
         assert!(history.observe(Kind::Text, b"b".to_vec(), 2, b"b"));
+    }
+
+    #[test]
+    fn a_copy_is_read_once_and_a_failed_read_a_few_times() {
+        let mut watch = Watch { clipboard: crate::clip_types::Changes::never(), tries: TRIES };
+        assert!(watch.due());
+        watch.read(true);
+        assert!(!watch.due());
+        watch.tries = TRIES;
+        for _ in 0..TRIES {
+            assert!(watch.due());
+            watch.read(false);
+        }
+        assert!(!watch.due());
+    }
+
+    #[test]
+    fn a_thumbnail_is_made_once() {
+        let clips = Clips::default();
+        let keep = Keep { history: true, images: true, files: true, capacity: 10 };
+        let picture = png(300, 200, &vec![200; 300 * 200 * 4]).unwrap();
+        assert!(clips.observe_external("image/png", picture, &keep));
+        let first = clips.list();
+        assert_eq!(first[0]["text"], "Image · 300 × 200");
+        assert!(first[0]["preview"].as_str().unwrap().starts_with("data:image/png;base64,"));
+        assert!(clips.history.lock().unwrap().items[0].view.get().is_some());
+        assert_eq!(clips.list(), first);
     }
 
     #[test]

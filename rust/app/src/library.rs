@@ -43,6 +43,23 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     file.write_all(bytes).map_err(|e| format!("Could not save {}: {e}", path.display()))
 }
 
+/// Replaces a file of ours as a whole: written beside it first, so a full disk leaves the old one.
+fn replace(dest: &Path, bytes: &[u8]) -> Result<(), String> {
+    let name = dest.file_name().unwrap_or_default().to_string_lossy();
+    let error = |e: std::io::Error| format!("Could not save {name}: {e}");
+    let temporary = dest.with_file_name(format!("{name}.tmp"));
+    if let Some(dir) = dest.parent() {
+        private_dir(dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
+    }
+    // One left by a save that failed.
+    let _ = fs::remove_file(&temporary);
+    let written = private_file(&temporary, true).and_then(|mut f| f.write_all(bytes)).and_then(|_| fs::rename(&temporary, dest));
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    written.map_err(error)
+}
+
 /// FFmpeg shipped next to the app if there is one, else the one on the PATH. No console window
 /// on Windows.
 pub fn ffmpeg_command() -> std::process::Command {
@@ -77,6 +94,13 @@ pub fn ffmpeg(args: &[&std::ffi::OsStr]) -> Result<String, String> {
     }
 }
 
+/// Whether nothing in a folder has changed for a minute.
+fn quiet(dir: &Path) -> bool {
+    let changed = |path: &Path| fs::metadata(path).and_then(|m| m.modified()).ok();
+    let files = fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| changed(&e.path()));
+    files.chain(changed(dir)).all(|time| time.elapsed().is_ok_and(|t| t.as_secs() >= 60))
+}
+
 fn private_dir(path: &Path) -> std::io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
@@ -89,7 +113,13 @@ fn private_dir(path: &Path) -> std::io::Result<()> {
 struct Wave {
     file: File,
     frames: u32,
+    /// What the header says so far. Kept up while the call goes on, so a recording that never got
+    /// its proper end (a crash, no power) still plays.
+    told: u32,
 }
+
+/// Frames between two updates of the header: five seconds.
+const HEADER_EVERY: u32 = 80_000;
 
 impl Wave {
     fn create(path: &Path) -> std::io::Result<Self> {
@@ -105,7 +135,7 @@ impl Wave {
         header.extend_from_slice(&16u16.to_le_bytes());
         header.extend_from_slice(b"data\0\0\0\0");
         file.write_all(&header)?;
-        Ok(Self { file, frames: 0 })
+        Ok(Self { file, frames: 0, told: 0 })
     }
 
     fn append(&mut self, left: &[f32], right: &[f32]) -> std::io::Result<()> {
@@ -117,15 +147,26 @@ impl Wave {
         }
         self.file.write_all(&bytes)?;
         self.frames += (bytes.len() / 4) as u32;
+        if self.frames - self.told >= HEADER_EVERY {
+            self.header()?;
+        }
         Ok(())
     }
 
-    fn finish(mut self) -> std::io::Result<()> {
+    /// Writes how long the recording is so far, and goes back to the end of it.
+    fn header(&mut self) -> std::io::Result<()> {
         let data = self.frames * 4;
         self.file.seek(SeekFrom::Start(4))?;
         self.file.write_all(&(data + 36).to_le_bytes())?;
         self.file.seek(SeekFrom::Start(40))?;
         self.file.write_all(&data.to_le_bytes())?;
+        self.file.seek(SeekFrom::End(0))?;
+        self.told = self.frames;
+        Ok(())
+    }
+
+    fn finish(mut self) -> std::io::Result<()> {
+        self.header()?;
         self.file.flush()
     }
 }
@@ -257,12 +298,27 @@ impl Library {
         result
     }
 
-    pub fn save_text(&self, text: &str) -> Result<String, String> {
-        self.save("Transcript", "txt", text.as_bytes())
+    /// Saves again in the file `name` was saved in, or in a new one when it is gone (or not given).
+    fn save_again(&self, kind: &str, ext: &str, bytes: &[u8], name: Option<&str>) -> Result<String, String> {
+        if let Some(name) = name
+            && name.starts_with(kind)
+            && name.ends_with(ext)
+            && !self.active(name)
+            && let Ok(file) = self.resolve(name)
+            && file.is_file()
+        {
+            replace(&file, bytes)?;
+            return Ok(name.to_string());
+        }
+        self.save(kind, ext, bytes)
     }
 
-    pub fn save_image(&self, bytes: &[u8]) -> Result<String, String> {
-        self.save("Screenshot", "png", bytes)
+    pub fn save_text(&self, text: &str, name: Option<&str>) -> Result<String, String> {
+        self.save_again("Transcript", "txt", text.as_bytes(), name)
+    }
+
+    pub fn save_image(&self, bytes: &[u8], name: Option<&str>) -> Result<String, String> {
+        self.save_again("Screenshot", "png", bytes, name)
     }
 
     pub fn text(&self, name: &str) -> Result<String, String> {
@@ -273,7 +329,7 @@ impl Library {
     }
 
     pub fn start_transcript(&self, header: &str) -> Result<String, String> {
-        let name = self.save_text(header)?;
+        let name = self.save_text(header, None)?;
         self.live.lock().unwrap().transcript = Some(name.clone());
         Ok(name)
     }
@@ -289,10 +345,7 @@ impl Library {
     }
 
     pub fn replace_transcript(&self, text: &str) -> Result<(), String> {
-        let dest = self.transcript()?;
-        let temporary = dest.with_extension("txt.tmp");
-        private_file(&temporary, true).and_then(|mut f| f.write_all(text.as_bytes())).map_err(|e| e.to_string())?;
-        fs::rename(&temporary, &dest).map_err(|e| e.to_string())
+        replace(&self.transcript()?, text.as_bytes())
     }
 
     /// Webm audio from the screens' MediaRecorder (the Electron way).
@@ -360,13 +413,49 @@ impl Library {
         file.write_all(bytes).map_err(|e| e.to_string())
     }
 
+    /// The library name of the recording in progress.
+    pub fn recording_name(&self) -> Option<String> {
+        self.live.lock().unwrap().recording.as_ref().map(|(name, _)| name.clone())
+    }
+
     /// Fills the open recording from a finished file (the native screen recorder writes its
     /// own file first).
     pub fn fill_recording(&self, from: &Path) -> Result<(), String> {
-        let mut source = File::open(from).map_err(|e| e.to_string())?;
         let mut live = self.live.lock().unwrap();
-        let (_, file) = live.recording.as_mut().ok_or("Recording has ended.")?;
-        std::io::copy(&mut source, file).map(|_| ()).map_err(|e| e.to_string())
+        // Closed first: Windows doesn't replace an open file.
+        let (name, file) = live.recording.take().ok_or("Recording has ended.")?;
+        drop(file);
+        let result = self.put_recording(&name, from);
+        live.recording = Some((name.clone(), private_file(&self.resolve(&name)?, false).map_err(|e| e.to_string())?));
+        result
+    }
+
+    /// Puts a finished file where the recording `name` is. Moved when it can be, which needs no more
+    /// room on the disk.
+    pub fn put_recording(&self, name: &str, from: &Path) -> Result<(), String> {
+        let path = self.resolve(name)?;
+        #[cfg(unix)]
+        let _ = fs::set_permissions(from, std::os::unix::fs::PermissionsExt::from_mode(0o600));
+        fs::rename(from, &path).or_else(|_| fs::copy(from, &path).map(|_| ())).map_err(|e| e.to_string())
+    }
+
+    /// Removes a recording that never got any content.
+    pub fn drop_empty(&self, name: &str) {
+        if let Ok(path) = self.resolve(name) && fs::metadata(&path).is_ok_and(|m| m.len() == 0) {
+            let _ = fs::remove_file(path);
+        }
+    }
+
+    /// Work folders another run of Toolbox left behind: nothing in them has changed for a minute, as
+    /// it would in one that is in use (the folder can be shared between computers).
+    pub fn left_work(&self, prefix: &str) -> Vec<PathBuf> {
+        let (ours, any) = (format!(".{prefix}-{}-", std::process::id()), format!(".{prefix}-"));
+        let entries = fs::read_dir(self.directory("Recording")).into_iter().flatten().flatten();
+        entries
+            .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(&any) && !n.starts_with(&ours)))
+            .map(|e| e.path())
+            .filter(|p| p.is_dir() && !p.is_symlink() && quiet(p))
+            .collect()
     }
 
     /// A private folder for work files next to the recordings, removed by the caller.
@@ -424,11 +513,62 @@ mod tests {
     }
 
     #[test]
+    fn saving_again_replaces_the_same_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::new(dir.path().to_path_buf(), json!({}));
+        let count = || fs::read_dir(dir.path()).unwrap().count();
+        let name = library.save_image(b"secret", None).unwrap();
+        assert_eq!(library.save_image(b"blurred", Some(&name)).unwrap(), name);
+        assert_eq!(fs::read(dir.path().join(&name)).unwrap(), b"blurred");
+        assert_eq!(count(), 1);
+        // Moved to the trash meanwhile: a new file, as the first time.
+        fs::remove_file(dir.path().join(&name)).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        assert_ne!(library.save_image(b"again", Some(&name)).unwrap(), name);
+        // A name of another kind, a path or a transcript still being written is never replaced.
+        let text = library.start_transcript("Transcript\n").unwrap();
+        for other in [text.as_str(), "../Screenshot 1.png", "Screenshot ../1.png"] {
+            std::thread::sleep(std::time::Duration::from_millis(3));
+            assert_ne!(library.save_text("x", Some(other)).unwrap(), other);
+        }
+        assert_eq!(fs::read_to_string(dir.path().join(&text)).unwrap(), "Transcript\n");
+    }
+
+    #[test]
+    fn a_live_transcript_comes_back_after_its_folder_went_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::new(dir.path().join("saved"), json!({}));
+        let name = library.start_transcript("Transcript\n\n").unwrap();
+        fs::remove_dir_all(dir.path().join("saved")).unwrap();
+        assert!(library.add_line("[00:00:01] Me: Hei\n").is_err());
+        library.replace_transcript("Transcript\n\n[00:00:01] Me: Hei\n").unwrap();
+        library.add_line("[00:00:02] Me: Ja\n").unwrap();
+        assert_eq!(library.text(&name).unwrap(), "Transcript\n\n[00:00:01] Me: Hei\n[00:00:02] Me: Ja\n");
+    }
+
+    #[test]
+    fn a_recording_cut_off_half_way_says_how_long_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::new(dir.path().to_path_buf(), json!({}));
+        let name = library.start_transcript("Transcript\n").unwrap();
+        library.begin_wave().unwrap();
+        for _ in 0..11 {
+            library.append_wave(&[0.1; 16_000], &[0.1; 16_000]).unwrap();
+        }
+        let size = |at: usize, wave: &[u8]| u32::from_le_bytes(wave[at..at + 4].try_into().unwrap());
+        let path = dir.path().join(name.replace(".txt", ".wav"));
+        let wave = fs::read(&path).unwrap();
+        assert_eq!((wave.len(), size(40, &wave), size(4, &wave)), (44 + 11 * 64_000, 10 * 64_000, 10 * 64_000 + 36));
+        library.finish_transcript();
+        assert_eq!(size(40, &fs::read(&path).unwrap()), 11 * 64_000);
+    }
+
+    #[test]
     fn kinds_can_live_in_their_own_folders() {
         let dir = tempfile::tempdir().unwrap();
         let shots = dir.path().join("shots");
         let library = Library::new(dir.path().to_path_buf(), json!({ "Screenshot": shots.display().to_string() }));
-        let name = library.save_image(b"png").unwrap();
+        let name = library.save_image(b"png", None).unwrap();
         assert!(shots.join(&name).exists());
         assert_eq!(library.list().as_array().unwrap().len(), 1);
         assert!(library.resolve("Screenshot ../../etc.png").is_err());

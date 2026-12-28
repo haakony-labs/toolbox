@@ -38,6 +38,7 @@ async function closeWindow() {
 api.actionEvent(action => { if (action === 'close') closeWindow() })
 
 window.addEventListener('DOMContentLoaded', async () => {
+  data = await api.state()
   editor.open(await createImageBitmap(new Blob([await api.editorImage()], { type: 'image/png' })))
   await api.editorReady()
 })

@@ -91,7 +91,11 @@ fn noise_is_not_speech() {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/noise");
     for name in ["breath", "cough", "throat", "keyboard", "loudspeaker"] {
         let sound = &wav(&folder.join(format!("{name}.wav")))[0];
-        assert!(!detector.speech(sound, false).unwrap(), "{name} counted as speech");
+        // Wherever the steps of 32 ms happen to begin in it, and a bit louder or quieter.
+        for (shift, gain) in (0..512).step_by(32).flat_map(|shift| [0.7, 1.0, 1.4].map(|gain| (shift, gain))) {
+            let sound: Vec<f32> = std::iter::repeat_n(0.0, shift).chain(sound.iter().map(|v| v * gain)).collect();
+            assert!(!detector.speech(&sound, false).unwrap(), "{name} counted as speech, {shift} samples later and {gain} times as loud");
+        }
     }
     assert!(!detector.speech(&[], true).unwrap());
     assert!(!detector.speech(&vec![0.0; 48_000], true).unwrap());

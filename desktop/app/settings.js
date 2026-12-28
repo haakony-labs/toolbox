@@ -133,7 +133,12 @@ $('resetKeys').onclick = async () => { if (await confirm('Set all shortcuts back
 $('model').onclick = () => applyState(api.model())
 $('config').onclick = () => api.folder('config')
 $('openLog').onclick = () => api.folder('log')
+// Set while a newer version waits for an answer: to install it, or not now.
+let updateWaits = false
+$('updateNow').onclick = () => api.answerUpdate(true)
+$('updateLater').onclick = () => api.answerUpdate(false)
 $('checkUpdate').onclick = async () => {
+  if (updateWaits) return api.answerUpdate(true)
   $('checkUpdate').disabled = true
   $('updateStatus').textContent = 'Looking for a newer version…'
   try {
@@ -144,14 +149,20 @@ $('checkUpdate').onclick = async () => {
     $('updateStatus').title = String(error.message || error)
   } finally { $('checkUpdate').disabled = false }
 }
-// The update itself is asked about and installed by the app (update.rs). This shows how far it is.
+// The app finds and installs the update (update.rs). This offers it and shows how far it is, without
+// taking the keyboard from what the user is doing.
 api.updateProgressEvent?.(({ version, state, percent }) => {
-  const text = { downloading: 'Downloading ' + version + ' · ' + percent + ' %', waiting: version + ' is ready. Toolbox asks when you are done.', installing: 'Installing ' + version + '…' }[state]
+  const text = { available: 'Version ' + version + ' is out.', downloading: 'Downloading ' + version + ' · ' + percent + ' %',
+    waiting: 'Version ' + version + ' is downloaded. Finish what is open or running, then you can install it.',
+    ready: 'Version ' + version + ' is downloaded.', installing: 'Installing ' + version + '…' }[state]
+  updateWaits = state === 'available' || state === 'ready'
+  $('updateChoice').hidden = !updateWaits
+  $('checkUpdate').textContent = updateWaits ? 'Install and restart' : 'Check for updates'
   $('updating').hidden = !text
   $('updating').textContent = text || ''
   if (text) $('updateStatus').textContent = text
   else if ($('updateStatus').textContent) $('updateStatus').textContent = 'Version ' + version + ' is available.'
-  $('checkUpdate').disabled = !!text
+  $('checkUpdate').disabled = !!text && !updateWaits
 })
 $('changeFolder').onclick = () => applyState(api.chooseFolder('library'))
 api.preferencesEvent(state => applyState(state))

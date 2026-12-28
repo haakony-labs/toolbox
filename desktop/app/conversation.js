@@ -258,10 +258,22 @@ $('audioFile').onchange = () => {
   if (file) importCall(file)
 }
 $('rerun').onclick = () => importCall(recordedFile)
+let stopDecoding
 function stopImport() {
   importing = false
+  stopDecoding?.()
   $('sessionState').textContent = 'Finishing phrase…'
   $('stop').disabled = true
+}
+// The sound of a file, or null when Stop was pressed. The web view never answers for an empty file.
+async function decode(bytes, name) {
+  if (!bytes.byteLength) throw Error('“' + name + '” is empty.')
+  const stopped = new Promise(resolve => { stopDecoding = () => resolve(null) })
+  try {
+    return await Promise.race([new OfflineAudioContext(1, 1, 16000).decodeAudioData(bytes), stopped])
+  } catch {
+    throw Error('Toolbox found no sound it can read in “' + name + '”.')
+  } finally { stopDecoding = null }
 }
 async function importCall(file) {
   if (activity) return
@@ -272,8 +284,8 @@ async function importCall(file) {
   callAudio.pause()
   try {
     const bytes = file ? await file.arrayBuffer() : await api.sampleAudio()
-    const offline = new OfflineAudioContext(1, 1, 16000)
-    const buffer = await offline.decodeAudioData(bytes)
+    const buffer = await decode(bytes, file ? file.name : 'Wattn · Norgespris')
+    if (!buffer) return
     const audio = new Float32Array(buffer.length)
     for (let c = 0; c < buffer.numberOfChannels; c++) {
       const channel = buffer.getChannelData(c)

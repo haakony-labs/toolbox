@@ -1,7 +1,7 @@
 //! Ports of desktop/test/helpdesk-link.test.cjs. A simulated container drives the link with a manual
 //! clock; one test at the end runs the real driver over a local WebSocket.
 
-use helpdesk_link::{BACKOFF, CAP, CallStart, Config, Effect, FinalLine, Link, State, Status};
+use helpdesk_link::{BACKOFF, CAP, CallStart, Config, Effect, FinalLine, Link, PING_EVERY, SILENCE, State, Status, WELCOME_WITHIN};
 use helpdesk_protocol::{DemoRefusal, SCHEMA};
 use serde_json::{Value, json};
 
@@ -19,6 +19,9 @@ struct Sim {
     frames: Vec<Value>,
     ack: bool,
     refuse: bool,
+    /// The network is gone without a word: nothing arrives, and nothing says so.
+    silent: bool,
+    pings: usize,
     auth_error: bool,
     open: Option<u64>,
     statuses: Vec<Status>,
@@ -35,6 +38,8 @@ impl Sim {
             frames: Vec::new(),
             ack: true,
             refuse: false,
+            silent: false,
+            pings: 0,
             auth_error: false,
             open: None,
             statuses: Vec::new(),
@@ -75,7 +80,14 @@ impl Sim {
                     Effect::Open { conn, .. } if self.refuse => self.link.closed(conn, self.now),
                     Effect::Open { conn, .. } => {
                         self.open = Some(conn);
-                        self.link.opened(conn);
+                        self.link.opened(conn, self.now);
+                    }
+                    Effect::Send { .. } if self.silent => {}
+                    Effect::Ping { conn } => {
+                        self.pings += 1;
+                        if !self.silent {
+                            self.link.heard(conn, self.now);
+                        }
                     }
                     Effect::Send { conn, text } => {
                         assert_eq!(self.open, Some(conn), "sent on a closed socket");
@@ -218,6 +230,56 @@ fn after_a_reconnect_hello_resumes_after_the_last_ack_and_unacked_messages_are_r
     let resent: Vec<u64> = sim.of("utterance.final")[2..].iter().map(|m| m["seq"].as_u64().unwrap()).collect();
     assert_eq!(resent, [2, 3, 4]);
     assert_eq!(sim.link.status().pending, 0);
+}
+
+#[test]
+fn a_network_that_goes_silent_is_noticed_and_the_call_goes_on_afterwards() {
+    let mut sim = Sim::connected();
+    let call = sim.start();
+    // Quiet but alive: pinged every ten seconds, for an hour.
+    for _ in 0..360 {
+        sim.advance(PING_EVERY);
+    }
+    assert_eq!((sim.link.status().state, sim.pings), (State::Connected, 360));
+    sim.silent = true;
+    sim.line("u1", "caller", "Person 1", 0.0, 1.0, "En");
+    let (start, mut longest) = (sim.now, 0);
+    while sim.link.status().state == State::Connected {
+        let wait = sim.link.next_deadline().unwrap() - sim.now;
+        longest = longest.max(wait);
+        sim.advance(wait);
+        assert!(sim.now - start <= SILENCE, "still connected after {} ms", sim.now - start);
+    }
+    assert!(sim.now - start == SILENCE && longest <= PING_EVERY);
+    assert_eq!((sim.open, sim.link.status().pending), (None, 1));
+    // Back again: the line that got lost arrives, and nothing twice.
+    sim.silent = false;
+    sim.advance(BACKOFF[0]);
+    assert_eq!(sim.link.status().state, State::Connected);
+    assert_eq!(sim.of("hello")[1]["resume"], json!({ "call": call, "after": 1 }));
+    assert_eq!((sim.of("utterance.final").len(), sim.link.status().pending), (1, 0));
+}
+
+#[test]
+fn a_hello_without_an_answer_is_given_up_without_a_ping() {
+    let mut sim = Sim::new();
+    sim.silent = true;
+    sim.configure(true);
+    assert_eq!(sim.link.next_deadline(), Some(sim.now + WELCOME_WITHIN));
+    sim.advance(WELCOME_WITHIN);
+    assert_eq!((sim.link.status().state, sim.pings), (State::Disconnected, 0));
+    sim.silent = false;
+    sim.advance(BACKOFF[0]);
+    assert_eq!(sim.link.status().state, State::Connected);
+}
+
+#[test]
+fn waking_a_pc_that_slept_connects_again_at_once() {
+    let mut sim = Sim::connected();
+    sim.advance(8 * 3600 * 1000);
+    assert_eq!(sim.link.status().state, State::Disconnected);
+    sim.advance(BACKOFF[0]);
+    assert_eq!(sim.link.status().state, State::Connected);
 }
 
 #[test]
@@ -436,7 +498,8 @@ mod over_a_socket {
             let outgoing = validator("toolbox_to_container");
             while let Ok((stream, _)) = listener.accept().await {
                 let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
-                while let Some(Ok(Message::Text(text))) = ws.next().await {
+                while let Some(Ok(message)) = ws.next().await {
+                    let Message::Text(text) = message else { continue };
                     let frame: Value = serde_json::from_str(text.as_str()).unwrap();
                     assert!(outgoing.is_valid(&frame), "{frame}");
                     seen.lock().unwrap().push(frame.clone());
@@ -482,6 +545,29 @@ mod over_a_socket {
         until(|| frames.lock().unwrap().iter().any(|f| f["type"] == "call.end")).await;
         let kinds: Vec<String> = frames.lock().unwrap().iter().map(|f| f["type"].as_str().unwrap().to_string()).collect();
         assert_eq!(kinds, ["hello", "call.start", "utterance.final", "call.end"]);
+    }
+
+    #[tokio::test]
+    async fn closing_waits_for_the_last_words_but_not_for_long() {
+        let (url, frames) = container(false).await;
+        let link = LinkHandle::spawn("0.15.0", |_| {});
+        let long = std::time::Duration::from_secs(5);
+        // Without a connection there is nothing to wait for.
+        let start = std::time::Instant::now();
+        link.settle(long).await;
+        link.configure(Config { enabled: true, url, agent: "kari".into(), token: TOKEN.into() }).await.unwrap();
+        while link.status().await.state != State::Connected {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        link.start_call(CallStart::default()).await.unwrap();
+        for n in 0..50 {
+            link.final_line(FinalLine { id: format!("u{n}"), channel: "caller".into(), speaker: "Person 1".into(), t0: 0.0, t1: 1.0, text: "Hei".into() });
+        }
+        link.end_call();
+        link.settle(long).await;
+        assert_eq!(frames.lock().unwrap().last().unwrap()["type"], "call.end");
+        assert_eq!(link.status().await.pending, 0);
+        assert!(start.elapsed() < long);
     }
 
     #[tokio::test]
