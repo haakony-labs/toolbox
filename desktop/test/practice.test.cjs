@@ -6,9 +6,9 @@ const vm = require('node:vm')
 const {PracticeStream} = require('../app/practice-stream.js')
 const audio = path.join(__dirname,'../app/samples/wattn/audio')
 
-test('four stereo calls, spaced and natural pace, have alternating roles and no transcript sidecars', () => {
+test('five stereo calls, spaced and natural pace, have alternating roles and no transcript sidecars', () => {
   const files = fs.readdirSync(audio)
-  assert.equal(files.length,8)
+  assert.equal(files.length,10)
   for (const file of files) {
     assert.match(file,/\.wav$/)
     const b = fs.readFileSync(path.join(audio,file))
@@ -32,7 +32,7 @@ test('four stereo calls, spaced and natural pace, have alternating roles and no 
     for (elapsed = .25; elapsed < raw.length/32000 + .1; elapsed += .1) stream.advance(elapsed)
     stream.flush()
     stream.flush()
-    assert.equal(turns.length,10,file)
+    assert.equal(turns.length,file.startsWith('05-') ? 12 : 10,file)
     for (const [i,turn] of turns.entries()) {
       assert.equal(turn.speaker,i%2 ? 'Customer' : 'Wattn support')
       assert.equal(turn.channel,i%2)

@@ -45,7 +45,7 @@ app.once('browser-window-created', (_,win) => {
       await wait('tools.speech')
       win.setSize(1360,900)
       await js("window.mediaAttempts=0; navigator.mediaDevices.getUserMedia = () => {mediaAttempts++; throw Error('Unexpected microphone access')}; $('demo').click()")
-      assert.equal(await js("document.querySelectorAll('[data-call]').length"),4)
+      assert.equal(await js("document.querySelectorAll('[data-call]').length"),5)
       await snap('chooser')
       if (natural) {
         await js("$('naturalPace').click()")

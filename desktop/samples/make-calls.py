@@ -152,6 +152,10 @@ def speak(voice, text, rate, before='', after=''):
 
 def trimmed(pcm, rate, target=4200, peak=30200):
   loud = [i for i, v in enumerate(pcm) if abs(v) > 220]
+  # A click well after the last word is not speech: it would play as a phrase of its own.
+  last = max((k for k in range(1, len(loud)) if loud[k] - loud[k - 1] > rate * .5), default=0)
+  if last and loud[-1] - loud[last] < rate * .03:
+    loud = loud[:last]
   part = pcm[max(0, loud[0] - rate // 20):loud[-1] + rate // 10]
   rms = (sum(v * v for v in part) / len(part)) ** .5
   gain = min(target / rms, peak / max(abs(v) for v in part))
