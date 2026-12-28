@@ -19,10 +19,11 @@ timeout 240 xvfb-run -a dbus-run-session -- ./target/debug/haakony-toolbox --cal
 sed -n '/^TRANSCRIPT/,$p' "$work/app.log"
 
 python3 - "$work/app.log" "$work/helpdesk.log" "$TOOLBOX_TEST_SAMPLE" <<'PY'
-import json, re, sys
+import json, re, runpy, sys
 app = open(sys.argv[1]).read()
 lines = re.findall(r'^\[\d\d:\d\d:\d\d\] (?:Wattn support|Customer): (.+)$', app, re.M)
-assert len(lines) == 10, f'{len(lines)} finished sentences, not 10'
+turns = len(runpy.run_path('../desktop/samples/make-calls.py')['CALLS'][sys.argv[3]])
+assert len(lines) == turns, f'{len(lines)} finished sentences, not {turns}'
 screens = [json.loads(s) for s in re.findall(r'^SCREEN (.+)$', app, re.M)]
 assert screens and screens[0]['at'] < 4, 'nothing on screen while the first sentence is spoken'
 # Live turns are marked with *. A turn's place in the list is its sentence. "…" is not words yet.
@@ -38,7 +39,8 @@ assert len(live) >= 2, f'live text while spoken in only {len(live)} of {len(line
 assert not any(t[:1] in ('*', '~') for t in screens[-1]['turns']), 'live text left behind after the call'
 helpdesk = [json.loads(l) for l in open(sys.argv[2])]
 start, = [m['meta'] for m in helpdesk if m['type'] == 'call.start']
-number = '+47 68 05 00 ' + sys.argv[3][:2]
+page = open('../desktop/app/index.html').read()
+number = re.search(f'data-call="{sys.argv[3]}".*?callerNumber">([^<]+)', page)[1]
 assert start.get('sample') is True and start.get('number') == number, start
 finals = {m['id'] for m in helpdesk if m['type'] == 'utterance.final'}
 drafts = {m['id'] for m in helpdesk if m['type'] == 'utterance.draft'}

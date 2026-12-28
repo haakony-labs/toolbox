@@ -408,7 +408,7 @@ function connect() {
     return result.canceled ? state() : update({ model: result.filePaths[0] })
   })
   handle('practiceAudio', async id => {
-    const calls = ['01-regning','02-hytte','03-faktura','04-nyttaar']
+    const calls = ['01-regning','02-hytte','03-faktura','04-nyttaar','05-wattmeter']
     if (!calls.includes(id.replace(/-natural$/, ''))) throw Error('Unknown recording.')
     const bytes = await fs.promises.readFile(path.join(demoFolder,'audio', id + '.wav'))
     return Uint8Array.from(bytes).buffer

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate the sample calls in app/samples/wattn with ElevenLabs text to speech.
 
-Usage: python3 make-calls.py [lineup | sample | all] [--out DIR]
+Usage: python3 make-calls.py [lineup | sample | all | CALL] [--out DIR]   (CALL is a name such as 05-wattmeter)
        python3 make-calls.py transcript WHISPER_CLI MODEL   (refreshes transcript.txt from call.wav)
 Reads ELEVENLABS=<key> from desktop/.env. Replies are cached in .tts-cache so reruns cost nothing.
 """
@@ -26,6 +26,7 @@ CAST = {
   '02-hytte': ('helge', 'mia'),
   '03-faktura': ('celine', 'oscar'),
   '04-nyttaar': ('erik', 'kristine'),
+  '05-wattmeter': ('erik', 'mia'),
   'call': ('kristine', 'oscar'),
 }
 
@@ -78,6 +79,23 @@ CALLS = {
 "Så hvis jeg bestiller når jeg er tilbake, mister jeg ingen dager?",
 "Det stemmer hvis du bestiller den tiende januar.",
 "[happy] Da er jeg veldig fornøyd. Takk skal du ha!"
+],
+# Opens the guide «WattMeter viser ikke data» in HelpDesk. The caller's second line has a product word
+# and a problem word, and the code has the shape the guide listens for. Its last digit, 4, gives the
+# made-up answer that no data has come from the meter. The lines after it give the check time to finish.
+'05-wattmeter': [
+"[friendly] Hei, du har kommet til kundeservice. Hva kan jeg hjelpe deg med?",
+"[puzzled] Hei! Jeg fikk et wattmeter i forrige uke, men det viser ingenting i appen.",
+"Det skal vi finne ut av. Kan du lese opp koden som står bak på wattmeteret?",
+"Ja, vent litt. Her står det W P A, to, tre, fire, C.",
+"Takk. Et øyeblikk, så sjekker jeg det herfra.",
+"Fint. Jeg har appen foran meg, og det er fortsatt helt tomt der.",
+"Wattmeteret er på nett og har god dekning, men strømmåleren har ikke sendt noe ennå. Har Elvia bekreftet at HAN-porten er åpnet?",
+"[confused] Nei, det har jeg ikke hørt noe om. Hva er HAN-porten?",
+"Det er en kontakt på strømmåleren som sender forbruket ditt. Den er stengt til du ber nettselskapet om å åpne den.",
+"Så jeg må be Elvia om det selv? Og hva gjør jeg med wattmeteret imens?",
+"Ja, det gjør du på Min side hos Elvia. La wattmeteret stå tilkoblet i minst ti minutter, gjerne over natten.",
+"[relieved] Så bra, da gjør jeg det med en gang. Tusen takk for hjelpen!"
 ],
 'call': [
 "[friendly] Hei, du har kommet til Wattn kundeservice. Hva kan jeg hjelpe deg med?",
@@ -226,6 +244,9 @@ if __name__ == '__main__':
       for natural in (False, True):
         practice(name, j, out / 'audio' if out else DEMO / 'audio', natural)
     replay(out or DEMO)
+  elif mode in CALLS and mode != 'call':
+    for natural in (False, True):
+      practice(mode, list(CALLS).index(mode), out or DEMO / 'audio', natural)
   elif mode == 'transcript':
     transcript(args[1], args[2])
   else:

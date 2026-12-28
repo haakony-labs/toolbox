@@ -158,9 +158,9 @@ Click **Refresh devices** after adding files. Each model used with an NPU needs 
 
 ### Transcribe a sample recording
 
-Go to **Transcripts → Sample calls** and choose a recording. The four [audio-only exercises](app/samples/wattn/audio)
-cover a spot-price bill, a cabin meter, a missing invoice and New Year renewal. Each has ten alternating turns
-between two synthetic Norwegian voices, spaced about two to three seconds apart. Tick **Natural pace** for versions
+Go to **Transcripts → Sample calls** and choose a recording. The five [audio-only exercises](app/samples/wattn/audio)
+cover a spot-price bill, a cabin meter, a missing invoice, New Year renewal and a WattMeter that shows nothing in
+the app. Each has ten to twelve alternating turns between two synthetic Norwegian voices, spaced about two to three seconds apart. Tick **Natural pace** for versions
 with half-second pauses, as in a real call, which leave a slower model less time to catch up. The player sends only audio
 already played to your live Whisper model in Norwegian. It infers the speaker from the stereo balance.
 A multilingual model is required. Large v3 Turbo is a good starting point. Microphone and system capture
@@ -171,6 +171,9 @@ the replay call and its transcript with the key in `desktop/.env`.
 
 Each exercise has a made-up phone number, shown in the list while HelpDesk is on. HelpDesk uses it to bring up a demo
 customer that suits the call, and never looks it up among real customers.
+
+The WattMeter call comes from the same made-up customer as the cabin call, the one who has a WattMeter.
+It opens the guide «WattMeter viser ikke data» in HelpDesk, and the code the caller reads out starts the made-up check there.
 
 ### Review a recording
 

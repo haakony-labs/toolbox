@@ -1240,7 +1240,7 @@ pub async fn ipc_bytes(
         "practiceAudio" => {
             let id = text(&arg(&args, 0), 40);
             let call = id.strip_suffix("-natural").unwrap_or(&id);
-            if !["01-regning", "02-hytte", "03-faktura", "04-nyttaar"].contains(&call) {
+            if !["01-regning", "02-hytte", "03-faktura", "04-nyttaar", "05-wattmeter"].contains(&call) {
                 return Err("Unknown recording.".into());
             }
             let audio = sample(app, &format!("audio/{id}.wav"))?;

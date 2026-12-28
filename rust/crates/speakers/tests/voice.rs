@@ -71,7 +71,7 @@ fn every_phrase_of_the_sample_calls_is_speech() {
     let Some(mut detector) = detector() else { return };
     let calls = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/app/samples/wattn/audio");
     let mut count = 0;
-    for name in ["01-regning", "02-hytte", "03-faktura-natural", "04-nyttaar-natural"] {
+    for name in ["01-regning", "02-hytte", "03-faktura-natural", "04-nyttaar-natural", "05-wattmeter", "05-wattmeter-natural"] {
         for (side, sound) in wav(&calls.join(format!("{name}.wav"))).into_iter().enumerate() {
             for (kind, sound) in [("as recorded", sound.clone()), ("over the phone", telephone(&sound)), ("quiet", sound.iter().map(|v| v * 0.25).collect())] {
                 for (i, phrase) in phrases(&sound).into_iter().enumerate() {
